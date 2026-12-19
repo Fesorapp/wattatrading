@@ -364,7 +364,7 @@ export async function demoCall<T>(
       return saveDemoState(args?.stateJson as AppStateData) as T;
     case "app_info":
       return {
-        name: "Wattatrading",
+        name: "WATATRADING",
         version: "0.1.0",
         dataDir: "navegador (modo demo)",
         stateFile: "localStorage",

@@ -1,12 +1,12 @@
 # Hoja de ruta
 
-Estado y próximos pasos de Wattatrading. Este archivo es también el punto de traspaso entre sesiones: si retomas el proyecto, empieza por aquí y por [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Estado y próximos pasos de WATATRADING. Este archivo es también el punto de traspaso entre sesiones: si retomas el proyecto, empieza por aquí y por [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 ## Estado actual
 
 - **Versión:** `0.1.0` (19 de diciembre de 2026).
-- **Base:** app de escritorio Tauri 2 (Windows), instalador NSIS funcional (`src-tauri/target/release/bundle/nsis/`).
-- **Verificación:** `npx tsc -b` sin errores; `npm run lint` sin errores (quedan avisos menores de hooks); `cargo test` con 11 pruebas en verde; lenguaje de scripts con 52 casos en verde (vía `jiti`); visor probado en navegador (modo demo) y en escritorio con datos reales de BTC-USD.
+- **Base:** app de escritorio Tauri 2 (Windows), instalador NSIS funcional (`src-tauri/target/release/bundle/nsis/WATATRADING_0.1.0_x64-setup.exe`).
+- **Verificación:** `npx tsc -b` sin errores; `npm run lint` sin errores (quedan avisos menores de hooks); `cargo test` con 11 pruebas en verde; lenguaje de scripts con 52 casos en verde (vía `jiti`); visor probado en navegador (modo demo) y en escritorio con datos reales de BTC-USD; identidad WATATRADING comprobada en la app recompilada.
 - **Repositorio:** git inicializado en la rama `main`, sin remoto configurado todavía.
 
 ## Hecho
@@ -33,6 +33,7 @@ Estado y próximos pasos de Wattatrading. Este archivo es también el punto de t
 - [x] Scripts propios con mini-lenguaje seguro y editor con validación.
 - [x] Sintaxis de scripts estilo TradingView: prefijos `ta.*`/`math.*`, comparaciones y lógica, ternario, `crossover`/`crossunder`, `nz`, funciones matemáticas extra y `plot` con `title`/`color`. Referencia en `docs/SCRIPTING.md`.
 - [x] Leyenda OHLC en vivo y panel de métricas del periodo.
+- [x] Identidad WATATRADING: wordmark neón más grande en la barra, logo cyberpunk (cian/lime/magenta, cortes glitch, nodos), favicon e iconos de escritorio regenerados con `npx tauri icon src-tauri/icons/app-icon.svg`.
 
 ## Próximos pasos
 
@@ -58,13 +59,19 @@ Ordenados por valor para quien usa la app. Marca cada punto al completarlo y an�
    - Firma de código del instalador, auto-actualizador y flujo de GitHub Releases.
    - Publicar el repositorio en GitHub y activar la CI incluida en `.github/workflows/ci.yml`.
 
-7. **Scripts (siguiente nivel)**
+7. **Indicadores de TradingView: importador Pine abierto y catálogo instalable**
+   - **Investigado (19-dic-2026):** Pine Script es propietario de TradingView y su motor solo corre en sus servidores; no hay runtime/compilador oficial que se pueda incrustar ni API pública oficial para listar, ejecutar o instalar scripts de la comunidad. Los scripts publicados como *open-source* dejan ver su código (licencia MPL-2.0 por defecto, sujetos a las reglas de TradingView); los *protected* e *invite-only* no permiten ver el código. Los scrapers/APIs de terceros no son oficiales y no dan ejecución en local.
+   - **Plan recomendado:**
+     - Traductor de un subconjunto de Pine abierto pegado por el usuario (`//@version`, `indicator()`, `input.int/float/source/bool`, `ta.sma/ema/rsi/stdev/highest/lowest/crossover/crossunder/change`, `plot(... title=, color=color.*)`, `hline`, `color.*`, asignaciones y expresiones compatibles). Mostrar avisos de lo omitido (`request.security`, `plotshape`, `bgcolor`, arrays, objetos, tablas, bucles, funciones…) y validar con `runScript` antes de instalar.
+     - Pestaña **Tienda / Catálogo** en el diálogo del visor con indicadores propios listos para instalar/desinstalar (el usuario elige qué instalar; guardar `catalogId`/`origin` en `settings.scripts` y sanear en `sanitizeScripts`). No scrapear ni redistribuir scripts ajenos.
+   - *Sigue sin ser Pine Script completo: no ejecuta scripts de TradingView tal cual (protegidos, invite-only o con features no soportadas).*
+
+8. **Scripts (siguiente nivel)**
    - `plotshape` / señales visuales sobre velas, estilos de línea y `hline`, entradas `input()` para parámetros del usuario.
-   - *No ejecuta Pine Script de TradingView; solo acerca la sintaxis.*
 
 ## Ideas aparcadas
 
-- Importar scripts de Pine Script (requiere un subconjunto mucho mayor del lenguaje; probablemente mejor como traductor que como intérprete).
+- Compatibilidad Pine más amplia (funciones de usuario, bucles, `plotshape`, `bgcolor`, `request.security`); mucho esfuerzo para cobertura parcial.
 - Modo claro / densidad ajustable de interfaz.
 - Backtesting de scripts sobre el histórico visible.
 

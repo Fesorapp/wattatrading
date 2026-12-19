@@ -633,7 +633,8 @@ export default function App() {
         <div className="relative h-full w-full overflow-hidden">
           <div className="app-backdrop absolute inset-0" />
           <div className="relative flex h-full w-full flex-col items-center justify-center gap-4">
-            <WattMark className="h-12 w-12 rounded-[14px] shadow-[0_0_50px_-8px_rgba(34,197,94,0.55)]" />
+            <WattMark className="h-14 w-14 rounded-[16px] shadow-[0_0_60px_-8px_rgba(34,211,238,0.7)]" />
+            <span className="brand-wordmark text-[21px] leading-none">WATATRADING</span>
             <div className="flex items-center gap-2 text-[12px] text-muted">
               <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
               Preparando tu terminal…

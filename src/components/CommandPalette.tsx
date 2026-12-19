@@ -369,7 +369,7 @@ export function CommandPalette({
                 <span className="kbd">Esc</span> cerrar
               </span>
             </div>
-            <span className="hidden sm:inline">Wattatrading · comandos</span>
+            <span className="hidden sm:inline">WATATRADING · comandos</span>
           </div>
         </Command>
       </DialogContent>

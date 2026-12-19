@@ -1,4 +1,4 @@
-# Wattatrading
+# WATATRADING
 
 Terminal de trading de escritorio para Windows: gráfico de velas, visor de análisis estilo TradingView, cartera con P&L en tiempo real, órdenes a mercado y límite, lista de seguimiento y resumen de patrimonio. Escritorio nativo con **Tauri 2** (WebView2) y backend de datos en **Rust**, sin Electron ni servidor externo.
 

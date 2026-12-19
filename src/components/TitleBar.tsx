@@ -58,11 +58,9 @@ export function TitleBar({
         data-tauri-drag-region
         className="pointer-events-none flex items-center gap-2"
       >
-        <WattMark className="h-[19px] w-[19px] rounded-[5px] shadow-[0_0_18px_-4px_rgba(34,197,94,0.55)]" />
-        <span className="text-[12.5px] font-semibold tracking-[-0.01em] text-fg">
-          Wattatrading
-        </span>
-        <span className="ml-0.5 rounded-[6px] border border-line px-1.5 py-[2px] text-[9px] font-medium uppercase tracking-[0.16em] text-dim">
+        <WattMark className="h-[25px] w-[25px] rounded-[6px] shadow-[0_0_22px_-3px_rgba(34,211,238,0.65)]" />
+        <span className="brand-wordmark text-[16.5px] leading-none">WATATRADING</span>
+        <span className="ml-1 rounded-[6px] border border-[#22D3EE]/25 bg-[#22D3EE]/[0.06] px-1.5 py-[2px] text-[9px] font-medium uppercase tracking-[0.16em] text-[#8BE9FD]/80">
           Terminal
         </span>
       </div>

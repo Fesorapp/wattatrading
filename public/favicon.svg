@@ -1,10 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="w" x1="0" y1="0" x2="1" y2="0">
-      <stop offset="0" stop-color="#22C55E"/>
-      <stop offset="1" stop-color="#F59E0B"/>
+    <linearGradient id="fbg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#141A2E"/>
+      <stop offset="1" stop-color="#05060C"/>
+    </linearGradient>
+    <linearGradient id="fneon" x1="200" y1="300" x2="820" y2="740" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#22D3EE"/>
+      <stop offset="0.5" stop-color="#A3E635"/>
+      <stop offset="1" stop-color="#F472B6"/>
     </linearGradient>
   </defs>
-  <rect width="64" height="64" rx="14" fill="#0B0D12"/>
-  <path d="M15 20 L23 46 L32 28 L41 46 L49 20" fill="none" stroke="url(#w)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect width="1024" height="1024" rx="240" fill="url(#fbg)"/>
+  <path d="M188 300 L188 188 L300 188" fill="none" stroke="#22D3EE" stroke-width="30" opacity="0.85"/>
+  <path d="M836 724 L836 836 L724 836" fill="none" stroke="#F472B6" stroke-width="30" opacity="0.85"/>
+  <path d="M214 286 L348 730 L512 462 L676 730 L810 286" fill="none" stroke="#F472B6" stroke-width="82" stroke-linejoin="miter" opacity="0.55" transform="translate(26 0)"/>
+  <path d="M214 286 L348 730 L512 462 L676 730 L810 286" fill="none" stroke="url(#fneon)" stroke-width="82" stroke-linejoin="miter"/>
+  <circle cx="214" cy="286" r="34" fill="#22D3EE"/>
+  <circle cx="810" cy="286" r="34" fill="#F472B6"/>
 </svg>

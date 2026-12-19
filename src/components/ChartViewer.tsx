@@ -1423,7 +1423,7 @@ export function ChartViewer({
                     ) : null}
                     <div className="rounded-[10px] border border-line bg-panel-2/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-muted">
                       <p className="font-medium text-fg/85">
-                        Mini-lenguaje de Wattatrading con sintaxis estilo TradingView (no es Pine
+                        Mini-lenguaje de WATATRADING con sintaxis estilo TradingView (no es Pine
                         Script)
                       </p>
                       <p className="mt-1">
@@ -1472,7 +1472,7 @@ export function ChartViewer({
                   <div className="space-y-3 px-5 py-3.5">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-[11px] leading-relaxed text-muted">
-                        Dibuja tus propios indicadores con el mini-lenguaje de Wattatrading. Se
+                        Dibuja tus propios indicadores con el mini-lenguaje de WATATRADING. Se
                         guardan con tus preferencias y se dibujan sobre el precio.
                       </p>
                       <Button

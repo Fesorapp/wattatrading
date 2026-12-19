@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Wattatrading",
+  "productName": "WATATRADING",
   "version": "0.1.0",
   "identifier": "com.wattatrading.desktop",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Wattatrading",
+        "title": "WATATRADING",
         "width": 1440,
         "height": 900,
         "minWidth": 1180,
@@ -38,7 +38,7 @@
     "active": true,
     "targets": ["nsis"],
     "shortDescription": "Terminal de trading de escritorio",
-    "longDescription": "Wattatrading: gráfico de velas, cartera, órdenes y seguimiento de mercado en una app de escritorio local.",
+    "longDescription": "WATATRADING: gráfico de velas, cartera, órdenes y seguimiento de mercado en una app de escritorio local.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
