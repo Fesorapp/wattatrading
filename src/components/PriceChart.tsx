@@ -558,7 +558,7 @@ export function PriceChart({
             {
               key: `${script.id}-${plotIndex}`,
               title: plot.title,
-              color: SCRIPT_COLORS[(plotIndex + scriptIndex) % SCRIPT_COLORS.length],
+              color: plot.color ?? SCRIPT_COLORS[(plotIndex + scriptIndex) % SCRIPT_COLORS.length],
               values: plot.values,
               kind: "line",
               pane: "main",

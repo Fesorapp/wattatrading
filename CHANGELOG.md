@@ -9,6 +9,16 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 ### Añadido
 
 - Estructura de repositorio: git, documentación (`README`, `docs/`), hoja de ruta, guía de contribución y CI de GitHub.
+- Scripts del visor con sintaxis estilo TradingView:
+  - Prefijos `ta.*` y `math.*` (`ta.sma`, `ta.ema`, `ta.rsi`, `ta.crossover`, `math.abs`, `math.round`…) manteniendo los nombres sin prefijo.
+  - Comparaciones (`>`, `<`, `>=`, `<=`, `==`, `!=`), lógica (`and`, `or`, `not`, `true`/`false`) y condicional `cond ? a : b`.
+  - Funciones nuevas `crossover`, `crossunder`, `nz`, `round`, `floor`, `ceil` y `log`.
+  - `plot(expresión, title="Título", color="#RRGGBB")` con color propio por serie; sigue aceptando `plot("Título", expresión)`.
+
+### Cambiado
+
+- Plantilla de script nuevo y ayuda del editor del visor actualizadas a la nueva sintaxis.
+- Colores de los plots de scripts: se usa el color indicado en `plot(..., color=...)` o la paleta automática si no se indica.
 
 ## [0.1.0] — 2026-12-19
 

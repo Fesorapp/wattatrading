@@ -39,7 +39,7 @@ flowchart LR
 | `lib/live.ts` | `applyLiveTick`: aplica un tick a la última vela o abre una nueva según el periodo. |
 | `lib/chartTime.ts` | Conversión de tiempos, etiquetas y `prepareBars` (ordena y limpia velas). |
 | `lib/indicators.ts` | Matemática de series (SMA, EMA, RSI, desviación, máximos/mínimos), indicadores integrados, `INDICATOR_META` y `computeMetrics`. |
-| `lib/script.ts` | Tokenizador, analizador y evaluador del mini-lenguaje de scripts (sin `eval`). |
+| `lib/script.ts` | Tokenizador, analizador y evaluador del mini-lenguaje de scripts (sin `eval`), con sintaxis estilo Pine (`ta.*`, `math.*`, comparaciones, lógica, ternario, `crossover`, `plot` con `title`/`color`). |
 | `lib/drawings.ts` | Tipos, colores, niveles de Fibonacci y saneado de dibujos. |
 | `lib/drawingsPrimitive.ts` | Primitiva de Lightweight Charts que dibuja y detecta clics sobre los dibujos. |
 | `lib/format.ts` | Formato de precios, porcentajes, volumen y números. |

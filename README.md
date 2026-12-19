@@ -21,7 +21,7 @@ Se abre con el botón **«Visor»** o con doble clic sobre el gráfico, y se cie
 
 - **Dibujos:** línea de tendencia, horizontal, vertical, rectángulo y retroceso de Fibonacci, con borrador por clic, deshacer/rehacer (`Ctrl+Z` / `Ctrl+Y`), borrar todos y vista previa mientras se traza. Se guardan por activo e intervalo (`"NVDA|1m"`) y siguen anclados a precio y tiempo al cambiar de rango, zoom o intervalo.
 - **Indicadores:** SMA, EMA, Bandas de Bollinger y VWAP sobre el precio; RSI y MACD en paneles propios, con parámetros editables.
-- **Scripts:** indicadores propios con un mini-lenguaje seguro (sin `eval`), con series `open/high/low/close/volume`, funciones técnicas, `plot(...)` y errores con número de línea. Ver [docs/SCRIPTING.md](docs/SCRIPTING.md). *No es Pine Script de TradingView.*
+- **Scripts:** indicadores propios con un mini-lenguaje seguro (sin `eval`) y sintaxis estilo TradingView: prefijos `ta.*` y `math.*`, comparaciones, `and/or/not`, ternario, `ta.crossover`/`ta.crossunder`, `nz` y `plot(expresión, title="…", color="#RRGGBB")`, con errores que indican la línea. Ver [docs/SCRIPTING.md](docs/SCRIPTING.md). *No es Pine Script de TradingView: no ejecuta scripts de TradingView tal cual.*
 - **Leyenda OHLC en vivo** bajo el símbolo y **panel de métricas** del periodo: último precio, variación, apertura, máximo, mínimo, rango medio, ATR (14), volatilidad anual estimada, volumen total/medio y número de velas.
 - Todo (dibujos, indicadores, scripts) persiste al reabrir la app.
 

@@ -319,7 +319,7 @@ export function ChartViewer({
             plots: result.plots.map((plot, plotIndex) => ({
               title: plot.title,
               values: plot.values,
-              color: SCRIPT_COLORS[(plotIndex + index) % SCRIPT_COLORS.length],
+              color: plot.color ?? SCRIPT_COLORS[(plotIndex + index) % SCRIPT_COLORS.length],
             })),
             error: null,
           };
@@ -1423,21 +1423,32 @@ export function ChartViewer({
                     ) : null}
                     <div className="rounded-[10px] border border-line bg-panel-2/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-muted">
                       <p className="font-medium text-fg/85">
-                        Mini-lenguaje de Wattatrading (no es Pine Script de TradingView)
+                        Mini-lenguaje de Wattatrading con sintaxis estilo TradingView (no es Pine
+                        Script)
                       </p>
                       <p className="mt-1">
                         <span className="text-fg/80">Variables:</span> open, high, low, close,
-                        volume, hl2, hlc3, ohlc4
+                        volume, hl2, hlc3, ohlc4, true, false
                       </p>
                       <p>
-                        <span className="text-fg/80">Funciones:</span> sma(x, n), ema(x, n), rsi(x,
-                        n), stdev(x, n), highest(x, n), lowest(x, n), change(x, n), shift(x, n),
-                        abs(x), sqrt(x), max(a, b), min(a, b)
+                        <span className="text-fg/80">Funciones:</span> ta.sma(x, n), ta.ema(x, n),
+                        ta.rsi(x, n), ta.stdev(x, n), ta.highest(x, n), ta.lowest(x, n), ta.change(x,
+                        n), ta.shift(x, n), ta.crossover(a, b), ta.crossunder(a, b), math.abs(x),
+                        math.sqrt(x), math.max(a, b), math.min(a, b), math.round(x), math.floor(x),
+                        math.ceil(x), math.log(x), nz(x, valor). También sin prefijo (sma, ema…).
                       </p>
                       <p>
-                        <span className="text-fg/80">Operadores:</span> + - * / y paréntesis. Cada
-                        línea es <span className="num text-fg/80">nombre = expresión</span> o{" "}
-                        <span className="num text-fg/80">plot("Título", expresión)</span>.
+                        <span className="text-fg/80">Operadores:</span> + - * /, comparaciones
+                        &gt; &lt; &gt;= &lt;= == !=, and, or, not, cond ? a : b y paréntesis.
+                      </p>
+                      <p>
+                        <span className="text-fg/80">Dibujar:</span>{" "}
+                        <span className="num text-fg/80">
+                          plot(expresión, title="Título", color="#3B82F6")
+                        </span>{" "}
+                        o <span className="num text-fg/80">plot("Título", expresión)</span>. Cada
+                        línea es <span className="num text-fg/80">nombre = expresión</span> o un{" "}
+                        <span className="num text-fg/80">plot(...)</span> (máx. 8).
                       </p>
                     </div>
                     <div className="flex justify-end gap-2">
