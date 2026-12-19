@@ -1,0 +1,90 @@
+import { invoke } from "@tauri-apps/api/core";
+import { demoCall } from "@/lib/demo";
+import type {
+  AppInfo,
+  AppStateData,
+  ChartResponse,
+  FredPoint,
+  Quote,
+  SaveInfo,
+  SearchResult,
+  SparkSeries,
+} from "@/lib/types";
+
+type BackendMode = "unknown" | "tauri" | "demo";
+let backendMode: BackendMode = "unknown";
+
+export function isTauri(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+/**
+ * Detecta si el puente IPC pertenece a Wattatrading (comando `app_info` propio)
+ * y no a otra app Tauri que hospede la página (p. ej. una vista previa).
+ */
+async function resolveBackend(): Promise<"tauri" | "demo"> {
+  if (backendMode !== "unknown") return backendMode;
+  if (isTauri()) {
+    try {
+      const info = await invoke<AppInfo>("app_info");
+      backendMode = info.backend === "rust" ? "tauri" : "demo";
+      return backendMode;
+    } catch {
+      backendMode = "demo";
+      return "demo";
+    }
+  }
+  backendMode = "demo";
+  return "demo";
+}
+
+async function call<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  const mode = await resolveBackend();
+  if (mode === "tauri") return invoke<T>(command, args);
+  return demoCall<T>(command, args);
+}
+
+/** Capa de datos tipada: comandos Rust (Tauri) o proveedor demo (navegador). */
+export const api = {
+  fetchChart(
+    symbol: string,
+    range: string,
+    interval: string,
+    prepost = false,
+  ): Promise<ChartResponse> {
+    return call<ChartResponse>("fetch_chart", {
+      symbol,
+      range,
+      interval,
+      prepost,
+    });
+  },
+  fetchQuotes(symbols: string[]): Promise<Quote[]> {
+    return call<Quote[]>("fetch_quotes", { symbols });
+  },
+  fetchSparks(
+    symbols: string[],
+    range = "1d",
+    interval = "15m",
+  ): Promise<SparkSeries[]> {
+    return call<SparkSeries[]>("fetch_sparks", { symbols, range, interval });
+  },
+  searchSymbols(query: string): Promise<SearchResult[]> {
+    return call<SearchResult[]>("search_symbols", { query });
+  },
+  fetchFred(id: string): Promise<FredPoint[]> {
+    return call<FredPoint[]>("fetch_fred", { id });
+  },
+  loadState(): Promise<AppStateData | null> {
+    return call<AppStateData | null>("load_state");
+  },
+  saveState(state: AppStateData): Promise<SaveInfo> {
+    return call<SaveInfo>("save_state", { stateJson: state });
+  },
+  appInfo(): Promise<AppInfo> {
+    return call<AppInfo>("app_info");
+  },
+};

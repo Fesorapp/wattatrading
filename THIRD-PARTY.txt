@@ -1,0 +1,49 @@
+Wattatrading — Avisos de terceros
+=================================
+
+Wattatrading es un derivado de ChartDesk
+----------------------------------------
+Origen: ChartDesk — https://github.com/0xh0ll0w/ChartDesk
+Autor original: 0xh0ll0w
+Licencia: GNU Affero General Public License v3.0 (AGPL-3.0-only)
+
+Esta versión reescribe la interfaz en React + TypeScript, porta el servidor de
+datos a Rust y lo empaqueta como app de escritorio con Tauri. Se mantiene la
+misma licencia AGPL-3.0-only: si distribuyes o publicas una versión modificada
+como servicio de red, debes ofrecer el código fuente correspondiente.
+
+Dependencias de la interfaz (npm)
+---------------------------------
+- TradingView Lightweight Charts 5.x — Apache-2.0
+  Copyright (c) TradingView, Inc. https://www.tradingview.com/lightweight-charts/
+  Se usa para el gráfico de velas y volumen.
+- Tremor Raw — Apache-2.0 (componentes AreaChart y SparkAreaChart adaptados)
+  Copyright (c) Tremor Labs, Inc. https://www.tremor.so
+- Recharts — MIT (motor de gráficas usado por los componentes Tremor)
+- Radix UI (radix-ui) — MIT
+- cmdk — MIT
+- Motion (motion/react) — MIT
+- lucide-react — ISC
+- React / React DOM — MIT
+- Tailwind CSS — MIT
+- class-variance-authority, clsx, tailwind-merge — MIT
+- Inter (fontsource, fuente variable) — SIL Open Font License 1.1
+- Geist Mono (fontsource, fuente variable) — SIL Open Font License 1.1
+
+Backend y escritorio (Rust)
+---------------------------
+- Tauri 2 y crates del ecosistema Tauri — MIT / Apache-2.0
+- reqwest, hyper, tower, cookie_store — MIT / Apache-2.0
+- serde, serde_json — MIT / Apache-2.0
+- tokio — MIT
+- time — MIT / Apache-2.0
+- log — MIT / Apache-2.0
+- tauri-plugin-log — MIT / Apache-2.0
+
+Datos de mercado
+----------------
+Las cotizaciones y series históricas se obtienen de los servicios públicos de
+Yahoo Finance y de FRED (Reserva Federal de St. Louis). Wattatrading no está
+afiliado a Yahoo, TradingView ni a ninguna de las entidades citadas. Los datos
+son solo informativos y las órdenes se ejecutan de forma simulada en la cartera
+local.
