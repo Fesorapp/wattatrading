@@ -163,6 +163,10 @@ export interface ScriptConfig {
   name: string;
   source: string;
   enabled: boolean;
+  /** Identificador en la biblioteca de WATATRADING, si se instaló desde ella. */
+  catalogId?: string;
+  /** Procedencia del script: escrito a mano, instalado de la biblioteca o convertido de Pine. */
+  origin?: "user" | "catalog" | "pine";
 }
 
 export type DrawingKind = "trend" | "horizontal" | "vertical" | "rect" | "fib";

@@ -1,0 +1,115 @@
+/**
+ * Hook que compila y ejecuta los scripts del visor (wrun-ts y los antiguos).
+ * La compilación WebAssembly es asíncrona y se cachea por código fuente; la
+ * ejecución por vela es síncrona y se recalcula cuando cambian las velas.
+ */
+import * as React from "react";
+import type { ChartBar } from "@/lib/chartTime";
+import type { SeriesValues } from "@/lib/indicators";
+import { SCRIPT_COLORS, runScript } from "@/lib/script";
+import type { ScriptConfig } from "@/lib/types";
+import { compileWrun, getCompiledWrun, type CompiledWrun } from "./compiler";
+import { runCompiledWrun } from "./runtime";
+import { isWrunSource } from "./source";
+
+export interface ScriptView {
+  script: ScriptConfig;
+  plots: Array<{ title: string; values: SeriesValues; color: string }>;
+  error: string | null;
+  pending?: boolean;
+}
+
+const compiledCache = new Map<string, CompiledWrun>();
+const errorCache = new Map<string, string>();
+const pending = new Map<string, Promise<void>>();
+
+function colorFor(index: number, plotIndex: number): string {
+  return SCRIPT_COLORS[(plotIndex + index) % SCRIPT_COLORS.length];
+}
+
+export function isScriptPending(source: string): boolean {
+  return isWrunSource(source) && !compiledCache.has(source) && !errorCache.has(source);
+}
+
+export function useScriptResults(scripts: ScriptConfig[], bars: ChartBar[]): ScriptView[] {
+  const [revision, setRevision] = React.useState(0);
+
+  React.useEffect(() => {
+    let alive = true;
+    for (const script of scripts) {
+      const source = script.source;
+      if (!isWrunSource(source)) continue;
+      if (compiledCache.has(source) || errorCache.has(source) || pending.has(source)) continue;
+      const task = compileWrun(source)
+        .then((compiled) => {
+          compiledCache.set(source, compiled);
+        })
+        .catch((error: unknown) => {
+          errorCache.set(source, error instanceof Error ? error.message : String(error));
+        })
+        .finally(() => {
+          pending.delete(source);
+          if (alive) setRevision((value) => value + 1);
+        });
+      pending.set(source, task);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [scripts, revision]);
+
+  return React.useMemo<ScriptView[]>(() => {
+    return scripts.map((script, index) => {
+      const source = script.source;
+      if (!isWrunSource(source)) {
+        try {
+          const result = runScript(source, bars);
+          return {
+            script,
+            plots: result.plots.map((plot, plotIndex) => ({
+              title: plot.title,
+              values: plot.values,
+              color: plot.color ?? colorFor(index, plotIndex),
+            })),
+            error: null,
+          };
+        } catch (error) {
+          return {
+            script,
+            plots: [],
+            error: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }
+      const compiled = compiledCache.get(source) ?? getCompiledWrun(source);
+      if (!compiled) {
+        const error = errorCache.get(source) ?? null;
+        return { script, plots: [], error, pending: !error };
+      }
+      try {
+        const plots = runCompiledWrun(compiled, bars);
+        return {
+          script,
+          plots: plots.map((plot, plotIndex) => ({
+            title: plot.title,
+            values: plot.values,
+            color: plot.color ?? colorFor(index, plotIndex),
+          })),
+          error: null,
+        };
+      } catch (error) {
+        return {
+          script,
+          plots: [],
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    });
+  }, [scripts, bars, revision]);
+}
+
+export function clearScriptCaches(): void {
+  compiledCache.clear();
+  errorCache.clear();
+  pending.clear();
+}

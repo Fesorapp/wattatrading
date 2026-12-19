@@ -64,7 +64,6 @@ import {
   lastValue,
   type IndicatorParamMeta,
   type LineSpec,
-  type SeriesValues,
 } from "@/lib/indicators";
 import { applyLiveTick, type LiveTick } from "@/lib/live";
 import {
@@ -74,7 +73,14 @@ import {
   INTERVAL_SHORT_LABELS,
   RANGES,
 } from "@/lib/market";
-import { SCRIPT_COLORS, SCRIPT_TEMPLATE, runScript } from "@/lib/script";
+import { runScript } from "@/lib/script";
+import { WRUN_CATALOG, type WrunCatalogItem } from "@/lib/wrun/catalog";
+import { compileWrun } from "@/lib/wrun/compiler";
+import { convertPineToWrun } from "@/lib/wrun/pine";
+import { runCompiledWrun } from "@/lib/wrun/runtime";
+import { isWrunSource } from "@/lib/wrun/source";
+import { WRUN_TEMPLATE, WRUN_TEMPLATE_PINE } from "@/lib/wrun/template";
+import { useScriptResults } from "@/lib/wrun/useScriptResults";
 import { uid } from "@/lib/trading";
 import type {
   ChartResponse,
@@ -198,12 +204,6 @@ interface IndicatorView {
   lines: LineSpec[];
 }
 
-interface ScriptView {
-  script: ScriptConfig;
-  plots: Array<{ title: string; values: SeriesValues; color: string }>;
-  error: string | null;
-}
-
 export interface ChartViewerProps {
   symbol: string;
   name: string;
@@ -256,6 +256,9 @@ export function ChartViewer({
     source: string;
   } | null>(null);
   const [scriptError, setScriptError] = React.useState<string | null>(null);
+  const [scriptWarnings, setScriptWarnings] = React.useState<string[]>([]);
+  const [pineDraft, setPineDraft] = React.useState<string | null>(null);
+  const [pineError, setPineError] = React.useState<string | null>(null);
 
   const drawingsKey = `${symbol}|${interval}`;
   const intraday = INTERVAL_SECONDS[interval] < 86_400;
@@ -309,30 +312,7 @@ export function ChartViewer({
     [settings.indicators, bars, intraday],
   );
 
-  const scriptViews = React.useMemo<ScriptView[]>(
-    () =>
-      settings.scripts.map((script, index) => {
-        try {
-          const result = runScript(script.source, bars);
-          return {
-            script,
-            plots: result.plots.map((plot, plotIndex) => ({
-              title: plot.title,
-              values: plot.values,
-              color: plot.color ?? SCRIPT_COLORS[(plotIndex + index) % SCRIPT_COLORS.length],
-            })),
-            error: null,
-          };
-        } catch (error) {
-          return {
-            script,
-            plots: [],
-            error: error instanceof Error ? error.message : String(error),
-          };
-        }
-      }),
-    [settings.scripts, bars],
-  );
+  const scriptViews = useScriptResults(settings.scripts, bars);
 
   const fallbackLegendValues = React.useMemo(
     () => {
@@ -575,21 +555,26 @@ export function ChartViewer({
     [onUpdateSettings],
   );
 
-  const saveScript = () => {
+  const saveScript = async () => {
     if (!scriptDraft) return;
     const scriptName = scriptDraft.name.trim();
     if (!scriptName) {
       setScriptError("Ponle un nombre al script.");
       return;
     }
+    const source = scriptDraft.source;
     try {
-      runScript(scriptDraft.source, bars);
+      if (isWrunSource(source)) {
+        const compiled = await compileWrun(source);
+        runCompiledWrun(compiled, bars);
+      } else {
+        runScript(source, bars);
+      }
     } catch (error) {
       setScriptError(error instanceof Error ? error.message : String(error));
       return;
     }
     const id = scriptDraft.id ?? uid("scr");
-    const source = scriptDraft.source;
     onUpdateSettings((current) => {
       const exists = current.scripts.some((item) => item.id === id);
       const scripts = exists
@@ -607,6 +592,9 @@ export function ChartViewer({
     setDialogTab(tab);
     setScriptDraft(null);
     setScriptError(null);
+    setScriptWarnings([]);
+    setPineDraft(null);
+    setPineError(null);
     setDialogOpen(true);
   };
 
@@ -615,14 +603,65 @@ export function ChartViewer({
     if (!open) {
       setScriptDraft(null);
       setScriptError(null);
+      setScriptWarnings([]);
+      setPineDraft(null);
+      setPineError(null);
     }
   };
 
   const editScript = (script: ScriptConfig) => {
     setScriptDraft({ id: script.id, name: script.name, source: script.source });
     setScriptError(null);
+    setScriptWarnings([]);
+    setPineDraft(null);
     setDialogTab("scripts");
     setDialogOpen(true);
+  };
+
+  const installCatalogIndicator = (item: WrunCatalogItem) => {
+    onUpdateSettings((current) => {
+      if (current.scripts.some((script) => script.catalogId === item.id)) return {};
+      return {
+        scripts: [
+          ...current.scripts,
+          {
+            id: uid("scr"),
+            name: item.name,
+            source: item.source,
+            enabled: true,
+            catalogId: item.id,
+            origin: "catalog" as const,
+          },
+        ],
+      };
+    });
+  };
+
+  const uninstallCatalogIndicator = (catalogId: string) => {
+    onUpdateSettings((current) => ({
+      scripts: current.scripts.filter((script) => script.catalogId !== catalogId),
+    }));
+  };
+
+  const convertPineDraft = () => {
+    if (!pineDraft || !pineDraft.trim()) {
+      setPineError("Pega el código Pine (open source) primero.");
+      return;
+    }
+    try {
+      const conversion = convertPineToWrun(pineDraft);
+      setScriptDraft({
+        id: null,
+        name: conversion.title.slice(0, 60),
+        source: conversion.source,
+      });
+      setScriptWarnings(conversion.warnings);
+      setScriptError(null);
+      setPineError(null);
+      setPineDraft(null);
+    } catch (error) {
+      setPineError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   /* -------------------------- Datos derivados -------------------------- */
@@ -634,6 +673,7 @@ export function ChartViewer({
       drawings,
       indicators: settings.indicators,
       scripts: settings.scripts,
+      scriptResults: scriptViews,
       formatPrice: priceText,
       onCreateDrawing: handleCreateDrawing,
       onEraseDrawing: handleEraseDrawing,
@@ -645,6 +685,7 @@ export function ChartViewer({
     drawings,
     settings.indicators,
     settings.scripts,
+    scriptViews,
     priceText,
     handleCreateDrawing,
     handleEraseDrawing,
@@ -1416,6 +1457,18 @@ export function ChartViewer({
                         className="num w-full resize-y rounded-[10px] border border-line bg-panel-2 px-3 py-2.5 text-[11.5px] leading-relaxed text-fg outline-none transition-colors placeholder:text-dim focus-visible:border-white/20 focus-visible:ring-2 focus-visible:ring-white/10"
                       />
                     </div>
+                    {scriptWarnings.length > 0 ? (
+                      <div className="rounded-[10px] border border-[#F59E0B]/25 bg-[#F59E0B]/[0.08] px-3 py-2 text-[10.5px] leading-relaxed text-[#FCD34D]">
+                        <p className="mb-1 font-medium text-[#FDE68A]">
+                          Conversión desde Pine con avisos
+                        </p>
+                        <ul className="list-inside list-disc space-y-0.5">
+                          {scriptWarnings.map((warning, index) => (
+                            <li key={index}>{warning}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null}
                     {scriptError ? (
                       <div className="rounded-[10px] border border-down/25 bg-down/10 px-3 py-2 text-[11px] leading-relaxed text-down">
                         {scriptError}
@@ -1423,32 +1476,55 @@ export function ChartViewer({
                     ) : null}
                     <div className="rounded-[10px] border border-line bg-panel-2/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-muted">
                       <p className="font-medium text-fg/85">
-                        Mini-lenguaje de WATATRADING con sintaxis estilo TradingView (no es Pine
-                        Script)
+                        wrun-ts: sintaxis TypeScript (AssemblyScript) compilada a WebAssembly y
+                        ejecutada vela a vela en tu navegador, el mismo esquema que openmarket.xyz
                       </p>
                       <p className="mt-1">
-                        <span className="text-fg/80">Variables:</span> open, high, low, close,
-                        volume, hl2, hlc3, ohlc4, true, false
-                      </p>
-                      <p>
-                        <span className="text-fg/80">Funciones:</span> ta.sma(x, n), ta.ema(x, n),
-                        ta.rsi(x, n), ta.stdev(x, n), ta.highest(x, n), ta.lowest(x, n), ta.change(x,
-                        n), ta.shift(x, n), ta.crossover(a, b), ta.crossunder(a, b), math.abs(x),
-                        math.sqrt(x), math.max(a, b), math.min(a, b), math.round(x), math.floor(x),
-                        math.ceil(x), math.log(x), nz(x, valor). También sin prefijo (sma, ema…).
-                      </p>
-                      <p>
-                        <span className="text-fg/80">Operadores:</span> + - * /, comparaciones
-                        &gt; &lt; &gt;= &lt;= == !=, and, or, not, cond ? a : b y paréntesis.
-                      </p>
-                      <p>
-                        <span className="text-fg/80">Dibujar:</span>{" "}
+                        <span className="text-fg/80">Declaraciones:</span>{" "}
+                        <span className="num text-fg/80">//@lang=wrun-ts</span> arriba,{" "}
+                        <span className="num text-fg/80">param("periodo", 20)</span> y{" "}
                         <span className="num text-fg/80">
-                          plot(expresión, title="Título", color="#3B82F6")
+                          output("sma", line, overlay, {"{"} color: "#2563eb", description: "SMA"{" "}
+                          {"}"})
                         </span>{" "}
-                        o <span className="num text-fg/80">plot("Título", expresión)</span>. Cada
-                        línea es <span className="num text-fg/80">nombre = expresión</span> o un{" "}
-                        <span className="num text-fg/80">plot(...)</span> (máx. 8).
+                        (máx. 8 outputs). Generan <span className="num text-fg/80">p_periodo()</span>{" "}
+                        y <span className="num text-fg/80">out_sma(valor)</span>.
+                      </p>
+                      <p>
+                        <span className="text-fg/80">Hooks:</span> variables de módulo (estado
+                        entre velas), <span className="num text-fg/80">onStart()</span> una vez y{" "}
+                        <span className="num text-fg/80">onBar()</span> por vela. Lee{" "}
+                        <span className="num text-fg/80">bar.open()</span>,{" "}
+                        <span className="num text-fg/80">bar.high()</span>,{" "}
+                        <span className="num text-fg/80">bar.low()</span>,{" "}
+                        <span className="num text-fg/80">bar.close()</span>,{" "}
+                        <span className="num text-fg/80">bar.volume()</span>,{" "}
+                        <span className="num text-fg/80">bar.time()</span>,{" "}
+                        <span className="num text-fg/80">bar.index()</span>,{" "}
+                        <span className="num text-fg/80">bar.isLast()</span>,{" "}
+                        <span className="num text-fg/80">bar.count()</span> y{" "}
+                        <span className="num text-fg/80">bar.isClosed()</span>. Los números son{" "}
+                        <span className="num text-fg/80">f64</span> (escribe 1.0) y los periodos{" "}
+                        <span className="num text-fg/80">i32</span> (usa{" "}
+                        <span className="num text-fg/80">i32(p_periodo())</span>).
+                      </p>
+                      <p>
+                        <span className="text-fg/80">Kit TA:</span> Sma, Ema, Rma, Wma, Hma, Vwma,
+                        Rsi, Stdev, Variance, Zscore, Bb, Keltner, Donchian, Macd, Atr, Tr, Highest,
+                        Lowest, Cross, Change, Mom, Roc, Sum, Cum, Fixnan, más{" "}
+                        <span className="num text-fg/80">Math.*</span>,{" "}
+                        <span className="num text-fg/80">isNaN(x)</span> y{" "}
+                        <span className="num text-fg/80">nz(x, respaldo)</span>. Cada clase se crea{" "}
+                        en <span className="num text-fg/80">onStart()</span> y se actualiza con{" "}
+                        <span className="num text-fg/80">.update(...)</span> una vez por vela;
+                        devuelve NaN durante el calentamiento.
+                      </p>
+                      <p>
+                        <span className="text-fg/80">Dibujar:</span> escribe{" "}
+                        <span className="num text-fg/80">out_nombre(valor)</span> en{" "}
+                        <span className="num text-fg/80">onBar()</span>; si no lo escribes en una
+                        vela, esa vela queda vacía. Los scripts antiguos del mini-lenguaje siguen
+                        funcionando.
                       </p>
                     </div>
                     <div className="flex justify-end gap-2">
@@ -1458,6 +1534,7 @@ export function ChartViewer({
                         onClick={() => {
                           setScriptDraft(null);
                           setScriptError(null);
+                          setScriptWarnings([]);
                         }}
                       >
                         Cancelar
@@ -1468,24 +1545,86 @@ export function ChartViewer({
                       </Button>
                     </div>
                   </div>
+                ) : pineDraft !== null ? (
+                  <div className="space-y-3 px-5 py-3.5">
+                    <div>
+                      <p className="text-[12px] font-medium text-fg">Convertir desde Pine Script</p>
+                      <p className="mt-1 text-[11px] leading-relaxed text-muted">
+                        Pega un indicador open source de TradingView (con su código visible) y lo
+                        traducimos a wrun-ts. Se convierten <span className="num text-fg/80">input.*</span>,{" "}
+                        <span className="num text-fg/80">ta.sma/ema/rsi/atr/crossover…</span>,{" "}
+                        <span className="num text-fg/80">plot()</span>,{" "}
+                        <span className="num text-fg/80">hline()</span> y colores; lo demás se avisa
+                        y se omite. No se descargan scripts de TradingView.
+                      </p>
+                    </div>
+                    <textarea
+                      id="pine-source"
+                      value={pineDraft}
+                      rows={11}
+                      spellCheck={false}
+                      onChange={(event) => {
+                        setPineDraft(event.target.value);
+                        setPineError(null);
+                      }}
+                      placeholder={WRUN_TEMPLATE_PINE}
+                      className="num w-full resize-y rounded-[10px] border border-line bg-panel-2 px-3 py-2.5 text-[11.5px] leading-relaxed text-fg outline-none transition-colors placeholder:text-dim focus-visible:border-white/20 focus-visible:ring-2 focus-visible:ring-white/10"
+                    />
+                    {pineError ? (
+                      <div className="rounded-[10px] border border-down/25 bg-down/10 px-3 py-2 text-[11px] leading-relaxed text-down">
+                        {pineError}
+                      </div>
+                    ) : null}
+                    <div className="flex justify-end gap-2">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          setPineDraft(null);
+                          setPineError(null);
+                        }}
+                      >
+                        Cancelar
+                      </Button>
+                      <Button variant="primary" size="sm" onClick={convertPineDraft}>
+                        <Check className="h-3.5 w-3.5" />
+                        Convertir a wrun-ts
+                      </Button>
+                    </div>
+                  </div>
                 ) : (
                   <div className="space-y-3 px-5 py-3.5">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-[11px] leading-relaxed text-muted">
-                        Dibuja tus propios indicadores con el mini-lenguaje de WATATRADING. Se
-                        guardan con tus preferencias y se dibujan sobre el precio.
+                        Escribe indicadores en wrun-ts (TypeScript compilado a WebAssembly, el
+                        mismo esquema que openmarket.xyz). Se guardan con tus preferencias y se
+                        dibujan sobre el precio.
                       </p>
-                      <Button
-                        variant="default"
-                        size="sm"
-                        onClick={() => {
-                          setScriptDraft({ id: null, name: "", source: SCRIPT_TEMPLATE });
-                          setScriptError(null);
-                        }}
-                      >
-                        <Plus className="h-3 w-3" />
-                        Nuevo script
-                      </Button>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setPineDraft(WRUN_TEMPLATE_PINE);
+                            setPineError(null);
+                            setScriptDraft(null);
+                          }}
+                        >
+                          Desde Pine
+                        </Button>
+                        <Button
+                          variant="default"
+                          size="sm"
+                          onClick={() => {
+                            setScriptDraft({ id: null, name: "", source: WRUN_TEMPLATE });
+                            setScriptError(null);
+                            setScriptWarnings([]);
+                          }}
+                        >
+                          <Plus className="h-3 w-3" />
+                          Nuevo script
+                        </Button>
+                      </div>
                     </div>
                     {settings.scripts.length === 0 ? (
                       <div className="rounded-[10px] border border-dashed border-line px-4 py-6 text-center text-[11.5px] text-muted">
@@ -1536,9 +1675,11 @@ export function ChartViewer({
                                   {view?.error
                                     ? view.error
                                     : view
-                                      ? `${view.plots.length} ${
-                                          view.plots.length === 1 ? "serie" : "series"
-                                        } · ${view.plots.map((plot) => plot.title).join(", ")}`
+                                      ? view.pending
+                                        ? "Compilando a WebAssembly…"
+                                        : `${view.plots.length} ${
+                                            view.plots.length === 1 ? "serie" : "series"
+                                          } · ${view.plots.map((plot) => plot.title).join(", ")}`
                                       : "—"}
                                 </p>
                               </div>
@@ -1565,6 +1706,58 @@ export function ChartViewer({
                         })}
                       </div>
                     )}
+                    <div className="border-t border-line pt-3">
+                      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
+                        Biblioteca
+                      </p>
+                      <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
+                        Indicadores propios en wrun-ts listos para usar. Instálalos o quítalos
+                        cuando quieras; quedan guardados en tus scripts.
+                      </p>
+                      <div className="mt-2 space-y-1.5">
+                        {WRUN_CATALOG.map((item) => {
+                          const installed = settings.scripts.some(
+                            (script) => script.catalogId === item.id,
+                          );
+                          return (
+                            <div
+                              key={item.id}
+                              className="flex items-center gap-2 rounded-[10px] border border-line bg-panel-2/40 px-3 py-2"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-[12px] font-medium text-fg">
+                                  {item.name}
+                                </p>
+                                <p className="truncate text-[10.5px] text-muted">
+                                  {item.description}
+                                </p>
+                              </div>
+                              <Button
+                                variant={installed ? "ghost" : "default"}
+                                size="sm"
+                                onClick={() =>
+                                  installed
+                                    ? uninstallCatalogIndicator(item.id)
+                                    : installCatalogIndicator(item)
+                                }
+                              >
+                                {installed ? (
+                                  <>
+                                    <Trash2 className="h-3 w-3" />
+                                    Quitar
+                                  </>
+                                ) : (
+                                  <>
+                                    <Plus className="h-3 w-3" />
+                                    Instalar
+                                  </>
+                                )}
+                              </Button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
                 )}
               </TabsContent>

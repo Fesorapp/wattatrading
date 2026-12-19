@@ -22,7 +22,6 @@ import { priceDigits } from "@/lib/format";
 import { computeIndicator, type LineSpec, type SeriesValues } from "@/lib/indicators";
 import { applyLiveTick, type LiveBar, type LiveTick } from "@/lib/live";
 import { INTERVAL_SECONDS } from "@/lib/market";
-import { SCRIPT_COLORS, runScript } from "@/lib/script";
 import { uid } from "@/lib/trading";
 import type {
   ChartResponse,
@@ -61,11 +60,20 @@ export interface ChartHoverInfo {
   }>;
 }
 
+export interface ScriptResultView {
+  script: ScriptConfig;
+  plots: Array<{ title: string; values: SeriesValues; color: string }>;
+  error: string | null;
+  pending?: boolean;
+}
+
 export interface ChartWorkspace {
   tool: DrawingTool;
   drawings: Drawing[];
   indicators: IndicatorConfig[];
   scripts: ScriptConfig[];
+  /** Resultados ya compilados/ejecutados de los scripts (wrun-ts o mini-lenguaje). */
+  scriptResults?: ScriptResultView[];
   formatPrice: (price: number) => string;
   onCreateDrawing: (drawing: Drawing) => void;
   onEraseDrawing: (id: string) => void;
@@ -136,6 +144,7 @@ export function PriceChart({
   const activeTool = workspace?.tool ?? "cursor";
   const activeIndicators = workspace?.indicators;
   const activeScripts = workspace?.scripts;
+  const activeScriptResults = workspace?.scriptResults;
 
   const priceFormatterRef = React.useRef<(price: number) => string>(
     (price) => price.toFixed(2),
@@ -549,34 +558,30 @@ export function PriceChart({
       if (paneIndex > 0) chart.panes()[paneIndex]?.setHeight(118);
     }
 
-    (activeScripts ?? []).forEach((script, scriptIndex) => {
-      if (!script.enabled) return;
-      try {
-        const result = runScript(script.source, bars);
-        result.plots.forEach((plot, plotIndex) => {
-          addSeriesSpec(
-            {
-              key: `${script.id}-${plotIndex}`,
-              title: plot.title,
-              color: plot.color ?? SCRIPT_COLORS[(plotIndex + scriptIndex) % SCRIPT_COLORS.length],
-              values: plot.values,
-              kind: "line",
-              pane: "main",
-              format: "price",
-            },
-            0,
-          );
-        });
-      } catch {
-        // Si un script falla, el visor muestra el error en la barra lateral.
-      }
-    });
+    for (const view of activeScriptResults ?? []) {
+      const script = view.script;
+      if (!script.enabled) continue;
+      view.plots.forEach((plot, plotIndex) => {
+        addSeriesSpec(
+          {
+            key: `${script.id}-${plotIndex}`,
+            title: plot.title,
+            color: plot.color,
+            values: plot.values,
+            kind: "line",
+            pane: "main",
+            format: "price",
+          },
+          0,
+        );
+      });
+    }
 
     for (let index = 1; index < chart.panes().length; index += 1) {
       chart.panes()[index].setHeight(118);
     }
     hoverValuesRef.current = hoverEntries;
-  }, [activeIndicators, activeScripts, data, interval, intraday]);
+  }, [activeIndicators, activeScripts, activeScriptResults, data, interval, intraday]);
 
   React.useEffect(() => {
     primitiveRef.current?.requestUpdate();

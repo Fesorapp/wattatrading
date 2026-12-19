@@ -59,15 +59,13 @@ Ordenados por valor para quien usa la app. Marca cada punto al completarlo y an�
    - Firma de código del instalador, auto-actualizador y flujo de GitHub Releases.
    - Publicar el repositorio en GitHub y activar la CI incluida en `.github/workflows/ci.yml`.
 
-7. **Indicadores de TradingView: importador Pine abierto y catálogo instalable**
-   - **Investigado (19-dic-2026):** Pine Script es propietario de TradingView y su motor solo corre en sus servidores; no hay runtime/compilador oficial que se pueda incrustar ni API pública oficial para listar, ejecutar o instalar scripts de la comunidad. Los scripts publicados como *open-source* dejan ver su código (licencia MPL-2.0 por defecto, sujetos a las reglas de TradingView); los *protected* e *invite-only* no permiten ver el código. Los scrapers/APIs de terceros no son oficiales y no dan ejecución en local.
-   - **Plan recomendado:**
-     - Traductor de un subconjunto de Pine abierto pegado por el usuario (`//@version`, `indicator()`, `input.int/float/source/bool`, `ta.sma/ema/rsi/stdev/highest/lowest/crossover/crossunder/change`, `plot(... title=, color=color.*)`, `hline`, `color.*`, asignaciones y expresiones compatibles). Mostrar avisos de lo omitido (`request.security`, `plotshape`, `bgcolor`, arrays, objetos, tablas, bucles, funciones…) y validar con `runScript` antes de instalar.
-     - Pestaña **Tienda / Catálogo** en el diálogo del visor con indicadores propios listos para instalar/desinstalar (el usuario elige qué instalar; guardar `catalogId`/`origin` en `settings.scripts` y sanear en `sanitizeScripts`). No scrapear ni redistribuir scripts ajenos.
-   - *Sigue sin ser Pine Script completo: no ejecuta scripts de TradingView tal cual (protegidos, invite-only o con features no soportadas).*
+7. **Scripts wrun-ts, biblioteca y conversor Pine (base hecha)**
+   - **Hecho (19-dic-2026):** motor wrun-ts propio con el mismo esquema de openmarket.xyz: AssemblyScript 0.27.37 compilado a WebAssembly en el navegador, `//@lang=wrun-ts`, `param`/`output`, `onStart`/`onBar`, `bar.*`, kit TA (Sma, Ema, Rsi, Bb, Macd, Atr, Donchian, Cross…), ejecución vela a vela y errores con línea/columna en español. Biblioteca instalable con 6 indicadores propios (`catalogId`/`origin` en `settings.scripts`) y conversor de un subconjunto Pine open source con avisos.
+   - **Pendiente de esta línea:** editar parámetros de `param()` por script, más clases del kit (Ichimoku, Supertrend, squeeze…), paneles inferiores reales y `input()` de datos externos. El conversor Pine no cubre `request.security`, funciones de usuario, bucles, `plotshape`, `bgcolor` ni objetos gráficos, y no ejecuta Pine propietario/protegido.
+   - *OpenMarket no publica su compilador/kit propietario; se usa el mismo compilador open source (Apache-2.0) y una implementación compatible propia.*
 
 8. **Scripts (siguiente nivel)**
-   - `plotshape` / señales visuales sobre velas, estilos de línea y `hline`, entradas `input()` para parámetros del usuario.
+   - `plotshape` / señales visuales sobre velas, estilos de línea y parámetros editables en la interfaz.
 
 ## Ideas aparcadas
 
@@ -78,7 +76,7 @@ Ordenados por valor para quien usa la app. Marca cada punto al completarlo y an�
 ## Notas para retomar
 
 - El visor vive en `src/components/ChartViewer.tsx`; el motor de gráfico reutilizable (con `workspace` opcional para dibujos/indicadores/scripts) está en `src/components/PriceChart.tsx`.
-- Los scripts se interpretan en `src/lib/script.ts` (tokenizador + parser + evaluador, sin `eval`). Al cambiar el lenguaje, actualiza `docs/SCRIPTING.md` y la ayuda del diálogo del visor.
+- Los scripts nuevos son wrun-ts y viven en `src/lib/wrun/` (`source.ts` declaraciones, `kit.ts` clases TA, `compiler.ts` AssemblyScript→WASM, `runtime.ts` ejecución por velas, `pine.ts` conversor, `catalog.ts` biblioteca, `useScriptResults.ts` hook). Los scripts antiguos siguen en `src/lib/script.ts`. Al cambiar el lenguaje, actualiza `docs/SCRIPTING.md` y la ayuda del diálogo del visor.
 - Los indicadores y sus cálculos están en `src/lib/indicators.ts`; los dibujos, en `src/lib/drawings.ts` y `src/lib/drawingsPrimitive.ts`.
 - El estado persistente incluye `settings.chartDrawings`, `settings.indicators` y `settings.scripts`; `normalizeState` en `src/lib/trading.ts` los sanea al cargar.
 - Antes de dar algo por terminado: `npx tsc -b`, `npm run lint`, `npm run build` y, si aplica, `$env:CI='false'; npm run app:build`.

@@ -8,6 +8,13 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ### Añadido
 
+- Scripts **wrun-ts** al estilo de openmarket.xyz:
+  - Compilador AssemblyScript 0.27.37 a WebAssembly en el navegador (`src/lib/wrun/compiler.ts`), ejecución vela a vela con `onStart()`/`onBar()`, `bar.*`, `input`/`output` y estado de módulo.
+  - Declaraciones `//@lang=wrun-ts`, `param(...)`/`param.int`/`param.bool` y `output(...)` con colores, título, panel y máximo de 8 series; accesores `p_*()`/`out_*()`.
+  - Kit TA compatible: Sma, Ema, Rma, Wma, Hma, Vwma, Rsi, Stdev, Variance, Zscore, Bb, Keltner, Donchian, Macd, Atr, Tr, Highest, Lowest, Cross, Change, Mom, Roc, Sum, Cum, Fixnan; `nz`/`na` y `Math.*`.
+  - Errores de compilación traducidos al español con línea y columna del código del usuario; los scripts antiguos del mini-lenguaje se conservan.
+  - **Biblioteca** de indicadores propios wrun-ts instalables/desinstalables desde el visor (cruce de EMAs, RSI, Bollinger, MACD, ATR, Donchian), con `catalogId` y `origin` persistentes y saneados.
+  - **Convertir desde Pine**: traductor de un subconjunto open source (`input.*`, `ta.*`, `plot`, `hline`, colores, asignaciones) a wrun-ts, con avisos de lo omitido.
 - Estructura de repositorio: git, documentación (`README`, `docs/`), hoja de ruta, guía de contribución y CI de GitHub.
 - Identidad WATATRADING: nombre de marca más grande en la barra de título con tratamiento neón, logo cyberpunk nuevo (doble trazo cian/lime/magenta, cortes glitch, nodos y marco HUD) en la app, pantalla de carga, favicon y todos los iconos de escritorio (`.ico`, `.icns`, PNG y NSIS).
 - Scripts del visor con sintaxis estilo TradingView:

@@ -526,11 +526,21 @@ export function sanitizeScripts(value: unknown): ScriptConfig[] {
       typeof item.name === "string" && item.name.trim()
         ? item.name.trim().slice(0, 60)
         : `Script ${index + 1}`;
+    const origin =
+      item.origin === "catalog" || item.origin === "pine" || item.origin === "user"
+        ? item.origin
+        : undefined;
+    const catalogId =
+      typeof item.catalogId === "string" && item.catalogId.trim()
+        ? item.catalogId.trim().slice(0, 60)
+        : undefined;
     out.push({
       id,
       name,
-      source: item.source.slice(0, 8000),
+      source: item.source.slice(0, 16000),
       enabled: item.enabled !== false,
+      ...(catalogId ? { catalogId } : {}),
+      ...(origin ? { origin } : {}),
     });
   });
   return out;
