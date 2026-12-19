@@ -1,0 +1,80 @@
+# Hoja de ruta
+
+Estado y próximos pasos de Wattatrading. Este archivo es también el punto de traspaso entre sesiones: si retomas el proyecto, empieza por aquí y por [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## Estado actual
+
+- **Versión:** `0.1.0` (19 de diciembre de 2026).
+- **Base:** app de escritorio Tauri 2 (Windows), instalador NSIS funcional (`src-tauri/target/release/bundle/nsis/`).
+- **Verificación:** `npx tsc -b` sin errores; `npm run lint` sin errores (quedan avisos menores de hooks); `cargo test` con 11 pruebas en verde; visor probado en navegador (modo demo) y en escritorio con datos reales de BTC-USD.
+- **Repositorio:** git inicializado en la rama `main`, sin remoto configurado todavía.
+
+## Hecho
+
+### Aplicación base
+
+- [x] Fork de ChartDesk: identidad, paleta oscura, tokens, fuentes Inter y Geist Mono.
+- [x] Backend Rust: Yahoo Finance, FRED, caché, reintentos, estado JSON con respaldos.
+- [x] Ventana sin marco con barra propia y Mica; instalador NSIS.
+- [x] Cartera FIFO, órdenes a mercado y límite, historial de patrimonio, lista de seguimiento, KPI, cinta de precios y paleta de comandos.
+- [x] Modo demo en navegador con persistencia en `localStorage`.
+
+### Gráfico
+
+- [x] Barra de intervalos `1m → 1 mes` y rangos `1D → MAX`.
+- [x] Ajuste automático de rango según intervalo y memoria de rango/intervalo por activo.
+- [x] Tiempo real: tick de la vela actual, vela nueva por periodo y resincronización silenciosa cada 20 s.
+
+### Visor ampliado
+
+- [x] Apertura por botón «Visor» o doble clic; cierre con «Volver» o `Esc`.
+- [x] Dibujos (tendencia, horizontal, vertical, rectángulo, Fibonacci) con borrador, deshacer/rehacer, borrar todo y persistencia por activo e intervalo.
+- [x] Indicadores SMA, EMA, Bollinger, VWAP, RSI y MACD con parámetros editables y paneles propios para osciladores.
+- [x] Scripts propios con mini-lenguaje seguro y editor con validación.
+- [x] Leyenda OHLC en vivo y panel de métricas del periodo.
+
+## Próximos pasos
+
+Ordenados por valor para quien usa la app. Marca cada punto al completarlo y anótalo en `CHANGELOG.md`.
+
+1. **Scripts más cerca de TradingView** *(en curso)*
+   - Prefijos `ta.*` y `math.*` (`ta.sma`, `ta.ema`, `ta.rsi`, `ta.crossover`…).
+   - `plot(expresión, title="…", color="…")` además de `plot("Título", expresión)`.
+   - Comparaciones (`>`, `<`, `>=`, `<=`, `==`, `!=`), `and`/`or`/`not`, ternario `cond ? a : b`.
+   - Funciones `crossover`, `crossunder`, `nz`.
+   - *No ejecuta Pine Script de TradingView; solo acerca la sintaxis.*
+
+2. **Más indicadores integrados**
+   - Estocástico, ATR/ADX, OBV, Williams %R, Donchian o SuperTrend, reutilizando el motor de `src/lib/indicators.ts` y la metadata `INDICATOR_META`.
+
+3. **Más herramientas de dibujo**
+   - Canal paralelo, línea extendida/rayo, texto/nota, selección de un dibujo para recolorear o mover, y ajuste fino a OHLC.
+
+4. **Alertas y gestión de riesgo**
+   - Alertas de precio sobre símbolos y niveles; stop-loss / take-profit asociados a posiciones.
+
+5. **Más histórico**
+   - Cargar velas anteriores al arrastrar hacia la izquierda (paginación del histórico de Yahoo).
+
+6. **Comparación y organización**
+   - Comparar un activo contra un índice (p. ej. S&P 500) en el mismo gráfico.
+   - Reordenar y fijar elementos de la lista de seguimiento; exportar velas u operaciones a CSV.
+
+7. **Distribución**
+   - Firma de código del instalador, auto-actualizador y flujo de GitHub Releases.
+   - Publicar el repositorio en GitHub y activar la CI incluida en `.github/workflows/ci.yml`.
+
+## Ideas aparcadas
+
+- Importar scripts de Pine Script (requiere un subconjunto mucho mayor del lenguaje; probablemente mejor como traductor que como intérprete).
+- Modo claro / densidad ajustable de interfaz.
+- Backtesting de scripts sobre el histórico visible.
+
+## Notas para retomar
+
+- El visor vive en `src/components/ChartViewer.tsx`; el motor de gráfico reutilizable (con `workspace` opcional para dibujos/indicadores/scripts) está en `src/components/PriceChart.tsx`.
+- Los scripts se interpretan en `src/lib/script.ts` (tokenizador + parser + evaluador, sin `eval`). Al cambiar el lenguaje, actualiza `docs/SCRIPTING.md` y la ayuda del diálogo del visor.
+- Los indicadores y sus cálculos están en `src/lib/indicators.ts`; los dibujos, en `src/lib/drawings.ts` y `src/lib/drawingsPrimitive.ts`.
+- El estado persistente incluye `settings.chartDrawings`, `settings.indicators` y `settings.scripts`; `normalizeState` en `src/lib/trading.ts` los sanea al cargar.
+- Antes de dar algo por terminado: `npx tsc -b`, `npm run lint`, `npm run build` y, si aplica, `$env:CI='false'; npm run app:build`.
+- Toda la documentación de trabajo está en el repositorio (no depende del historial de conversaciones).

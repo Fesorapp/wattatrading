@@ -1,0 +1,36 @@
+# Changelog
+
+Todos los cambios relevantes de Wattatrading se documentan en este archivo.
+
+El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
+
+## [No publicado]
+
+### Añadido
+
+- Estructura de repositorio: git, documentación (`README`, `docs/`), hoja de ruta, guía de contribución y CI de GitHub.
+
+## [0.1.0] — 2026-12-19
+
+Primera versión empaquetada de Wattatrading (fork de ChartDesk).
+
+### Añadido
+
+- Aplicación de escritorio con Tauri 2: ventana sin marco, barra de título propia con arrastre y controles, efecto Mica en Windows 11, instalador NSIS para Windows x64.
+- Backend Rust con comandos `app_info`, `load_state`, `save_state`, `fetch_chart`, `fetch_quotes`, `fetch_sparks`, `search_symbols` y `fetch_fred`; caché en memoria, reintentos, almacenamiento atómico con respaldo diario y 11 pruebas unitarias.
+- Gráfico de velas con Lightweight Charts: barra de intervalos `1m → 1 mes`, rangos `1D → MAX`, volumen, cierre anterior y línea de precio; ajuste automático de rango cuando el intervalo no cabe.
+- Preferencias de gráfico por activo (rango e intervalo) con herencia del último usado.
+- Gráfico en tiempo real: sondeo de cotizaciones cada 5 s, movimiento de la vela actual, apertura de vela nueva al cambiar de periodo y resincronización silenciosa cada 20 s sin perder zoom ni desplazamiento (solo con mercado abierto o cripto).
+- Visor ampliado de activo (botón «Visor» o doble clic):
+  - Dibujos: tendencia, horizontal, vertical, rectángulo y Fibonacci; borrador, deshacer/rehacer, borrar todos y persistencia por activo e intervalo.
+  - Indicadores: SMA, EMA, Bandas de Bollinger, VWAP, RSI y MACD (estos dos en paneles propios), con parámetros editables.
+  - Scripts propios con mini-lenguaje seguro: variables `open/high/low/close/volume/hl2/hlc3/ohlc4`, funciones `sma`, `ema`, `rsi`, `stdev`, `highest`, `lowest`, `change`, `shift`, `abs`, `sqrt`, `max`, `min`, hasta 8 `plot(...)`, errores con línea y editor con validación.
+  - Leyenda OHLC en vivo, panel de métricas del periodo (variación, rango medio, ATR 14, volatilidad anual estimada, volumen total y medio, velas) y tarjetas de indicadores/scripts activos.
+- Cartera FIFO con precio medio, P&L realizado/no realizado, efectivo y exposición; historial de patrimonio.
+- Órdenes a mercado y límite simuladas, con ejecución de límites, historial y cancelación.
+- Lista de seguimiento con sparklines, búsqueda remota y secciones; cinta de precios, tarjetas KPI, gráfica de resumen y paleta de comandos (`Ctrl+K`).
+- Proveedor demo para navegador con persistencia en `localStorage`.
+- Licencia AGPL-3.0-only, avisos de terceros y README inicial.
+
+[No publicado]: https://github.com/
+[0.1.0]: https://github.com/

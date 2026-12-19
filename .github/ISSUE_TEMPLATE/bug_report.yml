@@ -1,0 +1,53 @@
+name: Error o fallo
+description: Algo no funciona como debería
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: ¿Qué ocurrió?
+      description: Cuenta qué esperabas y qué pasó en su lugar.
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Pasos para reproducirlo
+      placeholder: |
+        1. Abrir...
+        2. Hacer clic en...
+        3. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Zona afectada
+      options:
+        - Gráfico
+        - Visor (dibujos, indicadores, scripts, métricas)
+        - Cartera y órdenes
+        - Lista de seguimiento y búsqueda
+        - Interfaz / ventana
+        - Datos / backend
+        - Otro
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Versión y entorno
+      placeholder: "Wattatrading 0.1.0 · Windows 11"
+    validations:
+      required: true
+
+  - type: textarea
+    id: extra
+    attributes:
+      label: Capturas o registros (opcional)
+      description: Arrastra imágenes o pega mensajes de error.
+    validations:
+      required: false

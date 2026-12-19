@@ -1,0 +1,43 @@
+name: Idea o mejora
+description: Propón una funcionalidad nueva o un cambio
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: ¿Qué necesidad resuelve?
+      description: Qué haces ahora y qué te gustaría poder hacer.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Propuesta
+      description: Cómo imaginas la solución y cómo se vería en la app.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Zona de la app
+      options:
+        - Gráfico
+        - Visor (dibujos, indicadores, scripts, métricas)
+        - Cartera y órdenes
+        - Lista de seguimiento y búsqueda
+        - Interfaz / ventana
+        - Datos / backend
+        - Distribución
+        - Otro
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Comprobaciones
+      options:
+        - label: He revisado ROADMAP.md y no está ya planificado.
+          required: false

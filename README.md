@@ -1,15 +1,32 @@
 # Wattatrading
 
-Terminal de trading de escritorio para Windows: gráfico de velas, cartera con P&L en tiempo real, órdenes a mercado y límite, lista de seguimiento y resumen de patrimonio. Escritorio nativo con Tauri 2 (WebView2) y backend de datos en Rust, sin Electron ni servidor externo.
+Terminal de trading de escritorio para Windows: gráfico de velas, visor de análisis estilo TradingView, cartera con P&L en tiempo real, órdenes a mercado y límite, lista de seguimiento y resumen de patrimonio. Escritorio nativo con **Tauri 2** (WebView2) y backend de datos en **Rust**, sin Electron ni servidor externo.
 
 Es un fork/derivado de [ChartDesk](https://github.com/0xh0ll0w/ChartDesk) con interfaz nueva en React + TypeScript, backend portado a Rust y empaquetado de escritorio con Tauri.
 
+> **Estado:** `v0.1.0` — funcional y empaquetada (instalador NSIS para Windows 64 bits). En desarrollo activo; ver [ROADMAP.md](ROADMAP.md).
+
 ## Funcionalidad
 
-- Gráfico de velas (TradingView Lightweight Charts) con barra de intervalos estilo TradingView (`1m → 1 mes`), rangos `1D → MAX`, volumen, cierre anterior y línea de precio. Si el intervalo pedido no cabe en el rango activo (p. ej. `5m` con `6M`), la app salta sola al mayor rango que Yahoo permite (`5D` para 5 min, `1D` para 1 min).
-- Cada activo recuerda su rango e intervalo (BTC en 5 min, AAPL en diario); los activos que abres por primera vez heredan el último usado.
-- Gráfico en tiempo real: con el mercado abierto (o en cripto, 24 h) las cotizaciones se piden cada 5 s, la última vela se mueve con cada tick (cierre, máximo, mínimo y volumen) y al cambiar de periodo se abre una vela nueva; cada 20 s se resincroniza con el backend sin perder zoom ni desplazamiento. Con el mercado cerrado el gráfico queda quieto.
-- Visor ampliado (botón «Visor» o doble clic en el gráfico): riel de dibujo con línea de tendencia, horizontal, vertical, rectángulo, Fibonacci y borrador, más deshacer/rehacer/borrar; indicadores SMA, EMA, Bollinger, VWAP, RSI y MACD (estos dos en paneles propios); scripts personalizados con un mini-lenguaje seguro (variables `open/high/low/close/volume`, funciones `sma`, `ema`, `rsi`, `stdev`, `highest`, `lowest`, `change`, `shift`, `abs`, `sqrt`, `max`, `min`, operadores y `plot`); leyenda OHLC en vivo y panel de métricas del periodo (variación, rango medio, ATR, volatilidad estimada, volumen). Los dibujos se guardan por activo e intervalo y todo persiste al reabrir.
+### Gráfico
+
+- Velas (TradingView Lightweight Charts) con barra de intervalos estilo TradingView (`1m → 1 mes`), rangos `1D → MAX`, volumen, cierre anterior y línea de precio.
+- Si el intervalo pedido no cabe en el rango activo (p. ej. `5m` con `6M`), la app salta sola al mayor rango que Yahoo permite (`5D` para 5 min, `1D` para 1 min).
+- Cada activo recuerda su rango e intervalo (BTC en 5 min, AAPL en diario); los activos nuevos heredan el último usado.
+- **Tiempo real:** con el mercado abierto (o en cripto, 24 h) las cotizaciones se piden cada 5 s, la última vela se mueve con cada tick (cierre, máximo, mínimo y volumen) y al cambiar de periodo se abre una vela nueva; cada 20 s se resincroniza con el backend sin perder zoom ni desplazamiento. Con el mercado cerrado el gráfico queda quieto.
+
+### Visor ampliado
+
+Se abre con el botón **«Visor»** o con doble clic sobre el gráfico, y se cierra con **«Volver»** o `Esc`.
+
+- **Dibujos:** línea de tendencia, horizontal, vertical, rectángulo y retroceso de Fibonacci, con borrador por clic, deshacer/rehacer (`Ctrl+Z` / `Ctrl+Y`), borrar todos y vista previa mientras se traza. Se guardan por activo e intervalo (`"NVDA|1m"`) y siguen anclados a precio y tiempo al cambiar de rango, zoom o intervalo.
+- **Indicadores:** SMA, EMA, Bandas de Bollinger y VWAP sobre el precio; RSI y MACD en paneles propios, con parámetros editables.
+- **Scripts:** indicadores propios con un mini-lenguaje seguro (sin `eval`), con series `open/high/low/close/volume`, funciones técnicas, `plot(...)` y errores con número de línea. Ver [docs/SCRIPTING.md](docs/SCRIPTING.md). *No es Pine Script de TradingView.*
+- **Leyenda OHLC en vivo** bajo el símbolo y **panel de métricas** del periodo: último precio, variación, apertura, máximo, mínimo, rango medio, ATR (14), volatilidad anual estimada, volumen total/medio y número de velas.
+- Todo (dibujos, indicadores, scripts) persiste al reabrir la app.
+
+### Cartera y seguimiento
+
 - Lista de seguimiento con sparklines, búsqueda remota y secciones (Favoritos, Índices, Cripto, Macro).
 - Panel de órdenes: compra/venta a mercado y límite, porcentajes rápidos (25/50/Máx), validación de poder de compra y unidades disponibles.
 - Ejecución de órdenes límite con las cotizaciones periódicas, historial y cancelación.
@@ -33,29 +50,61 @@ Es un fork/derivado de [ChartDesk](https://github.com/0xh0ll0w/ChartDesk) con in
 
 ```bash
 npm install          # dependencias del frontend
-npm run app:dev      # app de escritorio en desarrollo (Tauri + Vite)
-npm run app:build    # instalador NSIS en src-tauri/target/release/bundle/nsis/
 npm run dev          # solo interfaz en el navegador (modo demo, datos simulados)
 npm run build        # typecheck + build del frontend
+npm run lint         # oxlint
+npm run app:dev      # app de escritorio en desarrollo (Tauri + Vite)
+npm run app:build    # ejecutable + instalador NSIS en src-tauri/target/release/bundle/nsis/
 ```
 
-Si `tauri build` falla con `invalid value '1' for '--ci'`, ejecuta con `CI=false` en el entorno.
+Si `tauri build` falla con `invalid value '1' for '--ci'`, ejecuta con `CI=false` en el entorno:
 
-## Datos y privacidad
+```powershell
+$env:CI = 'false'; npm run app:build
+```
 
-- Todo se ejecuta en local; no hay backend remoto.
-- El estado de la cartera se guarda en `%APPDATA%\com.wattatrading.desktop\` (`userdata.json` + respaldos diarios).
-- En el navegador (sin Tauri) la app usa un proveedor demo determinista con persistencia en `localStorage`, para revisar la interfaz sin conexión.
+Pruebas del backend:
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml
+```
 
 ## Estructura
 
 ```
-src/                 interfaz React (componentes, lib de dominio, estilos)
-src-tauri/           app Tauri y backend Rust (market, upstream, cache, fred, storage)
+wattatrading/
+├─ src/                     interfaz React
+│  ├─ components/           pantallas y componentes (PriceChart, ChartViewer, …)
+│  ├─ components/ui/        primitivas shadcn/ui (Radix)
+│  ├─ components/tremor/    tarjetas y gráficas Tremor adaptadas
+│  └─ lib/                  dominio: mercado, indicadores, scripts, dibujos, cartera
+├─ src-tauri/               app Tauri y backend Rust (market, upstream, cache, storage, fred)
+├─ docs/                    arquitectura y referencia de scripts
+├─ .github/                 CI y plantillas de issues / pull requests
+├─ CHANGELOG.md             historial de versiones
+├─ ROADMAP.md               estado, próximos pasos e ideas
+└─ CONTRIBUTING.md          convenciones de trabajo
 ```
+
+## Documentación
+
+| Documento | Contenido |
+| --- | --- |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Cómo está montada la app: capas, módulos, flujos de datos, persistencia y visor. |
+| [docs/SCRIPTING.md](docs/SCRIPTING.md) | Referencia del mini-lenguaje de scripts del visor. |
+| [ROADMAP.md](ROADMAP.md) | Qué está hecho, qué sigue y notas para retomar el trabajo. |
+| [CHANGELOG.md](CHANGELOG.md) | Cambios por versión. |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Convenciones de código, commits y verificación. |
+| [THIRD-PARTY.txt](THIRD-PARTY.txt) | Créditos y licencias de terceros. |
+
+## Datos y privacidad
+
+- Todo se ejecuta en local; no hay backend remoto.
+- El estado de la cartera y las preferencias se guardan en `%APPDATA%\com.wattatrading.desktop\` (`userdata.json` + respaldos diarios).
+- En el navegador (sin Tauri) la app usa un proveedor demo determinista con persistencia en `localStorage`, para revisar la interfaz sin conexión.
 
 ## Licencia y créditos
 
 - Código bajo **AGPL-3.0-only** (ver `LICENSE.txt`).
 - Créditos de terceros en `THIRD-PARTY.txt` (ChartDesk, Lightweight Charts, Tremor Raw, Radix, Recharts, Motion, lucide, fuentes…).
-- Los datos de mercado son informativos; las órdenes son simuladas sobre el efectivo de la cartera local.
+- Los datos de mercado son informativos; las órdenes son simuladas sobre el efectivo de la cartera local. Wattatrading no está afiliado a Yahoo ni a TradingView.

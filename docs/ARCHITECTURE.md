@@ -1,0 +1,151 @@
+# Arquitectura
+
+Mapa técnico de Wattatrading para orientarse rápido antes de tocar código.
+
+## Visión general
+
+```mermaid
+flowchart LR
+  subgraph Escritorio["Tauri 2 (Windows)"]
+    UI["Frontend React 19<br/>src/"] -->|invoke IPC| Rust["Backend Rust<br/>src-tauri/src/"]
+    Rust --> Cache[(Caché en memoria)]
+    Rust --> Upstream["Yahoo Finance · FRED"]
+    Rust --> Disk[("%APPDATA%\\com.wattatrading.desktop\\<br/>userdata.json + respaldos")]
+  end
+  UI -. "sin puente Tauri (navegador)" .-> Demo["Proveedor demo<br/>src/lib/demo.ts + localStorage"]
+```
+
+- **Frontend:** React 19 + TypeScript + Vite + Tailwind CSS v4. Componentes de `components/ui` (shadcn/ui sobre Radix), gráficas de `components/tremor` (adaptadas con Recharts) y Lightweight Charts para velas.
+- **Backend:** Rust con comandos Tauri (`market.rs`), clientes HTTP a Yahoo/FRED (`upstream.rs`, `fred.rs`), caché (`cache.rs`) y almacenamiento (`storage.rs`).
+- **Sin servidor externo:** todo el estado vive en disco; en el navegador se usa un proveedor demo determinista.
+
+## Frontend (`src/`)
+
+| Archivo | Responsabilidad |
+| --- | --- |
+| `App.tsx` | Estado raíz (`AppStateData`), carga/guardado con retardo de 650 ms, temporizadores de cotizaciones (5 s) y resincronización (20 s), apertura del visor, toasts y composición del layout. |
+| `components/PriceChart.tsx` | Motor del gráfico: velas, volumen, escala de tiempo, zoom/desplazamiento, tick en vivo y, opcionalmente, dibujos + indicadores + scripts mediante `workspace`. |
+| `components/ChartViewer.tsx` | Visor ampliado: cabecera, barra de intervalos/rangos, riel de dibujo, leyenda OHLC, panel de métricas y diálogo de indicadores/scripts. |
+| `components/InstrumentHeader.tsx` | Cabecera del activo en la vista principal; botón «Visor». |
+| `components/WatchSidebar.tsx`, `TickerMarquee.tsx`, `CommandPalette.tsx` | Lista de seguimiento, cinta de precios y paleta (`Ctrl+K`). |
+| `components/KpiCards.tsx`, `SummaryCard.tsx` | Tarjetas KPI y resumen de patrimonio. |
+| `components/OrderPanel.tsx`, `OrdersList.tsx`, `PositionsTable.tsx` | Órdenes, historial y posiciones. |
+| `components/TitleBar.tsx`, `Toasts.tsx`, `WattMark.tsx` | Ventana sin marco, notificaciones y marca. |
+| `lib/api.ts` | Capa tipada sobre IPC: decide entre backend Rust o demo. |
+| `lib/demo.ts` | Backend simulado para navegador (comandos `fetch_chart`, `fetch_quotes`, … y estado en `localStorage`). |
+| `lib/market.ts` | Rangos, intervalos, etiquetas, `rangeForInterval`, lista de seguimiento por defecto y helpers de símbolos. |
+| `lib/types.ts` | Tipos compartidos de dominio, ajustes y estado. |
+| `lib/trading.ts` | Estado inicial, normalización/saneado (`normalizeState`), cartera FIFO, órdenes y cálculos de P&L. |
+| `lib/live.ts` | `applyLiveTick`: aplica un tick a la última vela o abre una nueva según el periodo. |
+| `lib/chartTime.ts` | Conversión de tiempos, etiquetas y `prepareBars` (ordena y limpia velas). |
+| `lib/indicators.ts` | Matemática de series (SMA, EMA, RSI, desviación, máximos/mínimos), indicadores integrados, `INDICATOR_META` y `computeMetrics`. |
+| `lib/script.ts` | Tokenizador, analizador y evaluador del mini-lenguaje de scripts (sin `eval`). |
+| `lib/drawings.ts` | Tipos, colores, niveles de Fibonacci y saneado de dibujos. |
+| `lib/drawingsPrimitive.ts` | Primitiva de Lightweight Charts que dibuja y detecta clics sobre los dibujos. |
+| `lib/format.ts` | Formato de precios, porcentajes, volumen y números. |
+| `lib/utils.ts` | Utilidad `cn` (clsx + tailwind-merge). |
+
+### Flujo de datos y estado
+
+1. **Arranque:** `App` llama a `api.loadState()`. Si no hay estado, `defaultState()` crea cartera demo y lista de seguimiento. El modo backend se decide en `resolveBackend()` invocando `app_info` y comprobando `backend === "rust"` (el navegador integrado de Nyxs también expone `__TAURI_INTERNALS__`, así que no basta con esa comprobación).
+2. **Guardado:** cualquier cambio de estado se persiste con un retardo de 650 ms (`api.saveState`). En Rust se escribe de forma atómica con respaldo diario; en demo, en `localStorage` bajo `wattatrading:demo-state`.
+3. **Gráfico:** al cambiar símbolo, rango o intervalo se pide `fetch_chart`. El intervalo efectivo puede ajustarse con `rangeForInterval` si no cabe en el rango. Cada activo guarda su `{ range, interval }` en `settings.chartPrefs`.
+4. **Tiempo real:** cada 5 s se pide `fetch_quotes` para los símbolos visibles. Si el mercado está abierto (o es cripto) se aplica `applyLiveTick` a la última vela; cada 20 s se vuelve a pedir el gráfico sin tocar zoom ni desplazamiento. La cotización en vivo se guarda en el estado para cabecera, leyenda y métricas.
+5. **Visor:** al abrirse, sustituye la vista principal (la barra de título permanece). Recibe el gráfico cargado, la cotización en vivo y `onUpdateSettings`, que aplica cambios parciales sobre `settings`.
+
+### Motor del gráfico (`PriceChart`)
+
+- Crea el gráfico y las series de velas/volumen una vez; los efectos posteriores actualizan datos (`prepareBars`), indicadores y dibujos.
+- `workspace` es opcional: la vista principal lo omite y el visor lo aporta con herramienta activa, dibujos, indicadores, scripts y callbacks.
+- **Dibujos:** los puntos se guardan como `{ time, price }`; al pintar se traducen a píxeles con `timeScale().logicalToCoordinate` y `series.priceToCoordinate`, por lo que siguen al activo al hacer zoom, desplazar o cambiar de rango. Los clics se convierten a la vela más cercana y a precio con `coordinateToLogical` / `coordinateToPrice`. El borrador se dibuja con trazo discontinuo.
+- **Indicadores:** los superpuestos van al panel 0; los osciladores (`pane: true`) crean paneles nuevos con `chart.addPane()` y altura fija. Las líneas de precio (RSI 70/50/30, cero del MACD) se añaden con `createPriceLine`.
+- **Scripts:** `runScript` devuelve series que se pintan como líneas en el panel 0 con la paleta `SCRIPT_COLORS`; los errores se muestran en el panel lateral, no rompen el gráfico.
+- **Tick en vivo:** actualiza la serie con `series.update`, mantiene `barsRef`/`barIndexRef` al día y emite la información de hover para la leyenda y las métricas.
+
+### Visor (`ChartViewer`)
+
+- **Clave de dibujos:** `${symbol}|${interval}` con el intervalo con el que se cargaron las velas. Cambiar de intervalo cambia de conjunto de dibujos.
+- **Deshacer/rehacer:** pilas de hasta 24 instantáneas de `Drawing[]`; se limpian al cambiar de clave de dibujos. Atajos: `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` o `Ctrl+Y`; `Esc` vuelve a la herramienta de cursor.
+- **Indicadores y scripts:** son globales (no por activo) y se guardan en `settings.indicators` y `settings.scripts`. El diálogo tiene pestañas «Indicadores» (activos con parámetros + catálogo) y «Scripts» (editor, validación con `runScript` sobre las velas actuales y lista).
+- **Métricas:** `computeMetrics(bars, interval)` calcula resumen del periodo; se muestran en el panel lateral y en la leyenda se ve el OHLC de la vela bajo el cursor (o de la última vela en vivo).
+
+### Proveedor demo
+
+- `demo.ts` implementa los mismos comandos que el backend Rust. `demoChart` genera hasta 320 velas deterministas; `demoQuote` añade una variación sinusoidal para simular ticks.
+- Útil para revisar interfaz y visor con `npm run dev` sin compilar Tauri.
+
+## Backend Rust (`src-tauri/src/`)
+
+| Módulo | Contenido |
+| --- | --- |
+| `lib.rs` | Arranque de Tauri, plugin de registro, estado compartido `Backend` y registro de comandos. |
+| `main.rs` | Punto de entrada que llama a `wattatrading_lib::run()`. |
+| `market.rs` | Comandos Tauri: `fetch_chart`, `fetch_quotes`, `fetch_sparks`, `search_symbols`, `fetch_fred`, `load_state`, `save_state`, `app_info`; transformación de respuestas de Yahoo y pruebas unitarias. |
+| `upstream.rs` | Cliente HTTP a Yahoo Finance (cabeceras, reintentos, cookies). |
+| `cache.rs` | Caché en memoria con caducidad para respuestas de mercado. |
+| `storage.rs` | Lectura/escritura atómica de `userdata.json` y respaldos diarios. |
+| `fred.rs` | Cliente de la API de FRED. |
+| `models.rs` | Estructuras serde de respuestas y estado. |
+
+- `state_json` se transporta como `serde_json::Value` genérico: añadir campos a `Settings` en TypeScript no requiere cambios en Rust.
+- Ruta de datos: `%APPDATA%\com.wattatrading.desktop\` (`app_info` expone `dataDir` y `stateFile`).
+- Configuración de la ventana en `src-tauri/tauri.conf.json`: sin marco, Mica oscuro, 1440×900, mínimos 1180×720, CSP restrictiva, instalador NSIS.
+
+## Persistencia
+
+`AppStateData` (TypeScript) se guarda tal cual como JSON. Campos relevantes:
+
+```jsonc
+{
+  "version": 1,
+  "startingCash": 100000,
+  "cash": 0,
+  "positions": [],
+  "orders": [],
+  "fills": [],
+  "watchlist": [],
+  "equityHistory": [],
+  "dayHistory": [],
+  "settings": {
+    "lastSymbol": "BTC-USD",
+    "lastRange": "1D",
+    "lastInterval": "5m",
+    "chartPrefs": { "BTC-USD": { "range": "1D", "interval": "5m" } },
+    "chartDrawings": {
+      "NVDA|1m": [
+        { "id": "drw_…", "kind": "horizontal", "color": "#3B82F6", "points": [{ "time": 1730000000, "price": 142.5 }] }
+      ]
+    },
+    "indicators": [
+      { "id": "ind_…", "kind": "ema", "params": { "length": 50 }, "enabled": true }
+    ],
+    "scripts": [
+      { "id": "scr_…", "name": "Cruce de medias", "source": "rapida = ema(close, 9)\n…", "enabled": true }
+    ]
+  }
+}
+```
+
+- `chartDrawings` solo guarda claves con dibujos; `sanitizeChartDrawings` elimina las vacías.
+- `normalizeState` (`lib/trading.ts`) sanea dibujos, indicadores y scripts al cargar; los datos desconocidos o corruptos se descartan sin romper la app.
+- Tiempos de dibujo: segundos UTC en intradía o `"AAAA-MM-DD"` en velas diarias o mayores, igual que la serie del gráfico.
+
+## Verificación
+
+```bash
+npx tsc -b                                         # tipos (proyecto completo)
+npm run lint                                       # oxlint
+npm run build                                      # frontend de producción
+cargo test --manifest-path src-tauri/Cargo.toml    # pruebas Rust
+$env:CI = 'false'; npm run app:build               # escritorio + instalador NSIS (PowerShell)
+```
+
+El visor y los scripts se pueden probar rápido en `npm run dev` (modo demo). Para probar la app completa, `npm run app:dev` o el `.exe` generado.
+
+## Convenciones visuales
+
+- Tema oscuro de terminal financiero; tokens en `src/index.css` (`bg`, `panel`, `fg`, verde/rojo, ámbar).
+- Inter para interfaz y Geist Mono para números, con `tabular-nums`.
+- Radios 10–12 px, filas compactas, números alineados a la derecha.
+- Iconos exclusivamente de `lucide-react`; sin emojis; sin `alert()`; sin controles nativos sin estilizar.
+- Transiciones de 150–200 ms (fade + desplazamiento de 8 px, sin rebotes).
