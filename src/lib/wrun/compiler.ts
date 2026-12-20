@@ -1,7 +1,7 @@
 /**
  * Compilador de scripts wrun-ts: AssemblyScript (sintaxis TypeScript) a
  * WebAssembly, en el navegador, con el compilador oficial `assemblyscript`
- * 0.27.37 (el mismo dialecto y versión que usa openmarket.xyz).
+ * 0.27.37.
  */
 import { WRUN_KIT_PRELUDE } from "./kit";
 import { parseWrunSource, type WrunMeta } from "./source";

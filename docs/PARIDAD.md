@@ -1,8 +1,8 @@
-# Paridad con TradingView y openmarket.xyz
+# Paridad con TradingView
 
 Estado de los indicadores y herramientas de dibujo de WATATRADING frente a la
-lista oficial de TradingView y a los scripts de openmarket.xyz. Revisado el
-2026-12-20 con un agente revisor independiente.
+lista oficial de TradingView. Revisado el 2026-12-20 con un agente revisor
+independiente.
 
 ## Indicadores nativos (90)
 
@@ -27,7 +27,7 @@ día UTC.
 ## Scripts wrun-ts (34 scripts, kit de 53 clases públicas + 26 extra)
 
 Biblioteca instalable en el visor (`src/lib/wrun/catalog.ts`) con más de 50
-clases TA compatibles con el esquema de openmarket.xyz (`//@lang=wrun-ts`,
+clases TA compatibles con el formato wrun-ts (`//@lang=wrun-ts`,
 `param`, `output`, `strategy`, `onStart`/`onBar`). Ver
 [docs/SCRIPTING.md](SCRIPTING.md).
 
@@ -65,7 +65,7 @@ De la revisión de paridad quedan como siguientes pasos, no bloqueantes:
   clave automáticos.
 - **Scripts de estructura de mercado** (BOS/CHoCH, order blocks, FVG,
   divergencias RSI, fractales, RVOL, timeframe superior) y los kits `structure`,
-  `levels` y `order-flow` de openmarket: requieren marcadores sobre el precio
+  `levels` y `order-flow`: requieren marcadores sobre el precio
   en scripts wrun-ts.
 - **Indicadores con marcadores sobre velas** (Pivot Points High/Low, Williams
   Fractal, MA Cross con señal): el motor nativo dibuja líneas, no marcadores.

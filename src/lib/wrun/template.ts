@@ -1,6 +1,5 @@
 export const WRUN_TEMPLATE = `//@lang=wrun-ts
-// Cruce de medias: sintaxis TypeScript (AssemblyScript) compilada a WebAssembly,
-// el mismo esquema de scripts que usa openmarket.xyz (wrun) para este subconjunto.
+// Cruce de medias: sintaxis TypeScript (AssemblyScript) compilada a WebAssembly.
 param("rapida", 9, { min: 1, max: 200, description: "Periodo de la EMA rapida" });
 param("lenta", 21, { min: 1, max: 400, description: "Periodo de la EMA lenta" });
 output("rapida", line, overlay, { color: "#3B82F6", width: 2, description: "EMA rapida" });

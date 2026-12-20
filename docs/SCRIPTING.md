@@ -1,6 +1,6 @@
 # Scripts del visor (wrun-ts)
 
-WATATRADING usa **wrun-ts**, el mismo esquema de scripting que [openmarket.xyz](https://openmarket.xyz): escribes TypeScript (en realidad **AssemblyScript 0.27.37**) y se compila a **WebAssembly** dentro de tu equipo. Después el motor lo ejecuta **vela a vela** y dibuja cada `output(...)` sobre el gráfico. Si el script declara `strategy(...)`, además opera una cuenta simulada y el **testador** aparece bajo el gráfico.
+WATATRADING usa **wrun-ts**, su propio esquema de scripting: escribes TypeScript (en realidad **AssemblyScript 0.27.37**) y se compila a **WebAssembly** dentro de tu equipo. Después el motor lo ejecuta **vela a vela** y dibuja cada `output(...)` sobre el gráfico. Si el script declara `strategy(...)`, además opera una cuenta simulada y el **testador** aparece bajo el gráfico.
 
 El código está en `src/lib/wrun/`:
 
@@ -65,7 +65,7 @@ Cada clase se actualiza una vez por vela con `.update(...)`; devuelve `NaN` mien
 
 ### Extra `ta-plus`
 
-Las 26 clases equivalentes al módulo `./sdk/ta-plus` de openmarket. Siguen la misma regla: `NaN` durante el calentamiento y mientras un valor no finito esté dentro de la ventana; los campos públicos se leen tras `update`.
+Las 26 clases del bloque `ta-plus`. Siguen la misma regla: `NaN` durante el calentamiento y mientras un valor no finito esté dentro de la ventana; los campos públicos se leen tras `update`.
 
 - **Dev(periodo)** — desviación media absoluta de los últimos `periodo` valores respecto a su `Sma`; `.update(x)`.
 - **PercentRank(periodo)** — percentil 0–100 del valor actual entre los `periodo` valores previos (la vela actual no cuenta); `.update(x)`; primer valor en la barra `periodo`.

@@ -20,8 +20,7 @@ export const WRUN_CATALOG_CATEGORIES = [
 
 /**
  * Biblioteca de indicadores y estrategias propios escritos en wrun-ts. Se
- * instalan y se quitan desde el visor, como la librería comunitaria de
- * openmarket.xyz.
+ * instalan y se quitan desde el visor.
  */
 export const WRUN_CATALOG: WrunCatalogItem[] = [
   {

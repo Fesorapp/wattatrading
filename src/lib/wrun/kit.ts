@@ -2,9 +2,8 @@
  * Kit de indicadores para los scripts wrun-ts de WATATRADING.
  *
  * Se inyecta antes del código del usuario y se compila junto a él con
- * AssemblyScript a WebAssembly. replica la API y la semántica del kit de
- * openmarket.xyz para el subconjunto que usamos: `bar.*`, `nz`, y las clases
- * TA con `update()` por vela (NaN durante el calentamiento).
+ * AssemblyScript a WebAssembly. Expone `bar.*`, `nz` y las clases TA con
+ * `update()` por vela (NaN durante el calentamiento).
  */
 export const WRUN_KIT_PRELUDE = `
 namespace bar {
@@ -1942,7 +1941,7 @@ class PineCross {
   }
 }
 
-/* ---------- ta-plus (clases extra de openmarket) ---------- */
+/* ---------- ta-plus (clases TA extra) ---------- */
 
 class Dev {
   private period: i32;

@@ -2006,7 +2006,7 @@ export function ChartViewer({
                     <div className="rounded-[10px] border border-line bg-panel-2/40 px-3 py-2.5 text-[10.5px] leading-relaxed text-muted">
                       <p className="font-medium text-fg/85">
                         wrun-ts: sintaxis TypeScript (AssemblyScript) compilada a WebAssembly y
-                        ejecutada vela a vela en tu navegador, el mismo esquema que openmarket.xyz
+                        ejecutada vela a vela en tu navegador
                       </p>
                       <p className="mt-1">
                         <span className="text-fg/80">Declaraciones:</span>{" "}
@@ -2177,7 +2177,7 @@ export function ChartViewer({
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-[11px] leading-relaxed text-muted">
                         Escribe indicadores o estrategias en wrun-ts (TypeScript compilado a
-                        WebAssembly, el mismo esquema que openmarket.xyz). Se guardan con tus
+                        WebAssembly). Se guardan con tus
                         preferencias y se dibujan sobre el gráfico.
                       </p>
                       <div className="flex shrink-0 items-center gap-1.5">
