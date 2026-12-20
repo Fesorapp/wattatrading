@@ -188,8 +188,19 @@ impl Bridge {
                     .map_err(|e| format!("No se pudo serializar las cotizaciones: {e}"))
             }
             "market.search" => {
-                let query = required_param(params, "query")?;
-                let results = tauri::async_runtime::block_on(self.market.search(&query))?;
+                let query = params
+                    .get("query")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                let category = optional_param(params, "category");
+                let exchange = optional_param(params, "exchange");
+                let results = tauri::async_runtime::block_on(self.market.search(
+                    &query,
+                    category.as_deref(),
+                    exchange.as_deref(),
+                ))?;
                 serde_json::to_value(results)
                     .map_err(|e| format!("No se pudo serializar la búsqueda: {e}"))
             }

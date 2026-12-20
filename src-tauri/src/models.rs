@@ -64,6 +64,15 @@ pub struct SearchResult {
     pub exchange: Option<String>,
     pub quote_type: Option<String>,
     pub type_disp: Option<String>,
+    /// Exchange o proveedor de datos: "yahoo", "binance", "binance_futures", "coinbase", "bybit"...
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// Categoría normalizada: "acciones", "futuros", "cripto", "materias-primas", "indices", "divisas".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// Símbolo legible para la interfaz, p. ej. "BTC/USDT".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

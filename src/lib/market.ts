@@ -1,3 +1,4 @@
+import { categoryForSymbol, prettySymbol } from "@/lib/catalog";
 import type {
   ChartPref,
   IntervalKey,
@@ -228,12 +229,20 @@ export function isTradable(symbol: string, quote?: Quote | null): boolean {
 }
 
 export function sectionForSymbol(symbol: string): string {
-  if (symbol.startsWith("^")) return "Índices";
-  if (symbol.endsWith("-USD")) return "Cripto";
-  if (symbol.endsWith("=X") || symbol.endsWith("=F")) return "Macro";
+  const upper = symbol.toUpperCase();
+  if (upper.includes(":")) {
+    const category = categoryForSymbol(upper);
+    return category === "cripto" || category === "futuros"
+      ? "Cripto"
+      : "Favoritos";
+  }
+  if (upper.startsWith("^")) return "Índices";
+  if (upper.endsWith("-USD")) return "Cripto";
+  if (upper.endsWith("=X") || upper.endsWith("=F")) return "Macro";
   return "Favoritos";
 }
 
 export function displayName(symbol: string): string {
+  if (symbol.includes(":")) return prettySymbol(symbol);
   return symbol.replace("-USD", " / USD").replace("=X", "").replace("=F", "");
 }

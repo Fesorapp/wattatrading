@@ -17,6 +17,7 @@ import { WattMark } from "@/components/WattMark";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
 import {
   createBridgeHandler,
   useMcpBridge,
@@ -58,6 +59,7 @@ import type {
   Quote,
   RangeKey,
   Settings,
+  SparkSeries,
   ToastItem,
   ToastTone,
 } from "@/lib/types";
@@ -262,10 +264,21 @@ export default function App() {
     });
   }, [booted, symbol, rangeKey, intervalKey]);
 
+  // Si el activo no soporta el intervalo actual (p. ej. 2m en cripto), pasa al más cercano válido.
+  React.useEffect(() => {
+    if (!booted) return;
+    const allowed = intervalsForSymbol(symbol);
+    if (allowed.includes(intervalKey)) return;
+    const fallback = allowed.includes("15m") ? "15m" : allowed[0];
+    setIntervalKey(fallback);
+    setRangeKey((prev) => rangeForInterval(fallback, prev));
+  }, [booted, symbol, intervalKey]);
+
   // Velas del activo seleccionado.
   const previousSymbolRef = React.useRef<string | null>(null);
   React.useEffect(() => {
     if (!booted) return;
+    if (!intervalsForSymbol(symbol).includes(intervalKey)) return;
     const changed =
       previousSymbolRef.current !== null && previousSymbolRef.current !== symbol;
     previousSymbolRef.current = symbol;
@@ -324,7 +337,11 @@ export default function App() {
 
     async function load() {
       try {
-        const list = await api.fetchQuotes(symbols);
+        // La API admite hasta 50 símbolos por consulta: se pide por lotes si la lista crece.
+        const list: Quote[] = [];
+        for (let i = 0; i < symbols.length; i += 50) {
+          list.push(...(await api.fetchQuotes(symbols.slice(i, i + 50))));
+        }
         if (cancelled) return;
         const nextQuotes: Record<string, Quote> = { ...quotesRef.current };
         for (const quote of list) nextQuotes[quote.symbol] = quote;
@@ -393,7 +410,10 @@ export default function App() {
     let cancelled = false;
     const load = async () => {
       try {
-        const list = await api.fetchSparks(symbols, "1d", "15m");
+        const list: SparkSeries[] = [];
+        for (let i = 0; i < symbols.length; i += 100) {
+          list.push(...(await api.fetchSparks(symbols.slice(i, i + 100), "1d", "15m")));
+        }
         if (cancelled) return;
         setSparks((prev) => {
           const next = { ...prev };
@@ -490,7 +510,7 @@ export default function App() {
   const selectSymbol = React.useCallback((next: string) => {
     const sym = next.toUpperCase();
     const pref = stateRef.current?.settings.chartPrefs[sym];
-    if (pref) {
+    if (pref && intervalsForSymbol(sym).includes(pref.interval)) {
       setRangeKey(pref.range);
       setIntervalKey(pref.interval);
     }
@@ -533,8 +553,9 @@ export default function App() {
       const current = stateRef.current;
       if (!current) return;
       const sym = item.symbol.toUpperCase();
+      const display = prettySymbol(sym);
       if (current.watchlist.some((entry) => entry.symbol === sym)) {
-        pushToast("info", `${sym} ya está en tu lista`);
+        pushToast("info", `${display} ya está en tu lista`);
         selectSymbol(sym);
         return;
       }
@@ -549,7 +570,7 @@ export default function App() {
       selectSymbol(sym);
       pushToast(
         "success",
-        `${sym} añadido a ${entry.section}`,
+        `${display} añadido a ${entry.section}`,
         item.name || undefined,
       );
     },
@@ -569,7 +590,7 @@ export default function App() {
       setState(next);
       pushToast(
         "info",
-        `${target} quitado de la lista`,
+        `${prettySymbol(target)} quitado de la lista`,
         "Puedes volver a añadirlo desde el buscador o con Ctrl K.",
       );
     },
@@ -591,14 +612,14 @@ export default function App() {
           const fill = result.fill;
           pushToast(
             "success",
-            `${input.side === "buy" ? "Compra" : "Venta"} ejecutada · ${formatQuantity(fill.quantity)} ${fill.symbol}`,
+            `${input.side === "buy" ? "Compra" : "Venta"} ejecutada · ${formatQuantity(fill.quantity)} ${prettySymbol(fill.symbol)}`,
             `A ${formatQuotePrice(fill.symbol, fill.price)} · Importe ${formatMoney(fill.total)}`,
           );
         } else {
           pushToast(
             "info",
             "Orden límite colocada",
-            `${input.side === "buy" ? "Compra" : "Venta"} de ${formatQuantity(result.order.quantity)} ${result.order.symbol} a ${formatQuotePrice(result.order.symbol, result.order.limitPrice)} o mejor precio.`,
+            `${input.side === "buy" ? "Compra" : "Venta"} de ${formatQuantity(result.order.quantity)} ${prettySymbol(result.order.symbol)} a ${formatQuotePrice(result.order.symbol, result.order.limitPrice)} o mejor precio.`,
           );
         }
         return { ok: true };

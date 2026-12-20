@@ -25,6 +25,8 @@ export function formatQuotePrice(
   }).format(price);
   if (symbol === "^TNX") return `${body}%`;
   if (symbol.startsWith("^") || symbol.endsWith("=X")) return body;
+  // Pares de exchanges cripto: la moneda de cotización varía (USDT, USDC, EUR…).
+  if (symbol.includes(":")) return body;
   return `$${body}`;
 }
 
@@ -50,6 +52,22 @@ export function formatSignedMoney(
     maximumFractionDigits: digits,
   }).format(abs);
   return `${sign}$${body}`;
+}
+
+/** Cambio con signo; en pares de exchanges cripto va sin "$" porque la moneda varía. */
+export function formatSignedQuoteChange(
+  symbol: string,
+  value: number | null | undefined,
+  digits = 2,
+): string {
+  if (!symbol.includes(":")) return formatSignedMoney(value, digits);
+  if (value == null || !Number.isFinite(value)) return DASH;
+  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
+  const body = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  }).format(Math.abs(value));
+  return `${sign}${body}`;
 }
 
 export function formatSignedPercent(

@@ -1,4 +1,5 @@
 mod cache;
+mod exchanges;
 mod fred;
 pub mod bridge;
 pub mod market;
@@ -59,8 +60,13 @@ async fn fetch_sparks(
 async fn search_symbols(
     state: tauri::State<'_, Arc<Backend>>,
     query: String,
+    category: Option<String>,
+    exchange: Option<String>,
 ) -> Result<Vec<models::SearchResult>, String> {
-    state.market.search(&query).await
+    state
+        .market
+        .search(&query, category.as_deref(), exchange.as_deref())
+        .await
 }
 
 #[tauri::command]

@@ -1942,6 +1942,805 @@ class PineCross {
   }
 }
 
+/* ---------- ta-plus (clases extra de openmarket) ---------- */
+
+class Dev {
+  private period: i32;
+  private buf: Float64Array = new Float64Array(1);
+  private idx: i32 = 0;
+  private count: i32 = 0;
+  private bad: i32 = 0;
+  constructor(period: i32 = 14) {
+    this.period = period < 1 ? 1 : period;
+    this.buf = new Float64Array(this.period);
+  }
+  update(x: f64): f64 {
+    if (this.count >= this.period) {
+      if (isNaN(this.buf[this.idx])) { this.bad -= 1; }
+    } else {
+      this.count += 1;
+    }
+    this.buf[this.idx] = x;
+    if (isNaN(x)) { this.bad += 1; }
+    if (this.count < this.period || this.bad > 0) {
+      this.idx += 1;
+      if (this.idx >= this.period) this.idx = 0;
+      return NaN;
+    }
+    const p = f64(this.period);
+    let total: f64 = 0.0;
+    for (let k: i32 = 0; k < this.period; k += 1) total += this.buf[k];
+    const mean = total / p;
+    let dev: f64 = 0.0;
+    for (let k: i32 = 0; k < this.period; k += 1) {
+      dev += Math.abs(this.buf[k] - mean);
+    }
+    this.idx += 1;
+    if (this.idx >= this.period) this.idx = 0;
+    return dev / p;
+  }
+}
+
+class PercentRank {
+  private period: i32;
+  private buf: Float64Array = new Float64Array(1);
+  private idx: i32 = 0;
+  private count: i32 = 0;
+  private bad: i32 = 0;
+  constructor(period: i32 = 14) {
+    this.period = period < 1 ? 1 : period;
+    this.buf = new Float64Array(this.period);
+  }
+  update(x: f64): f64 {
+    if (this.count < this.period) {
+      this.buf[this.idx] = x;
+      if (isNaN(x)) { this.bad += 1; }
+      this.count += 1;
+      this.idx += 1;
+      if (this.idx >= this.period) this.idx = 0;
+      return NaN;
+    }
+    let out: f64 = NaN;
+    if (this.bad == 0 && !isNaN(x)) {
+      let hits: i32 = 0;
+      for (let k: i32 = 0; k < this.period; k += 1) {
+        if (this.buf[k] <= x) hits += 1;
+      }
+      out = 100.0 * f64(hits) / f64(this.period);
+    }
+    const old = this.buf[this.idx];
+    if (isNaN(old)) { this.bad -= 1; }
+    this.buf[this.idx] = x;
+    if (isNaN(x)) { this.bad += 1; }
+    this.idx += 1;
+    if (this.idx >= this.period) this.idx = 0;
+    return out;
+  }
+}
+
+class Bbw {
+  private bb: Bb = new Bb(20, 2.0);
+  basis: f64 = NaN;
+  upper: f64 = NaN;
+  lower: f64 = NaN;
+  constructor(period: i32 = 20, mult: f64 = 2.0) {
+    this.bb = new Bb(period < 1 ? 1 : period, mult);
+  }
+  update(x: f64): f64 {
+    const value = this.bb.update(x);
+    this.basis = this.bb.basis;
+    this.upper = this.bb.upper;
+    this.lower = this.bb.lower;
+    if (isNaN(value) || isNaN(this.basis) || this.basis == 0.0) return NaN;
+    if (isNaN(this.upper) || isNaN(this.lower)) return NaN;
+    return (this.upper - this.lower) / this.basis;
+  }
+}
+
+class Kcw {
+  private keltner: Keltner = new Keltner(20, 2.0, 10);
+  basis: f64 = NaN;
+  upper: f64 = NaN;
+  lower: f64 = NaN;
+  constructor(period: i32 = 20, mult: f64 = 2.0, atrPeriod: i32 = 10) {
+    this.keltner = new Keltner(
+      period < 1 ? 1 : period,
+      mult,
+      atrPeriod < 1 ? 1 : atrPeriod,
+    );
+  }
+  update(x: f64, high: f64, low: f64, close: f64): f64 {
+    const value = this.keltner.update(x, high, low, close);
+    this.basis = this.keltner.basis;
+    this.upper = this.keltner.upper;
+    this.lower = this.keltner.lower;
+    if (isNaN(value) || isNaN(this.basis) || this.basis == 0.0) return NaN;
+    if (isNaN(this.upper) || isNaN(this.lower)) return NaN;
+    return (this.upper - this.lower) / this.basis;
+  }
+}
+
+class AccDist {
+  private total: f64 = 0.0;
+  private poisoned: bool = false;
+  reset(): void {
+    this.total = 0.0;
+    this.poisoned = false;
+  }
+  update(high: f64, low: f64, close: f64, volume: f64): f64 {
+    if (this.poisoned) return NaN;
+    if (isNaN(high) || isNaN(low) || isNaN(close) || isNaN(volume)) {
+      this.poisoned = true;
+      return NaN;
+    }
+    if (high != low) {
+      this.total += ((2.0 * close - high - low) / (high - low)) * volume;
+    }
+    return this.total;
+  }
+}
+
+class Wad {
+  private total: f64 = 0.0;
+  private prevClose: f64 = NaN;
+  private started: bool = false;
+  private poisoned: bool = false;
+  reset(): void {
+    this.total = 0.0;
+    this.prevClose = NaN;
+    this.started = false;
+    this.poisoned = false;
+  }
+  update(high: f64, low: f64, close: f64): f64 {
+    if (this.poisoned) return NaN;
+    if (isNaN(high) || isNaN(low) || isNaN(close)) {
+      this.poisoned = true;
+      return NaN;
+    }
+    if (!this.started) {
+      this.started = true;
+      this.prevClose = close;
+      return this.total;
+    }
+    if (close > this.prevClose) {
+      this.total += close - Math.min(low, this.prevClose);
+    } else if (close < this.prevClose) {
+      this.total += close - Math.max(high, this.prevClose);
+    }
+    this.prevClose = close;
+    return this.total;
+  }
+}
+
+class Wvad {
+  update(open: f64, high: f64, low: f64, close: f64, volume: f64): f64 {
+    if (isNaN(open) || isNaN(high) || isNaN(low) || isNaN(close) || isNaN(volume)) {
+      return NaN;
+    }
+    const range = high - low;
+    if (range == 0.0) return NaN;
+    return ((close - open) / range) * volume;
+  }
+}
+
+class Nvi {
+  private value: f64 = 1.0;
+  private prevClose: f64 = NaN;
+  private prevVolume: f64 = NaN;
+  private started: bool = false;
+  reset(): void {
+    this.value = 1.0;
+    this.prevClose = NaN;
+    this.prevVolume = NaN;
+    this.started = false;
+  }
+  update(close: f64, volume: f64): f64 {
+    if (!this.started) {
+      this.started = true;
+      this.prevClose = close;
+      this.prevVolume = volume;
+      return this.value;
+    }
+    if (
+      !isNaN(close) && close != 0.0 &&
+      !isNaN(this.prevClose) && this.prevClose != 0.0 &&
+      !isNaN(volume) && !isNaN(this.prevVolume) &&
+      volume < this.prevVolume
+    ) {
+      this.value = this.value + ((close - this.prevClose) / this.prevClose) * this.value;
+    }
+    this.prevClose = close;
+    if (!isNaN(volume)) this.prevVolume = volume;
+    return this.value;
+  }
+}
+
+class Pvi {
+  private value: f64 = 1.0;
+  private prevClose: f64 = NaN;
+  private prevVolume: f64 = NaN;
+  private started: bool = false;
+  reset(): void {
+    this.value = 1.0;
+    this.prevClose = NaN;
+    this.prevVolume = NaN;
+    this.started = false;
+  }
+  update(close: f64, volume: f64): f64 {
+    if (!this.started) {
+      this.started = true;
+      this.prevClose = close;
+      this.prevVolume = volume;
+      return this.value;
+    }
+    if (
+      !isNaN(close) && close != 0.0 &&
+      !isNaN(this.prevClose) && this.prevClose != 0.0 &&
+      !isNaN(volume) && !isNaN(this.prevVolume) &&
+      volume > this.prevVolume
+    ) {
+      this.value = this.value + ((close - this.prevClose) / this.prevClose) * this.value;
+    }
+    this.prevClose = close;
+    if (!isNaN(volume)) this.prevVolume = volume;
+    return this.value;
+  }
+}
+
+class Pvt {
+  private total: f64 = 0.0;
+  private prevClose: f64 = NaN;
+  private started: bool = false;
+  private poisoned: bool = false;
+  reset(): void {
+    this.total = 0.0;
+    this.prevClose = NaN;
+    this.started = false;
+    this.poisoned = false;
+  }
+  update(close: f64, volume: f64): f64 {
+    if (this.poisoned) return NaN;
+    if (isNaN(close) || isNaN(volume)) {
+      this.poisoned = true;
+      return NaN;
+    }
+    if (!this.started) {
+      this.started = true;
+      this.prevClose = close;
+      return this.total;
+    }
+    if (this.prevClose != 0.0) {
+      this.total += ((close - this.prevClose) / this.prevClose) * volume;
+    }
+    this.prevClose = close;
+    return this.total;
+  }
+}
+
+class RunningMax {
+  private best: f64 = NaN;
+  reset(): void {
+    this.best = NaN;
+  }
+  update(x: f64): f64 {
+    if (isFinite(x)) {
+      if (isNaN(this.best) || x > this.best) this.best = x;
+    }
+    return this.best;
+  }
+}
+
+class RunningMin {
+  private best: f64 = NaN;
+  reset(): void {
+    this.best = NaN;
+  }
+  update(x: f64): f64 {
+    if (isFinite(x)) {
+      if (isNaN(this.best) || x < this.best) this.best = x;
+    }
+    return this.best;
+  }
+}
+
+class Mode {
+  private period: i32;
+  private buf: Float64Array = new Float64Array(1);
+  private idx: i32 = 0;
+  private count: i32 = 0;
+  private bad: i32 = 0;
+  constructor(period: i32 = 14) {
+    this.period = period < 1 ? 1 : period;
+    this.buf = new Float64Array(this.period);
+  }
+  update(x: f64): f64 {
+    if (this.count >= this.period) {
+      if (isNaN(this.buf[this.idx])) { this.bad -= 1; }
+    } else {
+      this.count += 1;
+    }
+    this.buf[this.idx] = x;
+    if (isNaN(x)) { this.bad += 1; }
+    if (this.count < this.period || this.bad > 0) {
+      this.idx += 1;
+      if (this.idx >= this.period) this.idx = 0;
+      return NaN;
+    }
+    let best: f64 = NaN;
+    let bestCount: i32 = 0;
+    for (let i: i32 = 0; i < this.period; i += 1) {
+      const v = this.buf[i];
+      let freq: i32 = 0;
+      for (let j: i32 = 0; j < this.period; j += 1) {
+        if (this.buf[j] == v) freq += 1;
+      }
+      if (freq > bestCount || (freq == bestCount && v < best)) {
+        bestCount = freq;
+        best = v;
+      }
+    }
+    this.idx += 1;
+    if (this.idx >= this.period) this.idx = 0;
+    return best;
+  }
+}
+
+class Range {
+  private highest: Highest = new Highest(1);
+  private lowest: Lowest = new Lowest(1);
+  constructor(period: i32 = 14) {
+    const p = period < 1 ? 1 : period;
+    this.highest = new Highest(p);
+    this.lowest = new Lowest(p);
+  }
+  update(x: f64): f64 {
+    const h = this.highest.update(x);
+    const l = this.lowest.update(x);
+    if (isNaN(h) || isNaN(l)) return NaN;
+    return h - l;
+  }
+}
+
+class Cog {
+  private period: i32;
+  private buf: Float64Array = new Float64Array(1);
+  private idx: i32 = 0;
+  private count: i32 = 0;
+  private bad: i32 = 0;
+  constructor(period: i32 = 10) {
+    this.period = period < 1 ? 1 : period;
+    this.buf = new Float64Array(this.period);
+  }
+  update(x: f64): f64 {
+    if (this.count >= this.period) {
+      if (isNaN(this.buf[this.idx])) { this.bad -= 1; }
+    } else {
+      this.count += 1;
+    }
+    const newest = this.idx;
+    this.buf[this.idx] = x;
+    if (isNaN(x)) { this.bad += 1; }
+    this.idx += 1;
+    if (this.idx >= this.period) this.idx = 0;
+    if (this.count < this.period || this.bad > 0) return NaN;
+    let weighted: f64 = 0.0;
+    let sum: f64 = 0.0;
+    for (let k: i32 = 0; k < this.period; k += 1) {
+      let pos = newest - k;
+      if (pos < 0) pos += this.period;
+      const v = this.buf[pos];
+      weighted += v * f64(k + 1);
+      sum += v;
+    }
+    if (sum == 0.0) return NaN;
+    return -weighted / sum;
+  }
+}
+
+class Iii {
+  update(high: f64, low: f64, close: f64, volume: f64): f64 {
+    if (isNaN(high) || isNaN(low) || isNaN(close) || isNaN(volume)) return NaN;
+    const denom = (high - low) * volume;
+    if (denom == 0.0) return NaN;
+    return (2.0 * close - high - low) / denom;
+  }
+}
+
+class Dema {
+  private e1: Ema = new Ema(1);
+  private e2: Ema = new Ema(1);
+  constructor(period: i32 = 20) {
+    const p = period < 1 ? 1 : period;
+    this.e1 = new Ema(p);
+    this.e2 = new Ema(p);
+  }
+  update(x: f64): f64 {
+    const a = this.e1.update(x);
+    if (isNaN(a)) return NaN;
+    const b = this.e2.update(a);
+    if (isNaN(b)) return NaN;
+    return 2.0 * a - b;
+  }
+}
+
+class Tema {
+  private e1: Ema = new Ema(1);
+  private e2: Ema = new Ema(1);
+  private e3: Ema = new Ema(1);
+  constructor(period: i32 = 20) {
+    const p = period < 1 ? 1 : period;
+    this.e1 = new Ema(p);
+    this.e2 = new Ema(p);
+    this.e3 = new Ema(p);
+  }
+  update(x: f64): f64 {
+    const a = this.e1.update(x);
+    if (isNaN(a)) return NaN;
+    const b = this.e2.update(a);
+    if (isNaN(b)) return NaN;
+    const c = this.e3.update(b);
+    if (isNaN(c)) return NaN;
+    return 3.0 * a - 3.0 * b + c;
+  }
+}
+
+class Zlema {
+  private ema: Ema = new Ema(1);
+  private history: _PrevN = new _PrevN(1);
+  private lag: i32 = 0;
+  constructor(period: i32 = 20) {
+    const p = period < 1 ? 1 : period;
+    this.ema = new Ema(p);
+    this.lag = (p - 1) / 2;
+    this.history = new _PrevN(this.lag < 1 ? 1 : this.lag);
+  }
+  update(x: f64): f64 {
+    let old = x;
+    if (this.lag > 0) {
+      old = this.history.update(x);
+    }
+    if (isNaN(x) || isNaN(old)) return NaN;
+    return this.ema.update(x + (x - old));
+  }
+}
+
+class Trix {
+  private e1: Ema = new Ema(1);
+  private e2: Ema = new Ema(1);
+  private e3: Ema = new Ema(1);
+  private signalEma: Ema = new Ema(1);
+  private prev: f64 = NaN;
+  trix: f64 = NaN;
+  signal: f64 = NaN;
+  constructor(period: i32 = 15, signalPeriod: i32 = 9) {
+    const p = period < 1 ? 1 : period;
+    this.e1 = new Ema(p);
+    this.e2 = new Ema(p);
+    this.e3 = new Ema(p);
+    this.signalEma = new Ema(signalPeriod < 1 ? 1 : signalPeriod);
+  }
+  update(x: f64): f64 {
+    if (isNaN(x) || x <= 0.0) {
+      this.trix = NaN;
+      this.signal = NaN;
+      return NaN;
+    }
+    const lx = Math.log(x);
+    const a = this.e1.update(lx);
+    if (isNaN(a)) {
+      this.trix = NaN;
+      this.signal = NaN;
+      return NaN;
+    }
+    const b = this.e2.update(a);
+    if (isNaN(b)) {
+      this.trix = NaN;
+      this.signal = NaN;
+      return NaN;
+    }
+    const c = this.e3.update(b);
+    if (isNaN(c)) {
+      this.trix = NaN;
+      this.signal = NaN;
+      return NaN;
+    }
+    let out: f64 = NaN;
+    if (!isNaN(this.prev)) out = (c - this.prev) * 10000.0;
+    this.prev = c;
+    this.trix = out;
+    if (isNaN(out)) {
+      this.signal = NaN;
+      return NaN;
+    }
+    this.signal = this.signalEma.update(out);
+    return out;
+  }
+}
+
+class Ultimate {
+  private p1: i32;
+  private p2: i32;
+  private p3: i32;
+  private bp: Float64Array = new Float64Array(1);
+  private tr: Float64Array = new Float64Array(1);
+  private idx: i32 = 0;
+  private count: i32 = 0;
+  private bad: i32 = 0;
+  private prevClose: f64 = NaN;
+  private started: bool = false;
+  constructor(p1: i32 = 7, p2: i32 = 14, p3: i32 = 28) {
+    this.p1 = p1 < 1 ? 1 : p1;
+    this.p2 = p2 < 1 ? 1 : p2;
+    this.p3 = p3 < 1 ? 1 : p3;
+    this.bp = new Float64Array(this.p3);
+    this.tr = new Float64Array(this.p3);
+  }
+  private lastSum(data: Float64Array, n: i32): f64 {
+    const span = n > this.p3 ? this.p3 : n;
+    let total: f64 = 0.0;
+    for (let k: i32 = 0; k < span; k += 1) {
+      let pos = this.idx - 1 - k;
+      while (pos < 0) pos += this.p3;
+      total += data[pos];
+    }
+    return total;
+  }
+  update(high: f64, low: f64, close: f64): f64 {
+    if (!this.started) {
+      if (isNaN(high) || isNaN(low) || isNaN(close)) return NaN;
+      this.started = true;
+      this.prevClose = close;
+      return NaN;
+    }
+    let bpVal: f64 = NaN;
+    let trVal: f64 = NaN;
+    if (!isNaN(high) && !isNaN(low) && !isNaN(close)) {
+      const lowOrPrev = Math.min(low, this.prevClose);
+      const highOrPrev = Math.max(high, this.prevClose);
+      bpVal = close - lowOrPrev;
+      trVal = highOrPrev - lowOrPrev;
+      this.prevClose = close;
+    }
+    if (this.count >= this.p3) {
+      if (isNaN(this.bp[this.idx])) { this.bad -= 1; }
+    } else {
+      this.count += 1;
+    }
+    this.bp[this.idx] = bpVal;
+    this.tr[this.idx] = trVal;
+    if (isNaN(bpVal)) { this.bad += 1; }
+    this.idx += 1;
+    if (this.idx >= this.p3) this.idx = 0;
+    if (this.count < this.p3 || this.bad > 0) return NaN;
+    const tr3 = this.lastSum(this.tr, this.p3);
+    const tr2 = this.lastSum(this.tr, this.p2);
+    const tr1 = this.lastSum(this.tr, this.p1);
+    if (tr1 == 0.0 || tr2 == 0.0 || tr3 == 0.0) return NaN;
+    const avg1 = this.lastSum(this.bp, this.p1) / tr1;
+    const avg2 = this.lastSum(this.bp, this.p2) / tr2;
+    const avg3 = this.lastSum(this.bp, this.p3) / tr3;
+    return 100.0 * (4.0 * avg1 + 2.0 * avg2 + avg3) / 7.0;
+  }
+}
+
+class Vortex {
+  private period: i32;
+  private vmPlus: Float64Array = new Float64Array(1);
+  private vmMinus: Float64Array = new Float64Array(1);
+  private trBuf: Float64Array = new Float64Array(1);
+  private idx: i32 = 0;
+  private count: i32 = 0;
+  private bad: i32 = 0;
+  private prevHigh: f64 = NaN;
+  private prevLow: f64 = NaN;
+  private prevClose: f64 = NaN;
+  private started: bool = false;
+  plus: f64 = NaN;
+  minus: f64 = NaN;
+  constructor(period: i32 = 14) {
+    this.period = period < 1 ? 1 : period;
+    this.vmPlus = new Float64Array(this.period);
+    this.vmMinus = new Float64Array(this.period);
+    this.trBuf = new Float64Array(this.period);
+  }
+  update(high: f64, low: f64, close: f64): f64 {
+    if (!this.started) {
+      if (isNaN(high) || isNaN(low) || isNaN(close)) return NaN;
+      this.started = true;
+      this.prevHigh = high;
+      this.prevLow = low;
+      this.prevClose = close;
+      return NaN;
+    }
+    let vp: f64 = NaN;
+    let vm: f64 = NaN;
+    let tr: f64 = NaN;
+    if (!isNaN(high) && !isNaN(low) && !isNaN(close)) {
+      vp = Math.abs(high - this.prevLow);
+      vm = Math.abs(low - this.prevHigh);
+      tr = Math.max(high, this.prevClose) - Math.min(low, this.prevClose);
+      this.prevHigh = high;
+      this.prevLow = low;
+      this.prevClose = close;
+    }
+    if (this.count >= this.period) {
+      if (isNaN(this.vmPlus[this.idx])) { this.bad -= 1; }
+    } else {
+      this.count += 1;
+    }
+    this.vmPlus[this.idx] = vp;
+    this.vmMinus[this.idx] = vm;
+    this.trBuf[this.idx] = tr;
+    if (isNaN(vp)) { this.bad += 1; }
+    this.idx += 1;
+    if (this.idx >= this.period) this.idx = 0;
+    if (this.count < this.period || this.bad > 0) {
+      this.plus = NaN;
+      this.minus = NaN;
+      return NaN;
+    }
+    let sumPlus: f64 = 0.0;
+    let sumMinus: f64 = 0.0;
+    let sumTr: f64 = 0.0;
+    for (let k: i32 = 0; k < this.period; k += 1) {
+      sumPlus += this.vmPlus[k];
+      sumMinus += this.vmMinus[k];
+      sumTr += this.trBuf[k];
+    }
+    if (sumTr == 0.0) {
+      this.plus = NaN;
+      this.minus = NaN;
+      return NaN;
+    }
+    this.plus = sumPlus / sumTr;
+    this.minus = sumMinus / sumTr;
+    return this.plus;
+  }
+}
+
+class Aroon {
+  private period: i32;
+  private highest: Highest = new Highest(1);
+  private lowest: Lowest = new Lowest(1);
+  up: f64 = NaN;
+  down: f64 = NaN;
+  osc: f64 = NaN;
+  constructor(period: i32 = 14) {
+    this.period = period < 1 ? 1 : period;
+    this.highest = new Highest(this.period + 1);
+    this.lowest = new Lowest(this.period + 1);
+  }
+  update(high: f64, low: f64): f64 {
+    const h = this.highest.update(high);
+    const l = this.lowest.update(low);
+    if (isNaN(h) || isNaN(l)) {
+      this.up = NaN;
+      this.down = NaN;
+      this.osc = NaN;
+      return NaN;
+    }
+    const p = f64(this.period);
+    this.up = 100.0 * (f64(this.highest.bars) + p) / p;
+    this.down = 100.0 * (f64(this.lowest.bars) + p) / p;
+    this.osc = this.up - this.down;
+    return this.osc;
+  }
+}
+
+class Choppiness {
+  private period: i32;
+  private highs: Float64Array = new Float64Array(1);
+  private lows: Float64Array = new Float64Array(1);
+  private trs: Float64Array = new Float64Array(1);
+  private idx: i32 = 0;
+  private count: i32 = 0;
+  private bad: i32 = 0;
+  private tr: Tr = new Tr();
+  constructor(period: i32 = 14) {
+    this.period = period < 1 ? 1 : period;
+    this.highs = new Float64Array(this.period);
+    this.lows = new Float64Array(this.period);
+    this.trs = new Float64Array(this.period);
+  }
+  update(high: f64, low: f64, close: f64): f64 {
+    const trValue = this.tr.update(high, low, close);
+    if (this.count >= this.period) {
+      if (isNaN(this.highs[this.idx])) { this.bad -= 1; }
+    } else {
+      this.count += 1;
+    }
+    this.highs[this.idx] = high;
+    this.lows[this.idx] = low;
+    this.trs[this.idx] = trValue;
+    if (isNaN(high) || isNaN(low) || isNaN(close)) { this.bad += 1; }
+    this.idx += 1;
+    if (this.idx >= this.period) this.idx = 0;
+    if (this.count < this.period || this.bad > 0) return NaN;
+    let sumTr: f64 = 0.0;
+    let hh: f64 = -Infinity;
+    let ll: f64 = Infinity;
+    for (let k: i32 = 0; k < this.period; k += 1) {
+      sumTr += this.trs[k];
+      if (this.highs[k] > hh) hh = this.highs[k];
+      if (this.lows[k] < ll) ll = this.lows[k];
+    }
+    const range = hh - ll;
+    const denom = Math.log10(f64(this.period));
+    if (range == 0.0 || denom == 0.0 || sumTr <= 0.0) return NaN;
+    return 100.0 * Math.log10(sumTr / range) / denom;
+  }
+}
+
+class Efficiency {
+  private period: i32;
+  private changes: Float64Array = new Float64Array(1);
+  private idx: i32 = 0;
+  private count: i32 = 0;
+  private bad: i32 = 0;
+  private prev: f64 = NaN;
+  private hasPrev: bool = false;
+  private history: _PrevN = new _PrevN(1);
+  constructor(period: i32 = 10) {
+    this.period = period < 1 ? 1 : period;
+    this.changes = new Float64Array(this.period);
+    this.history = new _PrevN(this.period);
+  }
+  update(x: f64): f64 {
+    const old = this.history.update(x);
+    if (!this.hasPrev) {
+      this.hasPrev = true;
+      this.prev = x;
+      return NaN;
+    }
+    let change: f64 = NaN;
+    if (!isNaN(x) && !isNaN(this.prev)) change = Math.abs(x - this.prev);
+    this.prev = x;
+    if (this.count >= this.period) {
+      if (isNaN(this.changes[this.idx])) { this.bad -= 1; }
+    } else {
+      this.count += 1;
+    }
+    this.changes[this.idx] = change;
+    if (isNaN(change)) { this.bad += 1; }
+    this.idx += 1;
+    if (this.idx >= this.period) this.idx = 0;
+    if (this.count < this.period || this.bad > 0 || isNaN(x) || isNaN(old)) return NaN;
+    let total: f64 = 0.0;
+    for (let k: i32 = 0; k < this.period; k += 1) total += this.changes[k];
+    if (total == 0.0) return NaN;
+    return Math.abs(x - old) / total;
+  }
+}
+
+class Kama {
+  private efficiency: Efficiency = new Efficiency(1);
+  private fastSc: f64 = 0.0;
+  private slowSc: f64 = 0.0;
+  private value: f64 = NaN;
+  constructor(period: i32 = 10, fast: i32 = 2, slow: i32 = 30) {
+    const p = period < 1 ? 1 : period;
+    const f = fast < 1 ? 1 : fast;
+    const s = slow < 1 ? 1 : slow;
+    this.efficiency = new Efficiency(p);
+    this.fastSc = 2.0 / (f64(f) + 1.0);
+    this.slowSc = 2.0 / (f64(s) + 1.0);
+  }
+  update(x: f64): f64 {
+    const er = this.efficiency.update(x);
+    if (isNaN(er) || isNaN(x)) {
+      this.value = NaN;
+      return NaN;
+    }
+    if (isNaN(this.value)) {
+      this.value = x;
+      return this.value;
+    }
+    const sc = er * (this.fastSc - this.slowSc) + this.slowSc;
+    this.value = this.value + sc * sc * (x - this.value);
+    return this.value;
+  }
+}
+
 /* ---------- Estrategias ---------- */
 
 let __wataOrderId: f64 = 0.0;

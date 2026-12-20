@@ -6,7 +6,7 @@ Estado y próximos pasos de WATATRADING. Este archivo es también el punto de tr
 
 - **Versión:** `0.1.0` (19 de diciembre de 2026).
 - **Base:** app de escritorio Tauri 2 (Windows), instalador NSIS funcional (`src-tauri/target/release/bundle/nsis/WATATRADING_0.1.0_x64-setup.exe`).
-- **Verificación:** `npx tsc -b` sin errores; `npm run lint` sin errores (quedan avisos menores de hooks); `cargo test` con 21 pruebas en verde (11 previas + 10 del puente y el servidor MCP); scripts wrun-ts probados vía `jiti` (21 elementos de biblioteca compilan y ejecutan, 26 comprobaciones del bróker y smoke del kit TA), en navegador (modo demo) y en la **app de escritorio empaquetada** (compilación WASM con la CSP corregida, testador y ajustes); **MCP probado en vivo** contra la app abierta (21 herramientas: estado, catálogo, instalar/ajustar/ejecutar/guardar/borrar scripts, navegación, panel, lista, orden límite y cancelación, Pine) y en modo sin app (initialize, tools/list, resources, búsqueda, cotizaciones, velas); visor probado en escritorio con datos reales de BTC-USD; identidad WATATRADING comprobada en la app recompilada. FRED respondió con error de red en el equipo de prueba (el proveedor devolvía HTTP 403 también a `curl`); la herramienta devuelve el error en español sin romper nada.
+- **Verificación:** `npx tsc -b` sin errores; `npm run lint` sin errores (quedan avisos menores de hooks); `cargo test` con 29 pruebas en verde (incluye exchanges, paginación/remuestreo y parseo); scripts wrun-ts probados vía `jiti` (21 elementos de biblioteca compilan y ejecutan, 26 comprobaciones del bróker y smoke del kit TA), en navegador (modo demo) y en la **app de escritorio empaquetada** (compilación WASM con la CSP corregida, testador y ajustes); **MCP probado en vivo** contra la app abierta (21 herramientas: estado, catálogo, instalar/ajustar/ejecutar/guardar/borrar scripts, navegación, panel, lista, orden límite y cancelación, Pine) y en modo sin app (initialize, tools/list, resources, búsqueda con categoría/exchange, cotizaciones, velas reales de Binance Spot/Futuros, Coinbase y Bybit, incluida paginación 1D en 1m con 1442 velas); explorador de mercados probado en navegador (modo demo: filtros, Binance + BTC/USDT al gráfico, intervalos válidos) y backend contra las APIs públicas reales; visor probado en escritorio con datos reales de BTC-USD; identidad WATATRADING comprobada en la app recompilada. FRED respondió con error de red en el equipo de prueba (el proveedor devolvía HTTP 403 también a `curl`); la herramienta devuelve el error en español sin romper nada.
 - **Repositorio:** git inicializado en la rama `main`, sin remoto configurado todavía.
 
 ## Hecho
@@ -21,6 +21,7 @@ Estado y próximos pasos de WATATRADING. Este archivo es también el punto de tr
 
 ### Gráfico
 
+- [x] **Explorador de mercados** con categorías y exchanges públicos (Yahoo Finance, Binance Spot/Futuros, Coinbase, Bybit Spot/Futuros): búsqueda y catálogo popular, resultados agrupados, símbolos con prefijo (`BINANCE:BTCUSDT`) y legibles (`BTC/USDT`), velas reales con paginación/remuestreo, cotizaciones y sparklines por exchange, intervalos por exchange y selector en la lista de seguimiento. También en MCP (`wata_market_search` con `category`/`exchange`).
 - [x] Barra de intervalos `1m → 1 mes` y rangos `1D → MAX`.
 - [x] Ajuste automático de rango según intervalo y memoria de rango/intervalo por activo.
 - [x] Tiempo real: tick de la vela actual, vela nueva por periodo y resincronización silenciosa cada 20 s.
@@ -61,22 +62,29 @@ Ordenados por valor para quien usa la app. Marca cada punto al completarlo y an�
    - Comparar un activo contra un índice (p. ej. S&P 500) en el mismo gráfico.
    - Reordenar y fijar elementos de la lista de seguimiento; exportar velas u operaciones a CSV.
 
-6. **Distribución**
+6. **Más exchanges públicos**
+   - Kraken, OKX y otros exchanges con API pública sin clave; ampliar el catálogo popular y las monedas con nombre conocido.
+
+7. **Distribución**
    - Firma de código del instalador, auto-actualizador y flujo de GitHub Releases.
    - Publicar el repositorio en GitHub y activar la CI incluida en `.github/workflows/ci.yml`.
 
-7. **Scripts wrun-ts, biblioteca, estrategias y testador (base hecha)**
+8. **Scripts wrun-ts, biblioteca, estrategias y testador (base hecha)**
    - **Hecho (19-dic-2026):** motor wrun-ts propio con el mismo esquema de openmarket.xyz: AssemblyScript 0.27.37 compilado a WebAssembly en el navegador, `//@lang=wrun-ts`, `param`/`param.int`/`param.bool`/`param.choice`, `output` con estilos (`line`, `histogram`, `stepline`, `dots`, `none`) y panel inferior propio, `onStart`/`onBar`, `bar.*`, errores con línea/columna en español, **ajustes por script** (parámetros, color y visibilidad) y **Copiar para IA**.
    - **Hecho (19-dic-2026):** kit TA ampliado a más de 50 clases (Alma, Swma, Linreg, Median, Percentile, Correlation, Cmo, Tsi, Cci, Mfi, Wpr, Stoch, Obv, Vwap anclado, Adx, Ichimoku, Psar, Supertrend, PivotHigh/Low, ValueWhen, BarsSince, Rising/Falling, HighestBars/LowestBars, PineCross…), biblioteca con 21 indicadores/estrategias, buscador y categorías, y conversor de un subconjunto Pine open source con avisos.
    - **Hecho (19-dic-2026):** estrategias estilo openmarket.xyz con `strategy(...)` y espacio `strategy` (`long/short/exit/close*/cancel*`, lecturas de posición y cuenta), bróker con llenado en apertura siguiente o cierre, limitadas/stop, brackets, trailing, cierres parciales, inversión, comisiones, deslizamiento y stop por caída máxima; **Testador** bajo el gráfico (métricas, curva de capital, operaciones) y marcadores de compra/venta en las velas.
    - **Pendiente de esta línea:** piramidación, optimización de parámetros, fuentes `input()` externas, `plotshape` y objetos gráficos, Squeeze/Stochastic RSI y más clases del kit. El conversor Pine no cubre `request.security`, funciones de usuario, bucles, `plotshape`, `bgcolor` ni objetos gráficos, y no ejecuta Pine propietario/protegido.
    - *OpenMarket no publica su compilador/kit propietario; se usa el mismo compilador open source (Apache-2.0) y una implementación compatible propia.*
 
-8. **Scripts (siguiente nivel)**
+9. **Scripts (siguiente nivel)**
    - `plotshape` / señales visuales configurable dentro de scripts, estilos de línea reales (`stepline`/`dots`), curvas de parámetros y más indicadores nativos en `src/lib/indicators.ts` o en la biblioteca.
 
-9. **Automatización MCP (siguiente nivel)**
+10. **Automatización MCP (siguiente nivel)**
    - Herramientas para dibujos e indicadores nativos, alertas y recursos MCP con estado/velas, y un modo de confirmación para órdenes si se publica fuera de la cartera de práctica.
+
+11. **Paridad de indicadores y dibujo con TradingView / openmarket (base hecha, 20-dic-2026)**
+   - **Hecho:** 90 indicadores nativos en 6 categorías con buscador en el catálogo (VWAP con bandas, SuperTrend, Ichimoku, PSAR, Alligator, ADX, pivotes estándar/Fibonacci, Chandelier Exit, Volatility Stop, Ulcer Index, ADR, CVD, NVI/PVI, Connors RSI, KST, Fisher, SMI…), 73 herramientas de dibujo en 8 grupos con menús desplegables, hit-test geométrico, anclajes extrapolados fuera del rango, perfil de volumen fijo con POC/VAH/VAL, Cypher y rectángulo girado. Correcciones: Connors RSI, Chande Kroll, RVI con SWMA, VWAP diario, 52 semanas por tiempo, horquilla interior y VWAP anclado. Tabla completa y huecos en `docs/PARIDAD.md`.
+   - **Pendiente (revisión de paridad):** edición de dibujos (arrastrar anclas, color/grosor, panel de objetos con bloquear/ocultar/duplicar), Volume Profile como indicador visible/sesión, auto-herramientas (tendencia, Fibonacci, horquilla, niveles clave), scripts de estructura de mercado (BOS/CHoCH, order blocks, FVG, divergencias, fractales, RVOL, timeframe superior) y kits `structure`/`levels`/`order-flow`, marcadores sobre velas en indicadores nativos (Pivot High/Low, Williams Fractal, MA Cross con señal) e Ichimoku con nube y proyección futura.
 
 ## Ideas aparcadas
 

@@ -19,7 +19,12 @@ import {
 } from "lightweight-charts";
 import { CandlestickChart, Loader2 } from "lucide-react";
 import { prepareBars, timeKey, timeLabel, type ChartBar } from "@/lib/chartTime";
-import { nextDrawingColor } from "@/lib/drawings";
+import {
+  drawingPointCount,
+  isAnnotationKind,
+  isFreehandKind,
+  nextDrawingColor,
+} from "@/lib/drawings";
 import { DrawingsPrimitive, type DraftState } from "@/lib/drawingsPrimitive";
 import { priceDigits } from "@/lib/format";
 import { computeIndicator, type LineSpec, type SeriesValues } from "@/lib/indicators";
@@ -74,6 +79,8 @@ export interface ChartWorkspace {
   /** Resultados ya compilados/ejecutados de los scripts (wrun-ts o mini-lenguaje). */
   scriptResults?: ScriptResultView[];
   formatPrice: (price: number) => string;
+  /** Texto que se asigna a las anotaciones nuevas (texto, nota, llamada…). */
+  drawingLabel?: string;
   onCreateDrawing: (drawing: Drawing) => void;
   onEraseDrawing: (id: string) => void;
   onHover?: (info: ChartHoverInfo | null) => void;
@@ -143,6 +150,8 @@ export function PriceChart({
     price.toFixed(2),
   );
   formatPriceRef.current = workspace?.formatPrice ?? formatPriceRef.current;
+  const drawingLabelRef = React.useRef("");
+  drawingLabelRef.current = workspace?.drawingLabel ?? "";
 
   const intraday = INTERVAL_SECONDS[interval] < 86_400;
   const activeTool = workspace?.tool ?? "cursor";
@@ -266,6 +275,7 @@ export function PriceChart({
       drawings: () => drawingsRef.current,
       draft: () => draftRef.current,
       formatPrice: (price) => formatPriceRef.current(price),
+      bars: () => barsRef.current,
     });
     candleSeries.attachPrimitive(primitive);
     primitiveRef.current = primitive;
@@ -496,19 +506,29 @@ export function PriceChart({
         const points: HistogramData[] = [];
         spec.values.forEach((value, index) => {
           if (value == null || !Number.isFinite(value) || !bars[index]) return;
+          const volumeColor =
+            bars[index].close >= bars[index].open
+              ? "rgba(34,197,94,0.38)"
+              : "rgba(239,68,68,0.38)";
           points.push({
             time: bars[index].time,
             value,
-            color: value >= 0 ? "rgba(34,197,94,0.55)" : "rgba(239,68,68,0.55)",
+            color:
+              spec.key === "volume"
+                ? volumeColor
+                : value >= 0
+                  ? "rgba(34,197,94,0.55)"
+                  : "rgba(239,68,68,0.55)",
           });
         });
         series.setData(points);
-        if (spec.title === "Histograma") {
+        const zeroLines = spec.priceLines ?? (spec.title === "Histograma" ? [{ price: 0, color: "rgba(255,255,255,0.14)" }] : []);
+        for (const line of zeroLines) {
           series.createPriceLine({
-            price: 0,
-            color: "rgba(255,255,255,0.14)",
+            price: line.price,
+            color: line.color,
             lineWidth: 1,
-            lineStyle: LineStyle.Solid,
+            lineStyle: LineStyle.Dashed,
             axisLabelVisible: false,
             title: "",
           });
@@ -696,6 +716,29 @@ export function PriceChart({
       return { point: { time: bars[index].time, price }, x, y };
     };
 
+    const finishDraft = (
+      kind: DrawingKind,
+      points: DrawingPoint[],
+      color: string,
+    ) => {
+      const label = drawingLabelRef.current.trim();
+      onCreateRef.current({
+        id: uid("drw"),
+        kind,
+        points,
+        color,
+        ...(label && isAnnotationKind(kind) ? { text: label.slice(0, 120) } : {}),
+      });
+    };
+
+    const samePoint = (x: DrawingPoint, y: DrawingPoint) =>
+      x.price === y.price &&
+      (typeof x.time === "object" || typeof y.time === "object"
+        ? JSON.stringify(x.time) === JSON.stringify(y.time)
+        : x.time === y.time);
+
+    let lastFree: { x: number; y: number } | null = null;
+
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
       const hit = toPanePoint(event.clientX, event.clientY);
@@ -707,24 +750,31 @@ export function PriceChart({
         if (id) onEraseRef.current(id);
         return;
       }
-      if (activeTool === "horizontal" || activeTool === "vertical") {
-        onCreateRef.current({
-          id: uid("drw"),
+      const count = drawingPointCount(activeTool);
+      if (count === "free") {
+        lastFree = { x: hit.x, y: hit.y };
+        draftRef.current = {
           kind: activeTool,
-          points: [hit.point],
           color: nextDrawingColor(drawingsRef.current.length),
-        });
+          points: [hit.point],
+          cursor: hit.point,
+        };
+        primitiveRef.current?.requestUpdate();
+        return;
+      }
+      if (count === 1) {
+        finishDraft(activeTool, [hit.point], nextDrawingColor(drawingsRef.current.length));
         return;
       }
       const existing = draftRef.current;
-      if (existing && existing.kind === activeTool && existing.points.length === 1) {
-        onCreateRef.current({
-          id: uid("drw"),
-          kind: activeTool,
-          points: [existing.points[0], hit.point],
-          color: existing.color,
-        });
-        draftRef.current = null;
+      if (existing && existing.kind === activeTool) {
+        existing.points.push(hit.point);
+        existing.cursor = null;
+        const limit = typeof count === "number" ? count : Infinity;
+        if (existing.points.length >= limit) {
+          finishDraft(activeTool, existing.points, existing.color);
+          draftRef.current = null;
+        }
       } else {
         draftRef.current = {
           kind: activeTool,
@@ -738,18 +788,56 @@ export function PriceChart({
 
     const onPointerMove = (event: PointerEvent) => {
       const draft = draftRef.current;
-      if (!draft || draft.points.length !== 1) return;
+      if (!draft || draft.kind !== activeTool) return;
       const hit = toPanePoint(event.clientX, event.clientY);
       if (!hit) return;
+      if (isFreehandKind(activeTool)) {
+        if (event.buttons !== 1) return;
+        if (lastFree && Math.hypot(hit.x - lastFree.x, hit.y - lastFree.y) < 3) return;
+        lastFree = { x: hit.x, y: hit.y };
+        if (draft.points.length < 400) draft.points.push(hit.point);
+        primitiveRef.current?.requestUpdate();
+        return;
+      }
       draft.cursor = hit.point;
       primitiveRef.current?.requestUpdate();
     };
 
+    const onPointerUp = () => {
+      const draft = draftRef.current;
+      if (!draft || draft.kind !== activeTool || !isFreehandKind(activeTool)) return;
+      lastFree = null;
+      if (draft.points.length >= 2) finishDraft(activeTool, draft.points, draft.color);
+      draftRef.current = null;
+      primitiveRef.current?.requestUpdate();
+    };
+
+    const onDoubleClick = (event: MouseEvent) => {
+      const draft = draftRef.current;
+      if (!draft || draft.kind !== activeTool) return;
+      if (activeTool === "polyline") {
+        event.preventDefault();
+        event.stopPropagation();
+        // El doble clic añade puntos repetidos: se descartan los duplicados del final.
+        const points = [...draft.points];
+        while (points.length > 1 && samePoint(points[points.length - 1], points[points.length - 2])) {
+          points.pop();
+        }
+        if (points.length >= 2) finishDraft(activeTool, points, draft.color);
+        draftRef.current = null;
+        primitiveRef.current?.requestUpdate();
+      }
+    };
+
     container.addEventListener("pointerdown", onPointerDown, true);
+    container.addEventListener("dblclick", onDoubleClick, true);
     window.addEventListener("pointermove", onPointerMove, true);
+    window.addEventListener("pointerup", onPointerUp, true);
     return () => {
       container.removeEventListener("pointerdown", onPointerDown, true);
+      container.removeEventListener("dblclick", onDoubleClick, true);
       window.removeEventListener("pointermove", onPointerMove, true);
+      window.removeEventListener("pointerup", onPointerUp, true);
       container.classList.remove("chart-tool-draw", "chart-tool-erase");
       draftRef.current = null;
       primitiveRef.current?.requestUpdate();
@@ -824,7 +912,12 @@ export function PriceChart({
   const empty = data.candles.length === 0;
 
   return (
-    <div className="absolute inset-0" onDoubleClick={onExpandRequest}>
+    <div
+      className="absolute inset-0"
+      onDoubleClick={() => {
+        if (activeTool === "cursor") onExpandRequest?.();
+      }}
+    >
       <div
         className={cn(
           "absolute inset-0 transition-opacity duration-200",

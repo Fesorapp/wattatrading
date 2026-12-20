@@ -15,7 +15,7 @@ flowchart LR
   MCP -->|"127.0.0.1 + token<br/>POST /rpc"| Bridge["App de escritorio abierta<br/>puente local (bridge.rs)"]
   Bridge -->|"evento wata-bridge-request"| UI["Interfaz React<br/>lib/bridge.ts"]
   UI -->|"mismos setters que los botones"| App["Estado y visor"]
-  MCP -->|"app cerrada"| Yahoo["Yahoo Finance / FRED<br/>(mercado y cartera guardada)"]
+  MCP -->|"app cerrada"| Yahoo["Yahoo Finance · Binance · Coinbase · Bybit<br/>FRED y cartera guardada"]
 ```
 
 El agente lanza `wattatrading.exe --mcp` como proceso hijo y habla con él por su entrada/salida estándar (los registros van a stderr). El servidor MCP tiene dos modos según esté abierta o no la aplicación:
@@ -23,7 +23,7 @@ El agente lanza `wattatrading.exe --mcp` como proceso hijo y habla con él por s
 | App abierta | Qué se puede hacer |
 | --- | --- |
 | **Sí** | Todo: las herramientas de interfaz, cartera y scripts viajan al puente local y se ejecutan en la ventana abierta, así que el gráfico, los paneles, el testador y los avisos cambian en pantalla y todo se guarda como si se hubiera hecho con el ratón. |
-| **No** | `wata_market_search`, `wata_market_quotes`, `wata_market_chart` y `wata_market_fred` funcionan igual (el backend Rust consulta Yahoo/FRED directamente). `wata_status` y `wata_get_state` avisan de que la app está cerrada y `wata_get_state` devuelve la última cartera guardada (`userdata.json`) en modo lectura. |
+| **No** | `wata_market_search`, `wata_market_quotes`, `wata_market_chart` y `wata_market_fred` funcionan igual (el backend Rust consulta directamente Yahoo Finance, Binance, Coinbase, Bybit y FRED). `wata_status` y `wata_get_state` avisan de que la app está cerrada y `wata_get_state` devuelve la última cartera guardada (`userdata.json`) en modo lectura. |
 
 ### El puente local
 
@@ -122,9 +122,9 @@ Ejemplo de flujo típico:
 
 | Herramienta | Argumentos | Qué hace |
 | --- | --- | --- |
-| `wata_market_search` | `query` | Busca activos en Yahoo Finance (símbolo, nombre, bolsa, tipo). |
-| `wata_market_quotes` | `symbols` (1–50) | Cotizaciones: precio, variación, volumen, moneda, estado de mercado. |
-| `wata_market_chart` | `symbol`, `range?` (clave de la app; por defecto `6M`), `interval?` (por defecto `1d`), `limit?` (1–300, por defecto 30), `prepost?` | Velas OHLCV del rango pedido; `candlesTotal` y `candlesShown` indican cuántas hay y cuántas se devuelven (las últimas `limit`), con `cache` y `age`. |
+| `wata_market_search` | `query?`, `category?`, `exchange?` | Busca activos por ticker o nombre en Yahoo Finance, Binance Spot/Futuros, Coinbase y Bybit. Con `query` vacía u omitida devuelve el catálogo popular filtrado por `category` (`todas`, `acciones`, `futuros`, `cripto`, `materias-primas`, `indices`, `divisas`) y `exchange` (`todos`, `yahoo`, `binance`, `binance_futures`, `coinbase`, `bybit`, `bybit_futures`). Cada resultado trae `symbol` canónico (`BINANCE:BTCUSDT`), `display` (`BTC/USDT`), `name`, `exchange`, `typeDisp`, `category` y `source`. |
+| `wata_market_quotes` | `symbols` (1–50) | Cotizaciones: precio, variación, volumen, moneda, estado de mercado. Admite símbolos de todos los exchanges (`BINANCE:BTCUSDT`, `COINBASE:BTC-USD`, `BYBIT:ETHUSDT`, `BINANCE_FUTURES:BTCUSDT` o tickers de Yahoo sin prefijo). |
+| `wata_market_chart` | `symbol`, `range?` (clave de la app; por defecto `6M`), `interval?` (por defecto `1d`), `limit?` (1–300, por defecto 30), `prepost?` | Velas OHLCV reales del rango pedido para cualquier exchange (`BINANCE:BTCUSDT`, `COINBASE:BTC-USD`, `BYBIT:BTCUSDT`, etc.); `candlesTotal` y `candlesShown` indican cuántas hay y cuántas se devuelven (las últimas `limit`), con `cache` y `age`. En cripto no existen `2m` ni `90m`. |
 | `wata_market_fred` | `id` | Serie de FRED (p. ej. `DGS10`, `FEDFUNDS`): fecha y valor por punto. |
 
 ## Recursos

@@ -10,11 +10,12 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
+import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
 import {
   formatCompact,
   formatQuotePrice,
-  formatSignedMoney,
   formatSignedPercent,
+  formatSignedQuoteChange,
 } from "@/lib/format";
 import {
   INTERVAL_BAR,
@@ -41,10 +42,16 @@ const TYPE_LABEL: Record<string, string> = {
 };
 
 function marketLabel(
+  symbol: string,
   quote: Quote | undefined,
   instrumentType?: string | null,
 ): string {
-  if (instrumentType === "CRYPTOCURRENCY" || quote?.quoteType === "CRYPTOCURRENCY") {
+  // Los exchanges cripto (spot y futuros) cotizan 24 h.
+  if (
+    symbol.includes(":") ||
+    instrumentType === "CRYPTOCURRENCY" ||
+    quote?.quoteType === "CRYPTOCURRENCY"
+  ) {
     return "24 h";
   }
   switch (quote?.marketState) {
@@ -149,6 +156,11 @@ export function InstrumentHeader({
         ? "text-up"
         : "text-down";
   const typeLabel = instrumentType ? TYPE_LABEL[instrumentType] : undefined;
+  const displaySymbol = prettySymbol(symbol);
+  const allowedIntervals = intervalsForSymbol(symbol);
+  const intervalButtons = INTERVAL_BAR.filter((interval) =>
+    allowedIntervals.includes(interval),
+  );
 
   return (
     <motion.section
@@ -163,7 +175,7 @@ export function InstrumentHeader({
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h1 className="num text-[19px] font-semibold leading-none tracking-[-0.01em] text-fg">
-              {symbol}
+              {displaySymbol}
             </h1>
             <span className="max-w-[300px] truncate text-[12.5px] text-muted" title={name}>
               {name}
@@ -189,13 +201,15 @@ export function InstrumentHeader({
                   <ArrowDownRight className="h-3.5 w-3.5" />
                 )
               ) : null}
-              {change != null ? formatSignedMoney(change, price != null && price < 1 ? 4 : 2) : "—"}
+              {change != null
+                ? formatSignedQuoteChange(symbol, change, price != null && price < 1 ? 4 : 2)
+                : "—"}
               {changePercent != null ? ` (${formatSignedPercent(changePercent)})` : ""}
             </span>
             <span className="text-[10.5px] text-dim">
               {currency}
-              {marketLabel(quote, instrumentType)
-                ? ` · ${marketLabel(quote, instrumentType)}`
+              {marketLabel(symbol, quote, instrumentType)
+                ? ` · ${marketLabel(symbol, quote, instrumentType)}`
                 : ""}
             </span>
           </div>
@@ -208,7 +222,7 @@ export function InstrumentHeader({
               role="group"
               aria-label="Intervalo de las velas"
             >
-              {INTERVAL_BAR.map((interval) => (
+              {intervalButtons.map((interval) => (
                 <button
                   key={interval}
                   type="button"
@@ -279,8 +293,8 @@ export function InstrumentHeader({
               onClick={onToggleWatchlist}
               aria-label={
                 inWatchlist
-                  ? `Quitar ${symbol} de la lista`
-                  : `Añadir ${symbol} a la lista`
+                  ? `Quitar ${displaySymbol} de la lista`
+                  : `Añadir ${displaySymbol} a la lista`
               }
               title={inWatchlist ? "Quitar de la lista" : "Añadir a la lista"}
             >

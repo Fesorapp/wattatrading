@@ -5,12 +5,16 @@
 // proveedor falla.
 
 use crate::cache::TtlCache;
+use crate::exchanges::{self, Exchange};
 use crate::fred::parse_fred_csv;
 use crate::models::{
     ChartResponse, Candle, FredPoint, Quote, SearchResult, SparkSeries,
 };
 use crate::upstream::{encode_component, Yahoo, TOOL_UA, YAHOO_BASE};
 use serde_json::Value;
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const TTL_CHART_LIVE: u64 = 5;
 const TTL_CHART_PAST: u64 = 60;
@@ -19,10 +23,15 @@ const TTL_QUOTE: u64 = 4;
 const TTL_SPARK: u64 = 60;
 const TTL_SEARCH: u64 = 60;
 const TTL_SEARCH_EMPTY: u64 = 5;
+const TTL_INSTRUMENTS: u64 = 12 * 3600;
 const TTL_FRED: u64 = 6 * 3600;
 const QUOTE_MAX: usize = 50;
 const SPARK_MAX: usize = 100;
 const SPARK_CHUNK: usize = 20;
+/// Tope de velas base al paginar Coinbase (su API da 300 por petición; ~10 años diarios).
+const COINBASE_MAX_BASE: i64 = 3654;
+/// Peticiones simultáneas por oleada al paginar Coinbase.
+const COINBASE_WAVE: usize = 6;
 const FRED_BASE: &str = "https://fred.stlouisfed.org/";
 
 pub const INTERVALS: &[&str] = &[
@@ -33,16 +42,17 @@ pub const CHART_RANGES: &[&str] = &[
     "10y", "ytd", "max",
 ];
 
+#[derive(Clone)]
 pub struct MarketService {
-    yahoo: Yahoo,
-    cache: TtlCache,
+    yahoo: Arc<Yahoo>,
+    cache: Arc<TtlCache>,
 }
 
 impl MarketService {
     pub fn new() -> Self {
         Self {
-            yahoo: Yahoo::new(),
-            cache: TtlCache::new(),
+            yahoo: Arc::new(Yahoo::new()),
+            cache: Arc::new(TtlCache::new()),
         }
     }
 
@@ -95,6 +105,75 @@ impl MarketService {
         }
     }
 
+    async fn load_json_for(&self, url: &str, label: &str) -> Result<Value, String> {
+        let (status, body) = self.yahoo.get(url, "application/json").await?;
+        let parsed: Option<Value> = serde_json::from_slice(&body).ok();
+        if (200..300).contains(&status) {
+            return parsed.ok_or_else(|| format!("{label} envió una respuesta ilegible"));
+        }
+        Err(provider_error_named(parsed.as_ref(), status, label))
+    }
+
+    /// Igual que `fetch`, pero sin cookie/crumb y con el nombre del proveedor en los errores.
+    async fn fetch_for(
+        &self,
+        url: &str,
+        ttl: u64,
+        label: &str,
+    ) -> Result<(Value, String, u64), String> {
+        if let Some((body, age)) = self.cache.get(url) {
+            return Ok((body, "hit".to_string(), age));
+        }
+        match self.load_json_for(url, label).await {
+            Ok(body) => {
+                self.cache.put(url, ttl, body.clone());
+                Ok((body, "miss".to_string(), 0))
+            }
+            Err(err) => {
+                if let Some((body, age)) = self.cache.stale(url) {
+                    Ok((body, "stale".to_string(), age))
+                } else {
+                    Err(err)
+                }
+            }
+        }
+    }
+
+    async fn instruments_body(&self, url: String, label: &str) -> Result<Value, String> {
+        self.fetch_for(&url, TTL_INSTRUMENTS, label)
+            .await
+            .map(|(body, _cache, _age)| body)
+    }
+
+    /// Descarga varias URL en oleadas concurrentes (paginación de Coinbase).
+    async fn fetch_waves_for(
+        &self,
+        urls: Vec<String>,
+        ttl: u64,
+        label: &str,
+        wave: usize,
+    ) -> Vec<Result<(Value, String, u64), String>> {
+        let mut out = Vec::with_capacity(urls.len());
+        for group in urls.chunks(wave.max(1)) {
+            let mut handles = Vec::with_capacity(group.len());
+            for url in group {
+                let service = self.clone();
+                let url = url.clone();
+                let label = label.to_string();
+                handles.push(tauri::async_runtime::spawn(async move {
+                    service.fetch_for(&url, ttl, &label).await
+                }));
+            }
+            for handle in handles {
+                out.push(match handle.await {
+                    Ok(result) => result,
+                    Err(err) => Err(format!("Consulta interrumpida: {err}")),
+                });
+            }
+        }
+        out
+    }
+
     // ---- chart ----------------------------------------------------------------------------
 
     pub async fn chart(
@@ -104,13 +183,22 @@ impl MarketService {
         interval: &str,
         prepost: bool,
     ) -> Result<ChartResponse, String> {
-        let sym = clean_symbol(symbol)?;
+        let (exchange, raw) = exchanges::parse_symbol(symbol)?;
         if !CHART_RANGES.contains(&range) {
             return Err(format!("Rango no válido: {range}"));
         }
         if !INTERVALS.contains(&interval) {
             return Err(format!("Intervalo no válido: {interval}"));
         }
+        let ttl = match range {
+            "1d" | "5d" | "2d" | "7d" => TTL_CHART_LIVE,
+            "1mo" | "3mo" | "6mo" | "ytd" | "10d" | "20d" | "30d" | "60d" => TTL_CHART_PAST,
+            _ => TTL_CHART_LONG,
+        };
+        if exchange != Exchange::Yahoo {
+            return self.chart_exchange(exchange, &raw, range, interval, ttl).await;
+        }
+        let sym = raw;
         let url = format!(
             "{YAHOO_BASE}v8/finance/chart/{}?range={}&interval={}&includePrePost={}&events=div,split",
             encode_component(&sym),
@@ -118,11 +206,6 @@ impl MarketService {
             interval,
             if prepost { "true" } else { "false" }
         );
-        let ttl = match range {
-            "1d" | "5d" | "2d" | "7d" => TTL_CHART_LIVE,
-            "1mo" | "3mo" | "6mo" | "ytd" | "10d" | "20d" | "30d" | "60d" => TTL_CHART_PAST,
-            _ => TTL_CHART_LONG,
-        };
         let (body, cache, age) = self.fetch(&url, ttl, false).await?;
         let mut parsed = parse_chart(&body, &sym)?;
         parsed.cache = cache;
@@ -130,22 +213,217 @@ impl MarketService {
         Ok(parsed)
     }
 
+    async fn chart_exchange(
+        &self,
+        exchange: Exchange,
+        raw: &str,
+        range: &str,
+        interval: &str,
+        ttl: u64,
+    ) -> Result<ChartResponse, String> {
+        let now = now_secs();
+        let (_, desired, pages) = exchanges::plan_pages(range, interval, now);
+        let label = exchanges::meta(exchange).label;
+        let mut candles: Vec<Candle> = Vec::new();
+        let mut cache_flag = "miss".to_string();
+        let mut age_flag = 0u64;
+
+        match exchange {
+            Exchange::Binance | Exchange::BinanceFutures => {
+                let futures = exchange == Exchange::BinanceFutures;
+                let biv = exchanges::binance_interval(interval)
+                    .ok_or_else(|| format!("Intervalo no disponible en {label}: {interval}"))?;
+                let mut remaining = desired;
+                let mut end_time: Option<i64> = None;
+                for _ in 0..pages {
+                    let limit = remaining.min(1000);
+                    if limit == 0 {
+                        break;
+                    }
+                    let url = exchanges::binance_klines_url(futures, raw, biv, limit, end_time)?;
+                    let (body, cache, age) = self.fetch_for(&url, ttl, label).await?;
+                    cache_flag = cache;
+                    age_flag = age;
+                    let batch = exchanges::parse_binance_klines(&body);
+                    if batch.is_empty() {
+                        break;
+                    }
+                    let earliest = batch.first().map(|c| c.time).unwrap_or(0);
+                    candles.extend(batch);
+                    remaining = remaining.saturating_sub(limit);
+                    if remaining == 0 || earliest <= 0 {
+                        break;
+                    }
+                    end_time = Some(earliest * 1000 - 1);
+                }
+            }
+            Exchange::Coinbase => {
+                let granularity = exchanges::coinbase_granularity(interval)
+                    .ok_or_else(|| format!("Intervalo no disponible en {label}: {interval}"))?
+                    as i64;
+                let target = exchanges::interval_seconds(interval).unwrap_or(86_400) as i64;
+                let want_secs = exchanges::range_seconds(range, now) as i64;
+                // Ventana alineada al intervalo: la URL no cambia cada segundo y la caché sirve.
+                let align = target.max(granularity);
+                let aligned_now = now.div_euclid(align) * align;
+                let need_base = ((want_secs + granularity - 1) / granularity + 2)
+                    .clamp(10, COINBASE_MAX_BASE);
+                let page_bars = 300i64;
+                let page_span = page_bars * granularity;
+                let page_count = ((need_base + page_bars - 1) / page_bars).max(1) as usize;
+                let mut urls = Vec::with_capacity(page_count);
+                for page in 0..page_count {
+                    let page_end = aligned_now - (page as i64) * page_span;
+                    let page_start = page_end - page_span;
+                    urls.push(exchanges::coinbase_candles_url(
+                        raw,
+                        granularity as u32,
+                        page_start,
+                        page_end,
+                    ));
+                }
+                for result in self.fetch_waves_for(urls, ttl, label, COINBASE_WAVE).await {
+                    match result {
+                        Ok((body, cache, age)) => {
+                            cache_flag = cache;
+                            age_flag = age;
+                            candles.extend(exchanges::parse_coinbase_candles(&body));
+                        }
+                        // Si falla una página antigua se conserva lo descargado; la primera sí aborta.
+                        Err(err) => {
+                            if candles.is_empty() {
+                                return Err(err);
+                            }
+                        }
+                    }
+                }
+                candles = exchanges::resample(candles, target);
+            }
+            Exchange::Bybit | Exchange::BybitFutures => {
+                let futures = exchange == Exchange::BybitFutures;
+                let biv = exchanges::bybit_interval(interval)
+                    .ok_or_else(|| format!("Intervalo no disponible en {label}: {interval}"))?;
+                let mut remaining = desired;
+                let mut end_time: Option<i64> = None;
+                for _ in 0..pages {
+                    let limit = remaining.min(1000);
+                    if limit == 0 {
+                        break;
+                    }
+                    let url = exchanges::bybit_kline_url(futures, raw, biv, limit, end_time);
+                    let (body, cache, age) = self.fetch_for(&url, ttl, label).await?;
+                    cache_flag = cache;
+                    age_flag = age;
+                    let batch = exchanges::parse_bybit_klines(&body);
+                    if batch.is_empty() {
+                        break;
+                    }
+                    let earliest = batch.first().map(|c| c.time).unwrap_or(0);
+                    candles.extend(batch);
+                    remaining = remaining.saturating_sub(limit);
+                    if remaining == 0 || earliest <= 0 {
+                        break;
+                    }
+                    end_time = Some(earliest * 1000 - 1);
+                }
+            }
+            Exchange::Yahoo => unreachable!(),
+        }
+
+        candles.sort_by_key(|c| c.time);
+        candles.dedup_by_key(|c| c.time);
+        if candles.len() > desired {
+            let start = candles.len() - desired;
+            candles = candles[start..].to_vec();
+        }
+        let mut parsed = chart_from_candles(exchange, raw, candles)?;
+        parsed.cache = cache_flag;
+        parsed.age = age_flag;
+        Ok(parsed)
+    }
+
     // ---- quotes ---------------------------------------------------------------------------
 
     pub async fn quotes(&self, symbols: &[String]) -> Result<Vec<Quote>, String> {
-        let mut syms: Vec<String> = Vec::new();
+        let mut cleaned: Vec<(Exchange, String)> = Vec::new();
         for raw in symbols {
-            let sym = clean_symbol(raw)?;
-            if !syms.contains(&sym) {
-                syms.push(sym);
+            let (exchange, raw_sym) = exchanges::parse_symbol(raw)?;
+            let canonical = exchanges::canonical_symbol(exchange, &raw_sym);
+            if !cleaned
+                .iter()
+                .any(|(e, r)| exchanges::canonical_symbol(*e, r) == canonical)
+            {
+                cleaned.push((exchange, raw_sym));
             }
         }
-        if syms.is_empty() {
+        if cleaned.is_empty() {
             return Ok(Vec::new());
         }
-        if syms.len() > QUOTE_MAX {
+        if cleaned.len() > QUOTE_MAX {
             return Err(format!("Máximo {QUOTE_MAX} símbolos por consulta"));
         }
+        let mut found: HashMap<String, Quote> = HashMap::new();
+
+        let yahoo: Vec<String> = cleaned
+            .iter()
+            .filter(|(e, _)| *e == Exchange::Yahoo)
+            .map(|(_, r)| r.clone())
+            .collect();
+        if !yahoo.is_empty() {
+            for quote in self.quotes_yahoo(&yahoo).await? {
+                found.insert(quote.symbol.clone(), quote);
+            }
+        }
+        for (exchange, futures) in [(Exchange::Binance, false), (Exchange::BinanceFutures, true)] {
+            let raws: Vec<String> = cleaned
+                .iter()
+                .filter(|(e, _)| *e == exchange)
+                .map(|(_, r)| r.clone())
+                .collect();
+            if raws.is_empty() {
+                continue;
+            }
+            let label = exchanges::meta(exchange).label;
+            let url = exchanges::binance_tickers_url(futures, &raws)?;
+            if let Ok((body, _c, _a)) = self.fetch_for(&url, TTL_QUOTE, label).await {
+                for quote in exchanges::parse_binance_tickers(&body, exchange) {
+                    found.insert(quote.symbol.clone(), quote);
+                }
+            }
+        }
+        for raw in cleaned
+            .iter()
+            .filter(|(e, _)| *e == Exchange::Coinbase)
+            .map(|(_, r)| r.clone())
+        {
+            if let Ok(Some(quote)) = self.quote_coinbase(&raw).await {
+                found.insert(quote.symbol.clone(), quote);
+            }
+        }
+        for (exchange, futures) in [(Exchange::Bybit, false), (Exchange::BybitFutures, true)] {
+            for raw in cleaned
+                .iter()
+                .filter(|(e, _)| *e == exchange)
+                .map(|(_, r)| r.clone())
+            {
+                if let Ok(Some(quote)) = self.quote_bybit(futures, &raw).await {
+                    found.insert(quote.symbol.clone(), quote);
+                }
+            }
+        }
+
+        // Se devuelve en el orden pedido; los que fallaron simplemente no aparecen.
+        let mut out = Vec::new();
+        for (exchange, raw) in &cleaned {
+            let canonical = exchanges::canonical_symbol(*exchange, raw);
+            if let Some(quote) = found.remove(&canonical) {
+                out.push(quote);
+            }
+        }
+        Ok(out)
+    }
+
+    async fn quotes_yahoo(&self, syms: &[String]) -> Result<Vec<Quote>, String> {
         let joined = syms
             .iter()
             .map(|s| encode_component(s))
@@ -154,16 +432,64 @@ impl MarketService {
         let url = format!("{YAHOO_BASE}v7/finance/quote?symbols={joined}");
         match self.fetch(&url, TTL_QUOTE, true).await {
             Ok((body, _cache, _age)) => {
-                let parsed = parse_quotes(&body, &syms);
+                let parsed = parse_quotes(&body, syms);
                 if parsed.is_empty() {
-                    self.quotes_from_spark(&syms).await
+                    self.quotes_from_spark(syms).await
                 } else {
                     Ok(parsed)
                 }
             }
             // Sin crumb o sin conexión con v7: los precios salen del endpoint spark.
-            Err(_) => self.quotes_from_spark(&syms).await,
+            Err(_) => self.quotes_from_spark(syms).await,
         }
+    }
+
+    async fn quote_coinbase(&self, raw: &str) -> Result<Option<Quote>, String> {
+        let url = exchanges::coinbase_ticker_url(raw);
+        let (body, _c, _a) = self.fetch_for(&url, TTL_QUOTE, "Coinbase").await?;
+        let Some(mut quote) = exchanges::parse_coinbase_ticker(&body, Exchange::Coinbase, raw) else {
+            return Ok(None);
+        };
+        // El ticker de Coinbase no trae cierre anterior: se toma de las dos últimas velas diarias.
+        if quote.previous_close.is_none() {
+            let now = now_secs();
+            // Alineado a la hora para que la URL sea estable y la caché de 4 s sirva.
+            let aligned = now.div_euclid(3600) * 3600;
+            let start = aligned - 3 * 86_400;
+            let url = exchanges::coinbase_candles_url(raw, 86_400, start, aligned);
+            if let Ok((body, _c, _a)) = self.fetch_for(&url, TTL_QUOTE, "Coinbase").await {
+                let mut candles = exchanges::parse_coinbase_candles(&body);
+                candles.sort_by_key(|c| c.time);
+                let prev = if candles.len() >= 2 {
+                    Some(candles[candles.len() - 2].close)
+                } else {
+                    candles.first().map(|c| c.open)
+                };
+                if let Some(prev) = prev.filter(|p| p.is_finite() && *p > 0.0) {
+                    quote.previous_close = Some(prev);
+                    quote.change = Some(quote.price - prev);
+                    quote.change_percent = Some((quote.price - prev) / prev * 100.0);
+                }
+                if let Some(last) = candles.last() {
+                    quote.day_high = Some(last.high);
+                    quote.day_low = Some(last.low);
+                }
+            }
+        }
+        Ok(Some(quote))
+    }
+
+    async fn quote_bybit(&self, futures: bool, raw: &str) -> Result<Option<Quote>, String> {
+        let exchange = if futures {
+            Exchange::BybitFutures
+        } else {
+            Exchange::Bybit
+        };
+        let url = exchanges::bybit_ticker_url(futures, raw);
+        let (body, _c, _a) = self
+            .fetch_for(&url, TTL_QUOTE, exchanges::meta(exchange).label)
+            .await?;
+        Ok(exchanges::parse_bybit_ticker(&body, exchange, raw))
     }
 
     async fn quotes_from_spark(&self, syms: &[String]) -> Result<Vec<Quote>, String> {
@@ -209,21 +535,30 @@ impl MarketService {
         range: &str,
         interval: &str,
     ) -> Result<Vec<SparkSeries>, String> {
-        let mut syms: Vec<String> = Vec::new();
+        let mut cleaned: Vec<(Exchange, String)> = Vec::new();
         for raw in symbols {
-            let sym = clean_symbol(raw)?;
-            if !syms.contains(&sym) {
-                syms.push(sym);
+            let (exchange, raw_sym) = exchanges::parse_symbol(raw)?;
+            let canonical = exchanges::canonical_symbol(exchange, &raw_sym);
+            if !cleaned
+                .iter()
+                .any(|(e, r)| exchanges::canonical_symbol(*e, r) == canonical)
+            {
+                cleaned.push((exchange, raw_sym));
             }
         }
-        if syms.is_empty() {
+        if cleaned.is_empty() {
             return Ok(Vec::new());
         }
-        if syms.len() > SPARK_MAX {
+        if cleaned.len() > SPARK_MAX {
             return Err(format!("Máximo {SPARK_MAX} símbolos por consulta"));
         }
         let mut out: Vec<SparkSeries> = Vec::new();
-        for chunk in syms.chunks(SPARK_CHUNK) {
+        let yahoo: Vec<String> = cleaned
+            .iter()
+            .filter(|(e, _)| *e == Exchange::Yahoo)
+            .map(|(_, r)| r.clone())
+            .collect();
+        for chunk in yahoo.chunks(SPARK_CHUNK) {
             let joined = chunk
                 .iter()
                 .map(|s| encode_component(s))
@@ -239,28 +574,288 @@ impl MarketService {
                 }
             }
         }
+        // El resto de exchanges no tiene spark: se deriva de sus velas (mejor esfuerzo).
+        for (exchange, raw) in cleaned.iter().filter(|(e, _)| *e != Exchange::Yahoo) {
+            if let Ok(Some(series)) = self.spark_exchange(*exchange, raw, range, interval).await {
+                if !out.iter().any(|s| s.symbol == series.symbol) {
+                    out.push(series);
+                }
+            }
+        }
         Ok(out)
+    }
+
+    async fn spark_exchange(
+        &self,
+        exchange: Exchange,
+        raw: &str,
+        range: &str,
+        interval: &str,
+    ) -> Result<Option<SparkSeries>, String> {
+        let now = now_secs();
+        let (_, desired, _) = exchanges::plan_pages(range, interval, now);
+        let limit = desired.clamp(24, 300);
+        let label = exchanges::meta(exchange).label;
+        let candles: Vec<Candle> = match exchange {
+            Exchange::Binance | Exchange::BinanceFutures => {
+                let futures = exchange == Exchange::BinanceFutures;
+                let biv = exchanges::binance_interval(interval)
+                    .or_else(|| exchanges::binance_interval("15m"))
+                    .unwrap_or("15m");
+                let url = exchanges::binance_klines_url(futures, raw, biv, limit, None)?;
+                let (body, _c, _a) = self.fetch_for(&url, TTL_SPARK, label).await?;
+                exchanges::parse_binance_klines(&body)
+            }
+            Exchange::Bybit | Exchange::BybitFutures => {
+                let futures = exchange == Exchange::BybitFutures;
+                let biv = exchanges::bybit_interval(interval)
+                    .or_else(|| exchanges::bybit_interval("15m"))
+                    .unwrap_or("15");
+                let url = exchanges::bybit_kline_url(futures, raw, biv, limit, None);
+                let (body, _c, _a) = self.fetch_for(&url, TTL_SPARK, label).await?;
+                exchanges::parse_bybit_klines(&body)
+            }
+            Exchange::Coinbase => {
+                let granularity = exchanges::coinbase_granularity(interval).unwrap_or(900) as i64;
+                let target = exchanges::interval_seconds(interval).unwrap_or(900) as i64;
+                let bars = limit.min(300) as i64;
+                let align = target.max(granularity).max(60);
+                let end = now.div_euclid(align) * align;
+                let start = end - bars * granularity;
+                let url = exchanges::coinbase_candles_url(raw, granularity as u32, start, end);
+                let (body, _c, _a) = self.fetch_for(&url, TTL_SPARK, label).await?;
+                let parsed = exchanges::parse_coinbase_candles(&body);
+                exchanges::resample(parsed, target)
+            }
+            Exchange::Yahoo => return Ok(None),
+        };
+        let closes: Vec<f64> = candles
+            .iter()
+            .map(|c| c.close)
+            .filter(|v| v.is_finite())
+            .collect();
+        if closes.is_empty() {
+            return Ok(None);
+        }
+        let previous_close = if candles.len() > 1 {
+            Some(candles[candles.len() - 2].close)
+        } else {
+            None
+        };
+        Ok(Some(SparkSeries {
+            symbol: exchanges::canonical_symbol(exchange, raw),
+            closes,
+            previous_close,
+        }))
     }
 
     // ---- search ---------------------------------------------------------------------------
 
-    pub async fn search(&self, query: &str) -> Result<Vec<SearchResult>, String> {
+    pub async fn search(
+        &self,
+        query: &str,
+        category: Option<&str>,
+        exchange: Option<&str>,
+    ) -> Result<Vec<SearchResult>, String> {
         let q = query.trim();
-        if q.is_empty() {
-            return Ok(Vec::new());
-        }
         if q.chars().count() > 64 {
             return Err("Búsqueda demasiado larga".into());
         }
-        let url = format!(
-            "{YAHOO_BASE}v1/finance/search?q={}&quotesCount=12&newsCount=0&listsCount=0",
-            encode_component(q)
-        );
-        let (body, cache, _age) = self.fetch(&url, TTL_SEARCH, false).await?;
-        let results = parse_search(&body);
-        if results.is_empty() && cache == "miss" {
-            // Una respuesta vacía pudo ser un fallo momentáneo de Yahoo: se guarda poco tiempo.
-            self.cache.put(&url, TTL_SEARCH_EMPTY, body);
+        let cat_raw = category.unwrap_or("todas").trim().to_ascii_lowercase();
+        let cat_filter = if matches!(cat_raw.as_str(), "" | "todas" | "todos" | "all") {
+            String::new()
+        } else {
+            cat_raw
+        };
+        let ex_raw = exchange.unwrap_or("todos").trim().to_ascii_lowercase();
+        let ex_filter = if matches!(ex_raw.as_str(), "" | "todos" | "todas" | "all") {
+            String::new()
+        } else {
+            ex_raw
+        };
+        if q.is_empty() {
+            return Ok(exchanges::popular(&cat_filter, &ex_filter));
+        }
+        // Si la consulta trae prefijo de exchange (p. ej. "BINANCE:BTCUSDT"), se busca solo allí.
+        let mut query_text = q.to_string();
+        let mut prefix_exchange: Option<Exchange> = None;
+        if let Some((prefix, rest)) = q.split_once(':') {
+            if !rest.trim().is_empty() {
+                if let Some(exchange) = exchanges::from_id(prefix) {
+                    prefix_exchange = Some(exchange);
+                    query_text = rest.trim().to_string();
+                }
+            }
+        }
+        let wants = |id: &str| {
+            if let Some(exchange) = prefix_exchange {
+                return exchanges::meta(exchange).id == id;
+            }
+            ex_filter.is_empty() || ex_filter == id
+        };
+        let mut buckets: Vec<Vec<SearchResult>> = Vec::new();
+        let mut last_error: Option<String> = None;
+
+        if wants("yahoo")
+            && (cat_filter.is_empty()
+                || matches!(
+                    cat_filter.as_str(),
+                    "acciones" | "futuros" | "cripto" | "materias-primas" | "indices" | "divisas"
+                ))
+        {
+            let url = format!(
+                "{YAHOO_BASE}v1/finance/search?q={}&quotesCount=12&newsCount=0&listsCount=0",
+                encode_component(&query_text)
+            );
+            match self.fetch(&url, TTL_SEARCH, false).await {
+                Ok((body, cache, _age)) => {
+                    let parsed: Vec<SearchResult> = parse_search(&body)
+                        .into_iter()
+                        .filter(|r| {
+                            cat_filter.is_empty()
+                                || r.category.as_deref() == Some(cat_filter.as_str())
+                        })
+                        .collect();
+                    if parsed.is_empty() && cache == "miss" {
+                        // Una respuesta vacía pudo ser un fallo momentáneo de Yahoo: se guarda poco tiempo.
+                        self.cache.put(&url, TTL_SEARCH_EMPTY, body);
+                    }
+                    if !parsed.is_empty() {
+                        buckets.push(parsed);
+                    }
+                }
+                Err(err) => last_error = Some(err),
+            }
+        }
+
+        let spot_ok = cat_filter.is_empty() || cat_filter == "cripto";
+        let futures_ok = cat_filter.is_empty() || cat_filter == "futuros";
+        if spot_ok || futures_ok {
+            let cat_for_search = if cat_filter.is_empty() {
+                "todas"
+            } else {
+                cat_filter.as_str()
+            };
+            if spot_ok && wants("binance") {
+                match self
+                    .instruments_body(exchanges::binance_symbols_url(false), "Binance")
+                    .await
+                {
+                    Ok(body) => {
+                        let found = exchanges::search_instruments(
+                            Exchange::Binance,
+                            &body,
+                            &query_text,
+                            cat_for_search,
+                        );
+                        if !found.is_empty() {
+                            buckets.push(found);
+                        }
+                    }
+                    Err(err) => last_error = Some(err),
+                }
+            }
+            if futures_ok && wants("binance_futures") {
+                match self
+                    .instruments_body(exchanges::binance_symbols_url(true), "Binance Futuros")
+                    .await
+                {
+                    Ok(body) => {
+                        let found = exchanges::search_instruments(
+                            Exchange::BinanceFutures,
+                            &body,
+                            &query_text,
+                            cat_for_search,
+                        );
+                        if !found.is_empty() {
+                            buckets.push(found);
+                        }
+                    }
+                    Err(err) => last_error = Some(err),
+                }
+            }
+            if spot_ok && wants("coinbase") {
+                match self
+                    .instruments_body(exchanges::coinbase_products_url(), "Coinbase")
+                    .await
+                {
+                    Ok(body) => {
+                        let found = exchanges::search_instruments(
+                            Exchange::Coinbase,
+                            &body,
+                            &query_text,
+                            cat_for_search,
+                        );
+                        if !found.is_empty() {
+                            buckets.push(found);
+                        }
+                    }
+                    Err(err) => last_error = Some(err),
+                }
+            }
+            if spot_ok && wants("bybit") {
+                match self
+                    .instruments_body(exchanges::bybit_instruments_url(false), "Bybit")
+                    .await
+                {
+                    Ok(body) => {
+                        let found = exchanges::search_instruments(
+                            Exchange::Bybit,
+                            &body,
+                            &query_text,
+                            cat_for_search,
+                        );
+                        if !found.is_empty() {
+                            buckets.push(found);
+                        }
+                    }
+                    Err(err) => last_error = Some(err),
+                }
+            }
+            if futures_ok && wants("bybit_futures") {
+                match self
+                    .instruments_body(exchanges::bybit_instruments_url(true), "Bybit Futuros")
+                    .await
+                {
+                    Ok(body) => {
+                        let found = exchanges::search_instruments(
+                            Exchange::BybitFutures,
+                            &body,
+                            &query_text,
+                            cat_for_search,
+                        );
+                        if !found.is_empty() {
+                            buckets.push(found);
+                        }
+                    }
+                    Err(err) => last_error = Some(err),
+                }
+            }
+        }
+        if buckets.is_empty() {
+            if let Some(err) = last_error {
+                return Err(err);
+            }
+        }
+        // Cupo de 40 repartido por turnos entre exchanges: ninguno se queda fuera por ir último.
+        const MAX_RESULTS: usize = 40;
+        let mut results: Vec<SearchResult> = Vec::new();
+        let mut rank = 0usize;
+        while results.len() < MAX_RESULTS {
+            let mut any = false;
+            for bucket in &buckets {
+                if let Some(item) = bucket.get(rank) {
+                    results.push(item.clone());
+                    any = true;
+                    if results.len() >= MAX_RESULTS {
+                        break;
+                    }
+                }
+            }
+            if !any {
+                break;
+            }
+            rank += 1;
         }
         Ok(results)
     }
@@ -308,10 +903,10 @@ impl MarketService {
 
 pub fn clean_symbol(input: &str) -> Result<String, String> {
     let sym = input.trim().to_ascii_uppercase();
-    let ok_len = !sym.is_empty() && sym.len() <= 20;
+    let ok_len = !sym.is_empty() && sym.len() <= 40;
     let ok_chars = sym
         .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '^' | '.' | '=' | '&' | '-' | '+'));
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '^' | '.' | '=' | '&' | '-' | '+' | ':' | '_'));
     if ok_len && ok_chars {
         Ok(sym)
     } else {
@@ -319,17 +914,84 @@ pub fn clean_symbol(input: &str) -> Result<String, String> {
     }
 }
 
+fn now_secs() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+fn chart_from_candles(
+    exchange: Exchange,
+    raw: &str,
+    candles: Vec<Candle>,
+) -> Result<ChartResponse, String> {
+    if candles.is_empty() {
+        return Err(format!(
+            "Sin velas disponibles para {}",
+            exchanges::pretty_symbol(exchange, raw)
+        ));
+    }
+    let last = candles[candles.len() - 1].clone();
+    let last_time = last.time;
+    let day_start = last_time - 86_400;
+    let day_candles: Vec<&Candle> = candles
+        .iter()
+        .rev()
+        .take_while(|c| c.time > day_start)
+        .collect();
+    let day_high = day_candles.iter().map(|c| c.high).fold(f64::NEG_INFINITY, f64::max);
+    let day_low = day_candles.iter().map(|c| c.low).fold(f64::INFINITY, f64::min);
+    let day_volume: f64 = day_candles.iter().map(|c| c.volume).sum();
+    let (_, quote) = exchanges::pair_parts(exchange, raw);
+    // Cierre anterior real: última vela en o antes de hace 24 h (no la vela previa inmediata).
+    let previous_close = candles
+        .iter()
+        .rev()
+        .find(|c| c.time <= day_start)
+        .map(|c| c.close)
+        .or_else(|| if candles.len() > 1 { Some(candles[0].close) } else { None });
+    let category = exchanges::category_for(exchange, raw, None);
+    let meta = exchanges::meta(exchange);
+    Ok(ChartResponse {
+        symbol: exchanges::canonical_symbol(exchange, raw),
+        name: Some(exchanges::instrument_name(exchange, raw)),
+        currency: if quote.is_empty() { None } else { Some(quote) },
+        exchange: Some(meta.label.to_string()),
+        timezone: Some("UTC".to_string()),
+        instrument_type: Some(exchanges::quote_type_for(exchange, raw, category).to_string()),
+        regular_market_price: Some(last.close),
+        previous_close,
+        fifty_two_week_high: None,
+        fifty_two_week_low: None,
+        day_high: day_high.is_finite().then_some(day_high),
+        day_low: day_low.is_finite().then_some(day_low),
+        volume: day_volume.is_finite().then_some(day_volume),
+        candles,
+        cache: "miss".to_string(),
+        age: 0,
+    })
+}
+
 fn provider_error(parsed: Option<&Value>, status: u16) -> String {
+    provider_error_named(parsed, status, "Yahoo")
+}
+
+fn provider_error_named(parsed: Option<&Value>, status: u16, label: &str) -> String {
     let detail = parsed.and_then(|v| {
         v.pointer("/chart/error/description")
             .or_else(|| v.pointer("/quoteResponse/error/description"))
             .or_else(|| v.pointer("/finance/error/description"))
+            .or_else(|| v.pointer("/error/description"))
+            .or_else(|| v.pointer("/retMsg"))
+            .or_else(|| v.pointer("/msg"))
+            .or_else(|| v.pointer("/message"))
             .or_else(|| v.pointer("/error"))
             .and_then(|d| d.as_str())
     });
     match detail {
-        Some(d) if !d.is_empty() => format!("Yahoo: {d}"),
-        _ => format!("Yahoo respondió HTTP {status}"),
+        Some(d) if !d.is_empty() => format!("{label}: {d}"),
+        _ => format!("{label} respondió HTTP {status}"),
     }
 }
 
@@ -563,12 +1225,22 @@ pub fn parse_search(body: &Value) -> Vec<SearchResult> {
             let name = str_from(item, "shortname")
                 .or_else(|| str_from(item, "longname"))
                 .unwrap_or_else(|| symbol.clone());
+            let quote_type = str_from(item, "quoteType");
+            let category = exchanges::category_for(Exchange::Yahoo, &symbol, quote_type.as_deref());
+            let type_disp = if quote_type.as_deref() == Some("ETF") {
+                "ETF".to_string()
+            } else {
+                exchanges::type_disp(category).to_string()
+            };
             Some(SearchResult {
-                symbol,
+                symbol: symbol.clone(),
                 name,
                 exchange: str_from(item, "exchDisp").or_else(|| str_from(item, "exchange")),
-                quote_type: str_from(item, "quoteType"),
-                type_disp: str_from(item, "typeDisp"),
+                quote_type,
+                type_disp: Some(type_disp),
+                source: Some("yahoo".to_string()),
+                category: Some(category.to_string()),
+                display: Some(exchanges::pretty_symbol(Exchange::Yahoo, &symbol)),
             })
         })
         .collect()
@@ -584,6 +1256,14 @@ mod tests {
         assert_eq!(clean_symbol(" aapl ").unwrap(), "AAPL");
         assert_eq!(clean_symbol("^GSPC").unwrap(), "^GSPC");
         assert_eq!(clean_symbol("BTC-USD").unwrap(), "BTC-USD");
+        assert_eq!(
+            clean_symbol("binance:btcusdt").unwrap(),
+            "BINANCE:BTCUSDT"
+        );
+        assert_eq!(
+            clean_symbol("BYBIT_FUTURES:BTCUSDT").unwrap(),
+            "BYBIT_FUTURES:BTCUSDT"
+        );
         assert!(clean_symbol("").is_err());
         assert!(clean_symbol("DROP TABLE").is_err());
         assert!(clean_symbol("../../etc").is_err());
@@ -699,5 +1379,9 @@ mod tests {
         assert_eq!(results[0].symbol, "BTC-USD");
         assert_eq!(results[0].name, "Bitcoin USD");
         assert_eq!(results[0].exchange.as_deref(), Some("CCC"));
+        assert_eq!(results[0].category.as_deref(), Some("cripto"));
+        assert_eq!(results[0].source.as_deref(), Some("yahoo"));
+        assert_eq!(results[0].display.as_deref(), Some("BTC-USD"));
+        assert_eq!(results[0].type_disp.as_deref(), Some("Cripto"));
     }
 }

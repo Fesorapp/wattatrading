@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { demoCall } from "@/lib/demo";
+import type { AssetCategory, ExchangeId } from "@/lib/catalog";
 import type {
   AppInfo,
   AppStateData,
@@ -72,8 +73,16 @@ export const api = {
   ): Promise<SparkSeries[]> {
     return call<SparkSeries[]>("fetch_sparks", { symbols, range, interval });
   },
-  searchSymbols(query: string): Promise<SearchResult[]> {
-    return call<SearchResult[]>("search_symbols", { query });
+  searchSymbols(
+    query: string,
+    category: AssetCategory = "todas",
+    exchange: ExchangeId = "todos",
+  ): Promise<SearchResult[]> {
+    return call<SearchResult[]>("search_symbols", {
+      query,
+      category,
+      exchange,
+    });
   },
   fetchFred(id: string): Promise<FredPoint[]> {
     return call<FredPoint[]>("fetch_fred", { id });

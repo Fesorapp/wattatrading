@@ -2,6 +2,13 @@ import * as React from "react";
 import { ListPlus, Plus, Search, X } from "lucide-react";
 import { SparkAreaChart } from "@/components/tremor/SparkChart";
 import { Input } from "@/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   Tooltip,
@@ -9,6 +16,18 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import {
+  ASSET_CATEGORIES,
+  EXCHANGES,
+  EXCHANGE_LABELS,
+  categoryForResult,
+  categoryForSymbol,
+  categoryLabel,
+  exchangeIdForSymbol,
+  prettySymbol,
+  type AssetCategory,
+  type ExchangeId,
+} from "@/lib/catalog";
 import { formatQuotePrice, formatSignedPercent, toneClass } from "@/lib/format";
 import { SECTIONS } from "@/lib/market";
 import type { Quote, SearchResult, WatchItem } from "@/lib/types";
@@ -28,6 +47,17 @@ export interface WatchSidebarProps {
 
 const SECTION_ORDER: string[] = [...SECTIONS];
 
+/** Color del punto por categoría (solo estética local de la lista). */
+const CATEGORY_TINT: Record<string, string> = {
+  acciones: "#38bdf8",
+  futuros: "#f59e0b",
+  cripto: "#f472b6",
+  "materias-primas": "#a3e635",
+  indices: "#a78bfa",
+  divisas: "#22d3ee",
+  todas: "#8a93a8",
+};
+
 export function WatchSidebar({
   watchlist,
   quotes,
@@ -40,12 +70,15 @@ export function WatchSidebar({
   onOpenPalette,
 }: WatchSidebarProps) {
   const [query, setQuery] = React.useState("");
+  const [category, setCategory] = React.useState<AssetCategory>("todas");
+  const [exchange, setExchange] = React.useState<ExchangeId>("todos");
   const [remote, setRemote] = React.useState<SearchResult[]>([]);
   const [searching, setSearching] = React.useState(false);
   const inputRef = React.useRef<HTMLInputElement>(null);
 
   const trimmed = query.trim();
-  const searchActive = trimmed.length > 0;
+  const filtersActive = category !== "todas" || exchange !== "todos";
+  const searchActive = trimmed.length > 0 || filtersActive;
 
   React.useEffect(() => {
     if (!searchActive) {
@@ -54,11 +87,12 @@ export function WatchSidebar({
       return;
     }
     let cancelled = false;
+    setRemote([]);
     setSearching(true);
     const timer = window.setTimeout(async () => {
       try {
-        const results = await api.searchSymbols(trimmed);
-        if (!cancelled) setRemote(results);
+        const results = await api.searchSymbols(trimmed, category, exchange);
+        if (!cancelled) setRemote(Array.isArray(results) ? results : []);
       } catch {
         if (!cancelled) setRemote([]);
       } finally {
@@ -69,22 +103,46 @@ export function WatchSidebar({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [trimmed, searchActive]);
+  }, [trimmed, category, exchange, searchActive]);
 
+  // Filtro local de la watchlist por texto y por categoría/exchange.
   const localMatches = React.useMemo(() => {
-    if (!searchActive) return watchlist;
     const q = trimmed.toLowerCase();
-    return watchlist.filter(
-      (item) =>
-        item.symbol.toLowerCase().includes(q) ||
-        item.name.toLowerCase().includes(q),
-    );
-  }, [watchlist, trimmed, searchActive]);
+    return watchlist.filter((item) => {
+      if (q) {
+        const display = prettySymbol(item.symbol).toLowerCase();
+        const matchesText =
+          item.symbol.toLowerCase().includes(q) ||
+          item.name.toLowerCase().includes(q) ||
+          display.includes(q);
+        if (!matchesText) return false;
+      }
+      if (category !== "todas") {
+        const itemCategory = categoryForSymbol(
+          item.symbol,
+          quotes[item.symbol]?.quoteType ?? undefined,
+        );
+        if (itemCategory !== category) return false;
+      }
+      if (exchange !== "todos" && exchangeIdForSymbol(item.symbol) !== exchange) {
+        return false;
+      }
+      return true;
+    });
+  }, [watchlist, trimmed, category, exchange, quotes]);
 
   const remoteMatches = React.useMemo(() => {
     if (!searchActive) return [];
-    const watched = new Set(watchlist.map((item) => item.symbol));
-    return remote.filter((item) => !watched.has(item.symbol));
+    const watched = new Set(
+      watchlist.map((item) => item.symbol.toUpperCase()),
+    );
+    const seen = new Set<string>();
+    return remote.filter((item) => {
+      const key = item.symbol.toUpperCase();
+      if (watched.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }, [remote, watchlist, searchActive]);
 
   const grouped = React.useMemo(() => {
@@ -108,6 +166,7 @@ export function WatchSidebar({
     const selected = item.symbol === selectedSymbol;
     const pct = quote?.changePercent ?? null;
     const up = (pct ?? 0) >= 0;
+    const display = prettySymbol(item.symbol);
 
     const sparkData =
       closeSeries && closeSeries.length > 1
@@ -135,7 +194,7 @@ export function WatchSidebar({
                 selected ? "text-fg" : "text-fg/90",
               )}
             >
-              {item.symbol}
+              {display}
             </span>
             <span className="mt-0.5 block truncate text-[10px] leading-tight text-dim">
               {quote?.name ?? item.name}
@@ -177,7 +236,7 @@ export function WatchSidebar({
               {quote ? (
                 formatSignedPercent(pct)
               ) : (
-                <span className="skeleton ml-auto mt-1 inline-block h-2.5 w-9 align-middle" />
+                <span className="skeleton ml-auto mt-1 inline-block h-3 w-9 align-middle" />
               )}
             </span>
           </span>
@@ -187,7 +246,7 @@ export function WatchSidebar({
             <button
               type="button"
               onClick={() => onRemove(item.symbol)}
-              aria-label={`Quitar ${item.symbol} de la lista`}
+              aria-label={`Quitar ${display} de la lista`}
               className="absolute right-0.5 top-0.5 inline-flex h-5 w-5 items-center justify-center rounded-[6px] border border-line bg-panel-3 text-muted opacity-0 transition-[opacity,color] duration-150 hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover:opacity-100"
             >
               <X className="h-3 w-3" />
@@ -200,6 +259,7 @@ export function WatchSidebar({
   };
 
   const showAddSection = searching || remoteMatches.length > 0;
+  const activeFilters = filtersActive || trimmed.length > 0;
 
   return (
     <aside className="panel flex w-[268px] shrink-0 flex-col overflow-hidden">
@@ -256,6 +316,45 @@ export function WatchSidebar({
             </button>
           ) : null}
         </div>
+
+        <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+          <Select
+            value={category}
+            onValueChange={(value) => setCategory(value as AssetCategory)}
+          >
+            <SelectTrigger
+              aria-label="Filtrar por categoría"
+              className="h-7 w-full min-w-0 rounded-[8px] bg-panel-2 px-2 text-[10.5px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0"
+            >
+              <SelectValue placeholder="Categoría" />
+            </SelectTrigger>
+            <SelectContent>
+              {ASSET_CATEGORIES.map((cat) => (
+                <SelectItem key={cat.id} value={cat.id}>
+                  {cat.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <Select
+            value={exchange}
+            onValueChange={(value) => setExchange(value as ExchangeId)}
+          >
+            <SelectTrigger
+              aria-label="Filtrar por exchange"
+              className="h-7 w-full min-w-0 rounded-[8px] bg-panel-2 px-2 text-[10.5px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0"
+            >
+              <SelectValue placeholder="Exchange" />
+            </SelectTrigger>
+            <SelectContent>
+              {EXCHANGES.map((ex) => (
+                <SelectItem key={ex.id} value={ex.id}>
+                  {ex.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
@@ -265,8 +364,11 @@ export function WatchSidebar({
               <ListPlus className="h-5 w-5 text-dim" />
               <p className="text-[12px] text-muted">Tu lista está vacía</p>
               <p className="text-[10.5px] leading-relaxed text-dim">
-                Busca un activo arriba o pulsa{" "}
-                <span className="kbd">Ctrl K</span> para añadirlo.
+                Busca por ticker o nombre, o filtra por categoría y exchange.
+              </p>
+              <p className="text-[10.5px] leading-relaxed text-dim">
+                También puedes pulsar <span className="kbd">Ctrl K</span> para
+                abrir el explorador.
               </p>
             </div>
           ) : (
@@ -301,34 +403,66 @@ export function WatchSidebar({
                 </div>
                 {remoteMatches.length > 0 ? (
                   <div className="flex flex-col gap-0.5">
-                    {remoteMatches.map((result) => (
-                      <button
-                        key={result.symbol}
-                        type="button"
-                        onClick={() => {
-                          onAdd({ symbol: result.symbol, name: result.name });
-                          setQuery("");
-                        }}
-                        className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
-                      >
-                        <span className="min-w-0 flex-1">
-                          <span className="num block truncate text-[12px] font-medium text-fg">
-                            {result.symbol}
+                    {remoteMatches.map((result) => {
+                      const cat = categoryForResult(result);
+                      const catTint = CATEGORY_TINT[cat] ?? "#8a93a8";
+                      const catText = categoryLabel(cat);
+                      const source = result.source ?? null;
+                      const exchangeText =
+                        result.exchange ?? (source ? EXCHANGE_LABELS[source] : null);
+                      const display = result.display ?? prettySymbol(result.symbol);
+                      return (
+                        <button
+                          key={result.symbol}
+                          type="button"
+                          onClick={() => {
+                            onAdd({ symbol: result.symbol, name: result.name });
+                            setQuery("");
+                          }}
+                          className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
+                        >
+                          <span
+                            className="h-1.5 w-1.5 shrink-0 rounded-full"
+                            style={{ backgroundColor: catTint }}
+                            aria-hidden="true"
+                          />
+                          <span className="min-w-0 flex-1">
+                            <span
+                              className="num block truncate text-[12px] font-medium text-fg"
+                              title={result.symbol}
+                            >
+                              {display}
+                            </span>
+                            <span className="block truncate text-[10px] text-dim">
+                              {result.name}
+                            </span>
+                            <span className="mt-1 flex flex-wrap items-center gap-1">
+                              {exchangeText ? (
+                                <>
+                                  <span className="rounded-full border border-line px-1.5 py-px text-[9px] text-muted">
+                                    {catText}
+                                  </span>
+                                  <span className="max-w-[104px] truncate rounded-full border border-line px-1.5 py-px text-[9px] text-dim">
+                                    {exchangeText}
+                                  </span>
+                                </>
+                              ) : result.typeDisp ? (
+                                <span className="rounded-full border border-line px-1.5 py-px text-[9px] text-muted">
+                                  {result.typeDisp}
+                                </span>
+                              ) : (
+                                <span className="rounded-full border border-line px-1.5 py-px text-[9px] text-muted">
+                                  {catText}
+                                </span>
+                              )}
+                            </span>
                           </span>
-                          <span className="block truncate text-[10px] text-dim">
-                            {result.name}
+                          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-line bg-white/[0.04] text-muted">
+                            <Plus className="h-3 w-3" />
                           </span>
-                        </span>
-                        {result.typeDisp ? (
-                          <span className="shrink-0 rounded-full border border-line px-1.5 py-px text-[9.5px] text-muted">
-                            {result.typeDisp}
-                          </span>
-                        ) : null}
-                        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-line bg-white/[0.04] text-muted">
-                          <Plus className="h-3 w-3" />
-                        </span>
-                      </button>
-                    ))}
+                        </button>
+                      );
+                    })}
                   </div>
                 ) : searching ? (
                   <div className="flex flex-col gap-1 px-1 pt-1">
@@ -353,11 +487,19 @@ export function WatchSidebar({
               <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-10 text-center">
                 <Search className="h-5 w-5 text-dim" />
                 <p className="text-[12px] text-muted">
-                  Sin resultados para <span className="text-fg">«{trimmed}»</span>
+                  {trimmed ? (
+                    <>
+                      Sin resultados para{" "}
+                      <span className="text-fg">«{trimmed}»</span>
+                    </>
+                  ) : (
+                    "Sin resultados con estos filtros"
+                  )}
                 </p>
                 <p className="text-[10.5px] leading-relaxed text-dim">
-                  Prueba con el ticker (p. ej. «NVDA») o el nombre de la
-                  empresa.
+                  {activeFilters
+                    ? "Prueba con el ticker (p. ej. «NVDA»), otra categoría o exchange."
+                    : "Prueba con el ticker (p. ej. «NVDA») o el nombre de la empresa."}
                 </p>
               </div>
             ) : null}

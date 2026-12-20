@@ -232,9 +232,9 @@ fn tools() -> Vec<Value> {
         tool(
             "wata_navigate",
             "Navegar por el gráfico",
-            "Cambia lo que se ve en WATATRADING: activo (ticker de Yahoo Finance: AAPL, NVDA, BTC-USD, ^GSPC, EURUSD=X…), rango temporal, intervalo de velas, y abre o cierra el visor. Si el intervalo no cabe en el rango pedido, se ajusta el rango. Devuelve la vista resultante.",
+            "Cambia lo que se ve en WATATRADING: activo (ticker de Yahoo Finance como AAPL, NVDA, BTC-USD, ^GSPC, EURUSD=X o símbolo con exchange como BINANCE:BTCUSDT, BINANCE_FUTURES:BTCUSDT, COINBASE:BTC-USD, BYBIT:BTCUSDT), rango temporal, intervalo de velas, y abre o cierra el visor. Si el intervalo no cabe en el rango pedido, se ajusta el rango; en exchanges cripto no existen 2m ni 90m. Devuelve la vista resultante.",
             json!({
-                "symbol": { "type": "string", "description": "Ticker de Yahoo Finance, p. ej. AAPL, NVDA, BTC-USD, ^GSPC, EURUSD=X." },
+                "symbol": { "type": "string", "description": "Ticker de Yahoo Finance (AAPL, BTC-USD, ^GSPC, EURUSD=X) o símbolo con exchange (BINANCE:BTCUSDT, BINANCE_FUTURES:BTCUSDT, COINBASE:BTC-USD, BYBIT:BTCUSDT, BYBIT_FUTURES:BTCUSDT)." },
                 "range": range_property("Rango temporal de la vista (por defecto se conserva el actual)."),
                 "interval": interval_property("Intervalo de las velas (por defecto se conserva el actual)."),
                 "viewer": { "type": "boolean", "description": "true abre el visor de gráfico a pantalla completa; false vuelve al panel principal." }
@@ -260,7 +260,7 @@ fn tools() -> Vec<Value> {
             "Añadir a la lista de seguimiento",
             "Añade un símbolo a la lista de seguimiento de WATATRADING. La sección se deduce del tipo de símbolo si no se indica (Favoritos, Índices, Cripto, Macro).",
             json!({
-                "symbol": { "type": "string", "description": "Ticker a añadir, p. ej. MSFT o BTC-USD." },
+                "symbol": { "type": "string", "description": "Ticker a añadir, p. ej. MSFT, BTC-USD o BINANCE:BTCUSDT." },
                 "name": { "type": "string", "description": "Nombre visible del activo (opcional)." },
                 "section": { "type": "string", "description": "Sección de la lista (opcional): Favoritos, Índices, Cripto o Macro." }
             }),
@@ -280,7 +280,7 @@ fn tools() -> Vec<Value> {
             "Colocar orden simulada",
             "Coloca una orden en la cartera de práctica de WATATRADING. type 'market' se ejecuta al precio actual; 'limit' queda abierta hasta que el precio cruce limitPrice. quantity va en unidades del activo. Si falla (poder de compra, cantidad, índice no operable) devuelve el motivo.",
             json!({
-                "symbol": { "type": "string", "description": "Ticker operable, p. ej. AAPL o BTC-USD." },
+                "symbol": { "type": "string", "description": "Ticker operable, p. ej. AAPL, BTC-USD o BINANCE:BTCUSDT." },
                 "side": { "type": "string", "enum": ["buy", "sell"], "description": "Compra o venta." },
                 "type": { "type": "string", "enum": ["market", "limit"], "description": "Orden a mercado o limitada." },
                 "quantity": { "type": "number", "exclusiveMinimum": 0, "description": "Cantidad en unidades del activo." },
@@ -399,23 +399,33 @@ fn tools() -> Vec<Value> {
         tool(
             "wata_market_search",
             "Buscar símbolos",
-            "Busca símbolos en Yahoo Finance por nombre o ticker (empresa, ETF, cripto, índice, divisa). Devuelve ticker, nombre, bolsa y tipo.",
+            "Busca activos por nombre o ticker en Yahoo Finance, Binance Spot, Binance Futuros, Coinbase y Bybit. Con query vacía devuelve el catálogo popular filtrado por categoría y exchange. Devuelve símbolo canónico (p. ej. BINANCE:BTCUSDT), nombre, exchange, tipo, categoría y símbolo legible.",
             json!({
-                "query": { "type": "string", "description": "Texto a buscar, p. ej. 'nvidia' o 'BTC'." }
+                "query": { "type": "string", "description": "Texto a buscar, p. ej. 'nvidia', 'bitcoin' o 'BTC'. Vacío u omitido para ver el catálogo popular." },
+                "category": {
+                    "type": "string",
+                    "enum": ["todas", "acciones", "futuros", "cripto", "materias-primas", "indices", "divisas"],
+                    "description": "Filtro de categoría (por defecto 'todas')."
+                },
+                "exchange": {
+                    "type": "string",
+                    "enum": ["todos", "yahoo", "binance", "binance_futures", "coinbase", "bybit", "bybit_futures"],
+                    "description": "Filtro por exchange con API pública (por defecto 'todos')."
+                }
             }),
-            &["query"],
+            &[],
         ),
         tool(
             "wata_market_quotes",
             "Cotizaciones actuales",
-            "Cotizaciones actuales de Yahoo Finance (precio, cambio y cambio %, máximo/mínimo del día, volumen, estado de mercado, moneda) para hasta 50 símbolos. Funciona aunque la app esté cerrada.",
+            "Cotizaciones actuales de Yahoo Finance, Binance Spot/Futuros, Coinbase y Bybit (precio, cambio, cambio %, máximo/mínimo del día, volumen, estado de mercado, moneda) para hasta 50 símbolos. Acepta tickers de Yahoo y símbolos con prefijo de exchange. Funciona aunque la app esté cerrada.",
             json!({
                 "symbols": {
                     "type": "array",
                     "items": { "type": "string" },
                     "minItems": 1,
                     "maxItems": 50,
-                    "description": "Tickers a consultar, p. ej. [\"AAPL\", \"NVDA\", \"BTC-USD\"]."
+                    "description": "Tickers a consultar, p. ej. [\"AAPL\", \"NVDA\", \"BTC-USD\", \"BINANCE:BTCUSDT\", \"COINBASE:BTC-USD\", \"BYBIT:ETHUSDT\"]."
                 }
             }),
             &["symbols"],
@@ -423,9 +433,9 @@ fn tools() -> Vec<Value> {
         tool(
             "wata_market_chart",
             "Velas OHLCV",
-            "Descarga velas OHLCV de Yahoo Finance para un símbolo y devuelve los metadatos del activo, el total de velas y las últimas N velas (por defecto 30, máximo 300) con su cierre. Funciona aunque la app esté cerrada. Para intradía (1m–90m) usa rangos cortos (1D–5D o 1M); para 1d usa 6M–MAX.",
+            "Descarga velas OHLCV de Yahoo Finance, Binance Spot/Futuros, Coinbase o Bybit para un símbolo y devuelve los metadatos del activo, el total de velas y las últimas N velas (por defecto 30, máximo 300) con su cierre. Acepta tickers de Yahoo (sin prefijo) y símbolos con prefijo de exchange. Funciona aunque la app esté cerrada. Para intradía (1m–90m) usa rangos cortos (1D–5D o 1M); para 1d usa 6M–MAX. En exchanges cripto no existen 2m ni 90m.",
             json!({
-                "symbol": { "type": "string", "description": "Ticker de Yahoo Finance, p. ej. AAPL, BTC-USD, ^GSPC." },
+                "symbol": { "type": "string", "description": "Ticker de Yahoo (AAPL, BTC-USD, ^GSPC) o símbolo con exchange: BINANCE:BTCUSDT, BINANCE_FUTURES:BTCUSDT, COINBASE:BTC-USD, BYBIT:BTCUSDT, BYBIT_FUTURES:BTCUSDT." },
                 "range": range_property("Rango temporal (por defecto 6M)."),
                 "interval": interval_property("Intervalo de velas (por defecto 1d)."),
                 "limit": { "type": "integer", "minimum": 1, "maximum": 300, "description": "Cuántas velas recientes devolver (por defecto 30)." },
@@ -664,9 +674,16 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
             ui_call("pine.convert", &json!({ "source": source }))
         }
         "wata_market_search" => {
-            let query = required_string(args, "query")?;
-            let results = market_search(&query)?;
-            Ok(json!({ "query": query, "results": results }))
+            let query = optional_string(args, "query").unwrap_or_default();
+            let category = optional_string(args, "category");
+            let exchange = optional_string(args, "exchange");
+            let results = market_search(&query, category.as_deref(), exchange.as_deref())?;
+            Ok(json!({
+                "query": query,
+                "category": category.unwrap_or_else(|| "todas".into()),
+                "exchange": exchange.unwrap_or_else(|| "todos".into()),
+                "results": results
+            }))
         }
         "wata_market_quotes" => {
             let symbols = required_string_list(args, "symbols")?;
@@ -782,12 +799,21 @@ fn headless_market() -> &'static MarketService {
     MARKET.get_or_init(MarketService::new)
 }
 
-fn market_search(query: &str) -> Result<Value, String> {
-    match bridge_call("market.search", &json!({ "query": query })) {
+fn market_search(query: &str, category: Option<&str>, exchange: Option<&str>) -> Result<Value, String> {
+    let mut params = json!({ "query": query });
+    if let Some(category) = category {
+        params["category"] = json!(category);
+    }
+    if let Some(exchange) = exchange {
+        params["exchange"] = json!(exchange);
+    }
+    match bridge_call("market.search", &params) {
         BridgeOutcome::Ok(value) => Ok(value),
         BridgeOutcome::Failed(error) => Err(error),
         BridgeOutcome::NotRunning => {
-            let results = tauri::async_runtime::block_on(headless_market().search(query))?;
+            let results = tauri::async_runtime::block_on(headless_market().search(
+                query, category, exchange,
+            ))?;
             serde_json::to_value(results).map_err(|e| e.to_string())
         }
     }
@@ -1045,13 +1071,13 @@ fn required_string_list(args: &Value, key: &str) -> Result<Vec<String>, String> 
 fn clean_symbol(raw: &str) -> Result<String, String> {
     let symbol = raw.trim().to_ascii_uppercase();
     if symbol.is_empty()
-        || symbol.len() > 24
+        || symbol.len() > 40
         || symbol
             .chars()
             .any(|ch| ch.is_whitespace() || ch.is_control())
     {
         return Err(
-            "Símbolo no válido. Usa el ticker de Yahoo Finance, p. ej. AAPL, NVDA, BTC-USD, ^GSPC o EURUSD=X."
+            "Símbolo no válido. Usa un ticker (AAPL, NVDA, BTC-USD, ^GSPC, EURUSD=X) o un símbolo con exchange (BINANCE:BTCUSDT, BINANCE_FUTURES:BTCUSDT, COINBASE:BTC-USD, BYBIT:BTCUSDT)."
                 .into(),
         );
     }

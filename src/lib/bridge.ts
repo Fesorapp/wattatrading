@@ -13,6 +13,7 @@ import { listen } from "@tauri-apps/api/event";
 import { api, isTauri } from "@/lib/api";
 import { prepareBars, type ChartBar } from "@/lib/chartTime";
 import { formatMoney, formatQuantity, formatQuotePrice } from "@/lib/format";
+import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
 import { INTERVAL_SECONDS, RANGES, rangeDef, rangeForInterval, sectionForSymbol } from "@/lib/market";
 import { runScript } from "@/lib/script";
 import { cancelOrder, placeOrder, portfolioMetrics, uid } from "@/lib/trading";
@@ -133,10 +134,10 @@ function parseInterval(value: unknown, current: IntervalKey): IntervalKey {
 
 function parseSymbol(value: unknown): string {
   const raw = asString(value);
-  if (!raw) throw new Error("Falta 'symbol' (ticker de Yahoo Finance, p. ej. AAPL).");
+  if (!raw) throw new Error("Falta 'symbol' (ticker, p. ej. AAPL o BINANCE:BTCUSDT).");
   const symbol = raw.toUpperCase();
-  if (symbol.length > 24 || /\s/.test(symbol)) {
-    throw new Error("El símbolo no es válido. Usa el ticker de Yahoo Finance, p. ej. AAPL, NVDA, BTC-USD, ^GSPC o EURUSD=X.");
+  if (symbol.length > 40 || /\s/.test(symbol) || /[^A-Z0-9^.=&\-+:_]/.test(symbol)) {
+    throw new Error("El símbolo no es válido. Usa un ticker (AAPL, NVDA, BTC-USD, ^GSPC, EURUSD=X) o un símbolo con exchange (BINANCE:BTCUSDT, BINANCE_FUTURES:BTCUSDT, COINBASE:BTC-USD, BYBIT:BTCUSDT).");
   }
   return symbol;
 }
@@ -526,12 +527,31 @@ function uiNavigate(ctx: BridgeContext, params: Record<string, unknown>) {
       : view.symbol;
   let range = parseRange(params.range, view.range);
   let interval = parseInterval(params.interval, view.interval);
-  if (params.range !== undefined && params.range !== null && (params.interval === undefined || params.interval === null)) {
-    const def = rangeDef(range);
-    if (!def.intervals.includes(interval)) interval = def.defaultInterval;
+  const explicitInterval = params.interval !== undefined && params.interval !== null;
+  if (
+    params.range !== undefined &&
+    params.range !== null &&
+    !explicitInterval &&
+    !rangeDef(range).intervals.includes(interval)
+  ) {
+    interval = rangeDef(range).defaultInterval;
   }
-  if (params.interval !== undefined && params.interval !== null) {
-    if (!rangeDef(range).intervals.includes(interval)) {
+  if (explicitInterval && !rangeDef(range).intervals.includes(interval)) {
+    range = rangeForInterval(interval, range);
+  }
+  // El exchange puede no dar el intervalo pedido: los cripto no tienen 2m ni 90m.
+  const allowed = intervalsForSymbol(symbol);
+  if (!allowed.includes(interval)) {
+    if (explicitInterval) {
+      throw new Error(
+        `El intervalo ${interval} no está disponible para ${prettySymbol(symbol)}. Usa: ${allowed.join(", ")}.`,
+      );
+    }
+    const fitting = allowed.filter((item) => rangeDef(range).intervals.includes(item));
+    if (fitting.length > 0) {
+      interval = fitting.includes("15m") ? "15m" : fitting[0];
+    } else {
+      interval = allowed.includes("15m") ? "15m" : allowed[0];
       range = rangeForInterval(interval, range);
     }
   }
@@ -581,7 +601,7 @@ function watchlistAdd(ctx: BridgeContext, params: Record<string, unknown>) {
   const state = requireState(ctx);
   const symbol = parseSymbol(params.symbol);
   if (state.watchlist.some((item) => item.symbol === symbol)) {
-    throw new Error(`${symbol} ya está en la lista de seguimiento.`);
+    throw new Error(`${prettySymbol(symbol)} ya está en la lista de seguimiento.`);
   }
   const quote = ctx.getQuotes()[symbol];
   const name = asString(params.name) ?? quote?.name ?? symbol;
@@ -589,7 +609,11 @@ function watchlistAdd(ctx: BridgeContext, params: Record<string, unknown>) {
   const item: WatchItem = { symbol, name, section };
   const next = { ...state, watchlist: [...state.watchlist, item] };
   ctx.applyState(next);
-  ctx.pushToast("success", `${symbol} añadido a ${section}`, name !== symbol ? name : undefined);
+  ctx.pushToast(
+    "success",
+    `${prettySymbol(symbol)} añadido a ${section}`,
+    name !== symbol ? name : undefined,
+  );
   return { added: true, item, watchlist: next.watchlist };
 }
 
@@ -597,14 +621,14 @@ function watchlistRemove(ctx: BridgeContext, params: Record<string, unknown>) {
   const state = requireState(ctx);
   const symbol = parseSymbol(params.symbol);
   if (!state.watchlist.some((item) => item.symbol === symbol)) {
-    throw new Error(`${symbol} no está en la lista de seguimiento.`);
+    throw new Error(`${prettySymbol(symbol)} no está en la lista de seguimiento.`);
   }
   const next = {
     ...state,
     watchlist: state.watchlist.filter((item) => item.symbol !== symbol),
   };
   ctx.applyState(next);
-  ctx.pushToast("info", `${symbol} quitado de la lista`);
+  ctx.pushToast("info", `${prettySymbol(symbol)} quitado de la lista`);
   return { removed: true, watchlist: next.watchlist };
 }
 

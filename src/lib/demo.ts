@@ -1,6 +1,21 @@
 // Proveedor de demostración: se usa solo cuando la interfaz corre en un navegador
 // (sin Tauri). En la app de escritorio todos los comandos van al backend Rust.
 
+import {
+  ASSET_CATEGORIES,
+  EXCHANGE_LABELS,
+  EXCHANGES,
+  POPULAR_RESULTS,
+  categoryForSymbol,
+  exchangeIdForSymbol,
+  exchangeLabelForSymbol,
+  filterPopular,
+  prettySymbol,
+  rawSymbol,
+  typeDispForSymbol,
+  type AssetCategory,
+  type ExchangeId,
+} from "@/lib/catalog";
 import { rangeDef } from "@/lib/market";
 import type {
   AppStateData,
@@ -21,6 +36,7 @@ interface DemoAsset {
   vol: number;
   type: string;
   exchange: string;
+  currency?: string;
 }
 
 const ASSETS: Record<string, DemoAsset> = {
@@ -58,13 +74,27 @@ const ASSETS: Record<string, DemoAsset> = {
   "SI=F": { price: 48.7, name: "Plata (futuro)", chg: 0.95, vol: 0.018, type: "FUTURE", exchange: "COMEX" },
 };
 
-const TYPE_LABEL: Record<string, string> = {
-  EQUITY: "Acción",
-  ETF: "ETF",
-  INDEX: "Índice",
-  CRYPTOCURRENCY: "Cripto",
-  CURRENCY: "Divisa",
-  FUTURE: "Futuro",
+// Precios semilla para activos sintéticos de exchanges con prefijo.
+const BASE_PRICES: Record<string, number> = {
+  BTC: 94520,
+  ETH: 3214.5,
+  SOL: 185.4,
+  BNB: 650,
+  XRP: 2.2,
+  DOGE: 0.38,
+  ADA: 0.9,
+  LINK: 22,
+};
+
+const BASE_NAMES: Record<string, string> = {
+  BTC: "Bitcoin",
+  ETH: "Ethereum",
+  SOL: "Solana",
+  BNB: "BNB",
+  XRP: "XRP",
+  DOGE: "Dogecoin",
+  ADA: "Cardano",
+  LINK: "Chainlink",
 };
 
 const DELAY_MS = 160;
@@ -90,9 +120,63 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/** Divide la parte visible de un símbolo con prefijo ("BTC/USDT") en base y cotización. */
+function splitPair(symbol: string): { base: string; quote: string } {
+  const display = prettySymbol(symbol);
+  const slash = display.indexOf("/");
+  if (slash < 0) return { base: display, quote: "" };
+  return { base: display.slice(0, slash), quote: display.slice(slash + 1) };
+}
+
+function currencyForQuote(quote: string): string {
+  const upper = quote.toUpperCase();
+  return upper === "USDT" || upper === "USDC" ? "USDT" : "USD";
+}
+
 function assetFor(symbol: string): DemoAsset {
   const known = ASSETS[symbol];
   if (known) return known;
+
+  if (symbol.includes(":")) {
+    const exchange = exchangeIdForSymbol(symbol);
+    const exchangeLabel =
+      EXCHANGE_LABELS[exchange] ?? exchangeLabelForSymbol(symbol);
+    const isFuture =
+      exchange === "binance_futures" || exchange === "bybit_futures";
+    const raw = rawSymbol(symbol);
+    const knownRaw = ASSETS[raw];
+    const { base, quote } = splitPair(symbol);
+    const currency = currencyForQuote(quote);
+    if (knownRaw) {
+      return {
+        ...knownRaw,
+        type: isFuture
+          ? "FUTURE"
+          : exchange === "yahoo"
+            ? knownRaw.type
+            : "CRYPTOCURRENCY",
+        exchange: exchangeLabel,
+        currency,
+      };
+    }
+    const key = base.toUpperCase();
+    const baseName = BASE_NAMES[key] ?? base;
+    const hash = hashString(symbol);
+    return {
+      price: BASE_PRICES[key] ?? 35 + (hash % 24_000) / 100,
+      name: quote ? `${baseName} / ${quote}` : baseName,
+      chg: ((hash >>> 5) % 500) / 100 - 2.5,
+      vol: isFuture ? 0.04 : 0.032,
+      type: isFuture
+        ? "FUTURE"
+        : exchange === "yahoo"
+          ? "EQUITY"
+          : "CRYPTOCURRENCY",
+      exchange: exchangeLabel,
+      currency,
+    };
+  }
+
   const hash = hashString(symbol);
   return {
     price: 35 + (hash % 24_000) / 100,
@@ -138,8 +222,10 @@ function demoQuote(symbol: string, now = Date.now()): Quote {
     dayHigh: Math.max(price, asset.price) * 1.004,
     dayLow: Math.min(price, asset.price) * 0.994,
     volume: Math.round(volumeBase * (0.55 + (hash % 90) / 100)),
-    currency: "USD",
-    exchange: asset.exchange,
+    currency: asset.currency ?? "USD",
+    exchange: symbol.includes(":")
+      ? exchangeLabelForSymbol(symbol)
+      : asset.exchange,
     marketState: "REGULAR",
     quoteType: asset.type,
     fiftyTwoWeekHigh: asset.price * 1.22,
@@ -237,8 +323,10 @@ function demoChart(
   return {
     symbol,
     name: asset.name,
-    currency: "USD",
-    exchange: asset.exchange,
+    currency: asset.currency ?? "USD",
+    exchange: symbol.includes(":")
+      ? exchangeLabelForSymbol(symbol)
+      : asset.exchange,
     timezone: "America/New_York",
     instrumentType: asset.type,
     regularMarketPrice: target,
@@ -273,29 +361,62 @@ function demoSpark(symbol: string): SparkSeries {
   };
 }
 
-function demoSearch(query: string): SearchResult[] {
+const POPULAR_SYMBOLS = new Set(POPULAR_RESULTS.map((result) => result.symbol));
+
+function demoSearchResult(symbol: string, asset: DemoAsset): SearchResult {
+  return {
+    symbol,
+    name: asset.name,
+    exchange: asset.exchange,
+    quoteType: asset.type,
+    typeDisp: typeDispForSymbol(symbol, asset.type),
+    source: exchangeIdForSymbol(symbol),
+    category: categoryForSymbol(symbol, asset.type),
+    display: prettySymbol(symbol),
+  };
+}
+
+function demoSearch(
+  query: string,
+  category: AssetCategory = "todas",
+  exchange: ExchangeId = "todos",
+): SearchResult[] {
+  const popular = filterPopular(query, category, exchange);
   const q = query.trim().toLowerCase();
-  if (!q) return [];
-  return Object.entries(ASSETS)
-    .filter(([symbol, asset]) => {
-      return (
-        symbol.toLowerCase().includes(q) ||
-        asset.name.toLowerCase().includes(q)
-      );
-    })
-    .sort(([a], [b]) => {
-      const aStarts = a.toLowerCase().startsWith(q) ? 0 : 1;
-      const bStarts = b.toLowerCase().startsWith(q) ? 0 : 1;
-      return aStarts - bStarts || a.localeCompare(b);
-    })
-    .slice(0, 10)
-    .map(([symbol, asset]) => ({
-      symbol,
-      name: asset.name,
-      exchange: asset.exchange,
-      quoteType: asset.type,
-      typeDisp: TYPE_LABEL[asset.type] ?? asset.type,
-    }));
+  // Con la búsqueda vacía se devuelve el catálogo popular filtrado.
+  if (!q) return popular;
+
+  const extras = Object.entries(ASSETS)
+    .filter(([symbol]) => !POPULAR_SYMBOLS.has(symbol))
+    .map(([symbol, asset]) => demoSearchResult(symbol, asset))
+    .filter((result) => {
+      if (category !== "todas" && result.category !== category) return false;
+      if (exchange !== "todos" && result.source !== exchange) return false;
+      return [
+        result.symbol,
+        result.display ?? "",
+        result.name,
+        rawSymbol(result.symbol),
+      ].some((field) => field.toLowerCase().includes(q));
+    });
+
+  const rankOf = (result: SearchResult) => {
+    const starts = (
+      [
+        result.symbol,
+        result.display ?? "",
+        result.name,
+        rawSymbol(result.symbol),
+      ] as string[]
+    ).some((field) => field.toLowerCase().startsWith(q));
+    return starts ? 0 : 1;
+  };
+
+  return [...popular, ...extras]
+    .map((result, index) => ({ result, index, rank: rankOf(result) }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .slice(0, 40)
+    .map((entry) => entry.result);
 }
 
 function loadDemoState(): AppStateData | null {
@@ -347,7 +468,15 @@ export async function demoCall<T>(
     }
     case "search_symbols": {
       await sleep(140);
-      return demoSearch(String(args?.query ?? "")) as T;
+      const category = ASSET_CATEGORIES.some(
+        (item) => item.id === args?.category,
+      )
+        ? (args?.category as AssetCategory)
+        : "todas";
+      const exchange = EXCHANGES.some((item) => item.id === args?.exchange)
+        ? (args?.exchange as ExchangeId)
+        : "todos";
+      return demoSearch(String(args?.query ?? ""), category, exchange) as T;
     }
     case "fetch_fred": {
       await sleep(100);

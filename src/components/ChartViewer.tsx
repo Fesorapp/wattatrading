@@ -11,11 +11,14 @@ import {
   ChevronUp,
   CodeXml,
   Copy,
+  Crosshair,
   Eraser,
   Eye,
   EyeOff,
   Info,
+  Layers,
   Loader2,
+  MessageSquare,
   Minus,
   MousePointer2,
   Pencil,
@@ -26,8 +29,10 @@ import {
   Search,
   SeparatorVertical,
   Settings2,
+  Shapes,
   SlidersHorizontal,
   Square,
+  Target,
   Trash2,
   TrendingUp,
   Undo2,
@@ -52,16 +57,18 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import type { BridgeDialogRequest } from "@/lib/bridge";
 import { prepareBars, timeKey, timeLabel, type ChartBar } from "@/lib/chartTime";
+import { drawingPointCount, isAnnotationKind } from "@/lib/drawings";
 import {
   formatCompact,
   formatPercent,
   formatQuotePrice,
-  formatSignedMoney,
   formatSignedPercent,
+  formatSignedQuoteChange,
   priceDigits,
   toneClass,
 } from "@/lib/format";
 import {
+  INDICATOR_CATEGORIES,
   INDICATOR_META,
   computeIndicator,
   computeMetrics,
@@ -80,6 +87,7 @@ import {
   INTERVAL_SHORT_LABELS,
   RANGES,
 } from "@/lib/market";
+import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
 import { runScript } from "@/lib/script";
 import {
   WRUN_CATALOG,
@@ -100,6 +108,7 @@ import { uid } from "@/lib/trading";
 import type {
   ChartResponse,
   Drawing,
+  DrawingKind,
   IndicatorConfig,
   IndicatorKind,
   IntervalKey,
@@ -116,24 +125,189 @@ const MAX_UNDO = 24;
 const ICON_BUTTON =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-30";
 
-const TOOL_ITEMS: Array<{ id: DrawingTool; label: string; icon: React.ReactNode }> = [
-  { id: "cursor", label: "Cursor · arrastrar y hacer zoom", icon: <MousePointer2 className="h-4 w-4" /> },
-  { id: "trend", label: "Línea de tendencia (dos clics)", icon: <TrendingUp className="h-4 w-4" /> },
-  { id: "horizontal", label: "Línea horizontal · nivel de precio", icon: <Minus className="h-4 w-4" /> },
-  { id: "vertical", label: "Línea vertical", icon: <SeparatorVertical className="h-4 w-4" /> },
-  { id: "rect", label: "Rectángulo · zona de precio (dos clics)", icon: <Square className="h-4 w-4" /> },
-  { id: "fib", label: "Retroceso de Fibonacci (dos clics)", icon: <Rows3 className="h-4 w-4" /> },
-  { id: "eraser", label: "Borrador · clic sobre un dibujo", icon: <Eraser className="h-4 w-4" /> },
+function toolIcon(Icon: React.ComponentType<{ className?: string }>): React.ReactNode {
+  return <Icon className="h-4 w-4" />;
+}
+
+interface ToolDef {
+  id: DrawingKind;
+  label: string;
+  icon: React.ReactNode;
+}
+
+interface ToolGroup {
+  id: string;
+  label: string;
+  icon: React.ReactNode;
+  items: ToolDef[];
+}
+
+const CURSOR_TOOL: { id: DrawingTool; label: string; icon: React.ReactNode } = {
+  id: "cursor",
+  label: "Cursor · arrastrar y hacer zoom",
+  icon: toolIcon(MousePointer2),
+};
+
+const ERASER_TOOL: { id: DrawingTool; label: string; icon: React.ReactNode } = {
+  id: "eraser",
+  label: "Borrador · clic sobre un dibujo",
+  icon: toolIcon(Eraser),
+};
+
+const TOOL_GROUPS: ToolGroup[] = [
+  {
+    id: "lines",
+    label: "Líneas",
+    icon: toolIcon(TrendingUp),
+    items: [
+      { id: "trend", label: "Línea de tendencia", icon: toolIcon(TrendingUp) },
+      { id: "ray", label: "Rayo", icon: toolIcon(TrendingUp) },
+      { id: "extended", label: "Línea extendida", icon: toolIcon(TrendingUp) },
+      { id: "arrow", label: "Flecha", icon: toolIcon(ArrowUpRight) },
+      { id: "info_line", label: "Línea de información", icon: toolIcon(Info) },
+      { id: "trend_angle", label: "Ángulo de tendencia", icon: toolIcon(Info) },
+      { id: "horizontal", label: "Línea horizontal", icon: toolIcon(Minus) },
+      { id: "horizontal_ray", label: "Rayo horizontal", icon: toolIcon(Minus) },
+      { id: "vertical", label: "Línea vertical", icon: toolIcon(SeparatorVertical) },
+      { id: "crossline", label: "Línea cruz", icon: toolIcon(Crosshair) },
+    ],
+  },
+  {
+    id: "channels",
+    label: "Canales",
+    icon: toolIcon(Layers),
+    items: [
+      { id: "parallel_channel", label: "Canal paralelo", icon: toolIcon(Layers) },
+      { id: "regression", label: "Canal de regresión lineal", icon: toolIcon(Layers) },
+      { id: "flat_top_bottom", label: "Techos y suelos planos", icon: toolIcon(Layers) },
+      { id: "disjoint_channel", label: "Canal disjunto", icon: toolIcon(Layers) },
+      { id: "anchored_vwap", label: "VWAP anclado", icon: toolIcon(Activity) },
+    ],
+  },
+  {
+    id: "fib",
+    label: "Fibonacci y Gann",
+    icon: toolIcon(Rows3),
+    items: [
+      { id: "fib", label: "Retroceso de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_extension", label: "Extensión de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_channel", label: "Canal de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_time_zone", label: "Zona de tiempo de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_fan", label: "Abanico de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_time", label: "Tiempo de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_circles", label: "Círculos de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_arcs", label: "Arcos de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_wedge", label: "Cuña de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "fib_spiral", label: "Espiral de Fibonacci", icon: toolIcon(Rows3) },
+      { id: "pitchfan", label: "Abanico de horquilla", icon: toolIcon(Crosshair) },
+      { id: "gann_box", label: "Caja de Gann", icon: toolIcon(Square) },
+      { id: "gann_square", label: "Cuadrado de Gann", icon: toolIcon(Square) },
+      { id: "gann_fan", label: "Abanico de Gann", icon: toolIcon(Square) },
+    ],
+  },
+  {
+    id: "pitchfork",
+    label: "Horquillas",
+    icon: toolIcon(Crosshair),
+    items: [
+      { id: "pitchfork", label: "Horquilla", icon: toolIcon(Crosshair) },
+      { id: "schiff", label: "Horquilla de Schiff", icon: toolIcon(Crosshair) },
+      { id: "schiff_mod", label: "Horquilla de Schiff modificada", icon: toolIcon(Crosshair) },
+      { id: "pitchfork_inside", label: "Horquilla interior", icon: toolIcon(Crosshair) },
+    ],
+  },
+  {
+    id: "shapes",
+    label: "Formas",
+    icon: toolIcon(Shapes),
+    items: [
+      { id: "rect", label: "Rectángulo", icon: toolIcon(Square) },
+      { id: "circle", label: "Círculo", icon: toolIcon(Shapes) },
+      { id: "ellipse", label: "Elipse", icon: toolIcon(Shapes) },
+      { id: "triangle", label: "Triángulo", icon: toolIcon(Shapes) },
+      { id: "polyline", label: "Polilínea", icon: toolIcon(Shapes) },
+      { id: "brush", label: "Pincel", icon: toolIcon(Pencil) },
+      { id: "highlighter", label: "Resaltador", icon: toolIcon(Pencil) },
+      { id: "curve", label: "Curva", icon: toolIcon(Shapes) },
+      { id: "arc", label: "Arco", icon: toolIcon(Shapes) },
+      { id: "rotated_rect", label: "Rectángulo girado", icon: toolIcon(Shapes) },
+    ],
+  },
+  {
+    id: "annotations",
+    label: "Anotaciones",
+    icon: toolIcon(MessageSquare),
+    items: [
+      { id: "text", label: "Texto", icon: toolIcon(Pencil) },
+      { id: "note", label: "Nota", icon: toolIcon(Pencil) },
+      { id: "callout", label: "Llamada", icon: toolIcon(MessageSquare) },
+      { id: "price_label", label: "Etiqueta de precio", icon: toolIcon(Info) },
+      { id: "price_note", label: "Nota de precio", icon: toolIcon(Info) },
+      { id: "arrow_marker", label: "Marcador de flecha", icon: toolIcon(ArrowUpRight) },
+      { id: "flag_mark", label: "Bandera", icon: toolIcon(Info) },
+      { id: "signpost", label: "Poste indicador", icon: toolIcon(SeparatorVertical) },
+    ],
+  },
+  {
+    id: "patterns",
+    label: "Patrones",
+    icon: toolIcon(Activity),
+    items: [
+      { id: "xabcd", label: "Patrón XABCD", icon: toolIcon(Shapes) },
+      { id: "cypher", label: "Patrón Cypher", icon: toolIcon(Shapes) },
+      { id: "abcd", label: "Patrón ABCD", icon: toolIcon(Shapes) },
+      { id: "triangle_pattern", label: "Triángulo delimitado", icon: toolIcon(Shapes) },
+      { id: "three_drives", label: "Tres impulsos", icon: toolIcon(Shapes) },
+      { id: "head_shoulders", label: "Hombro-cabeza-hombro", icon: toolIcon(Shapes) },
+      { id: "elliott_abc", label: "Elliott ABC", icon: toolIcon(Shapes) },
+      { id: "elliott_impulse", label: "Elliott impulso", icon: toolIcon(Shapes) },
+      { id: "elliott_wxy", label: "Elliott WXY", icon: toolIcon(Shapes) },
+      { id: "elliott_wxyxz", label: "Elliott WXYXZ", icon: toolIcon(Shapes) },
+      { id: "elliott_triangle", label: "Elliott triángulo", icon: toolIcon(Shapes) },
+      { id: "cyclic_lines", label: "Líneas cíclicas", icon: toolIcon(Activity) },
+      { id: "time_cycles", label: "Ciclos de tiempo", icon: toolIcon(Activity) },
+      { id: "sine_line", label: "Línea seno", icon: toolIcon(Activity) },
+    ],
+  },
+  {
+    id: "position",
+    label: "Posición y medición",
+    icon: toolIcon(Target),
+    items: [
+      { id: "long_position", label: "Posición larga", icon: toolIcon(Target) },
+      { id: "short_position", label: "Posición corta", icon: toolIcon(Target) },
+      { id: "forecast", label: "Pronóstico", icon: toolIcon(ArrowUpRight) },
+      { id: "price_range", label: "Rango de precio", icon: toolIcon(Minus) },
+      { id: "date_range", label: "Rango de fechas", icon: toolIcon(SeparatorVertical) },
+      { id: "date_price_range", label: "Rango de fecha y precio", icon: toolIcon(Square) },
+      { id: "measure", label: "Medir", icon: toolIcon(Info) },
+      { id: "fixed_range_vp", label: "Perfil de volumen fijo", icon: toolIcon(Activity) },
+    ],
+  },
 ];
 
-const TOOL_HINTS: Partial<Record<DrawingTool, string>> = {
-  trend: "Haz clic en el primer punto y luego en el segundo · Esc para cancelar",
-  rect: "Haz clic en una esquina y luego en la opuesta · Esc para cancelar",
-  fib: "Haz clic en el inicio y el fin del impulso · Esc para cancelar",
-  horizontal: "Haz clic en el gráfico para colocar el nivel · Esc para volver al cursor",
-  vertical: "Haz clic en el gráfico para colocar la línea · Esc para volver al cursor",
-  eraser: "Haz clic sobre un dibujo para borrarlo · Esc para volver al cursor",
-};
+const TOOL_BY_ID = Object.fromEntries(
+  TOOL_GROUPS.flatMap((group) => group.items.map((item) => [item.id, item])),
+) as Partial<Record<DrawingKind, ToolDef>>;
+
+function describeToolHint(tool: DrawingTool): string {
+  if (tool === "cursor") return "";
+  if (tool === "eraser") return "Haz clic sobre un dibujo para borrarlo · Esc para volver al cursor";
+  const name = TOOL_BY_ID[tool]?.label ?? tool;
+  const count = drawingPointCount(tool);
+  if (count === "free") {
+    return `${name}: mantén pulsado y arrastra para trazar · Esc para volver al cursor`;
+  }
+  if (count === "many") {
+    return `${name}: haz clic para añadir puntos y doble clic para terminar · Esc para cancelar`;
+  }
+  if (count === 1) {
+    return isAnnotationKind(tool)
+      ? `${name}: haz clic en el gráfico para colocarlo y escribe el texto en el campo`
+      : `${name}: haz clic en el gráfico para colocarlo · Esc para volver al cursor`;
+  }
+  return `${name}: haz clic en ${count === 2 ? "los dos puntos" : `los ${count} puntos`} en orden · Esc para cancelar`;
+}
 
 function ToolButton({
   active,
@@ -143,7 +317,7 @@ function ToolButton({
   disabled,
 }: {
   active?: boolean;
-  onClick: () => void;
+  onClick: (event: React.MouseEvent<HTMLButtonElement>) => void;
   label: string;
   children: React.ReactNode;
   disabled?: boolean;
@@ -262,6 +436,10 @@ export function ChartViewer({
   dialogRequest,
 }: ChartViewerProps) {
   const [tool, setTool] = React.useState<DrawingTool>("cursor");
+  const [openGroup, setOpenGroup] = React.useState<{ id: string; top: number } | null>(null);
+  const [drawingLabel, setDrawingLabel] = React.useState("");
+  const [indicatorQuery, setIndicatorQuery] = React.useState("");
+  const [indicatorCategory, setIndicatorCategory] = React.useState("Todos");
   const [metricsOpen, setMetricsOpen] = React.useState(true);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [dialogTab, setDialogTab] = React.useState<"indicators" | "scripts">("indicators");
@@ -500,6 +678,7 @@ export function ChartViewer({
         return;
       }
       if (event.key === "Escape") {
+        setOpenGroup(null);
         setTool("cursor");
         return;
       }
@@ -764,6 +943,7 @@ export function ChartViewer({
       scripts: settings.scripts,
       scriptResults: scriptViews,
       formatPrice: priceText,
+      drawingLabel,
       onCreateDrawing: handleCreateDrawing,
       onEraseDrawing: handleEraseDrawing,
       onHover: setHover,
@@ -776,6 +956,7 @@ export function ChartViewer({
     settings.scripts,
     scriptViews,
     priceText,
+    drawingLabel,
     handleCreateDrawing,
     handleEraseDrawing,
   ]);
@@ -812,6 +993,17 @@ export function ChartViewer({
       return `${item.name} ${item.description} ${item.category}`.toLowerCase().includes(query);
     });
   }, [catalogQuery, catalogCategory]);
+
+  const filteredIndicators = React.useMemo(() => {
+    const query = indicatorQuery.trim().toLowerCase();
+    return INDICATOR_META.filter((meta) => {
+      if (indicatorCategory !== "Todos" && meta.category !== indicatorCategory) return false;
+      if (!query) return true;
+      return `${meta.name} ${meta.short} ${meta.description} ${meta.category}`
+        .toLowerCase()
+        .includes(query);
+    });
+  }, [indicatorQuery, indicatorCategory]);
 
   const buildLlmPrompt = React.useCallback((): string => {
     if (!scriptDraft) return "";
@@ -918,8 +1110,11 @@ export function ChartViewer({
     settings.scripts.filter((item) => item.enabled).length;
 
   const selectTool = (next: DrawingTool) => {
+    setOpenGroup(null);
     setTool((current) => (current === next && next !== "cursor" ? "cursor" : next));
   };
+
+  const allowedIntervals = intervalsForSymbol(symbol);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3 pt-2.5">
@@ -931,7 +1126,7 @@ export function ChartViewer({
         <span className="hidden h-6 w-px bg-line sm:block" />
         <div className="flex min-w-0 items-baseline gap-2">
           <span className="num text-[15px] font-semibold leading-none text-fg">
-            {symbol}
+            {prettySymbol(symbol)}
           </span>
           <span className="max-w-[200px] truncate text-[11.5px] text-muted" title={name}>
             {name}
@@ -949,7 +1144,7 @@ export function ChartViewer({
                 <ArrowDownRight className="h-3.5 w-3.5" />
               )}
               {change != null
-                ? formatSignedMoney(change, price != null && price < 1 ? 4 : 2)
+                ? formatSignedQuoteChange(symbol, change, price != null && price < 1 ? 4 : 2)
                 : ""}
               {` (${formatSignedPercent(changePercent)})`}
             </span>
@@ -962,7 +1157,7 @@ export function ChartViewer({
             role="group"
             aria-label="Intervalo de las velas"
           >
-            {INTERVAL_BAR.map((item) => (
+            {INTERVAL_BAR.filter((item) => allowedIntervals.includes(item)).map((item) => (
               <button
                 key={item}
                 type="button"
@@ -1042,27 +1237,45 @@ export function ChartViewer({
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
         <section className="panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel-2/40 py-2">
-            {TOOL_ITEMS.slice(0, 1).map((item) => (
-              <ToolButton
-                key={item.id}
-                active={tool === item.id}
-                onClick={() => selectTool(item.id)}
-                label={item.label}
-              >
-                {item.icon}
-              </ToolButton>
-            ))}
+            <ToolButton
+              active={tool === CURSOR_TOOL.id}
+              onClick={() => selectTool(CURSOR_TOOL.id)}
+              label={CURSOR_TOOL.label}
+            >
+              {CURSOR_TOOL.icon}
+            </ToolButton>
             <div className="my-0.5 h-px w-6 bg-line" />
-            {TOOL_ITEMS.slice(1).map((item) => (
-              <ToolButton
-                key={item.id}
-                active={tool === item.id}
-                onClick={() => selectTool(item.id)}
-                label={item.label}
-              >
-                {item.icon}
-              </ToolButton>
-            ))}
+            {TOOL_GROUPS.map((group) => {
+              const groupActive = group.items.some((item) => item.id === tool);
+              return (
+                <ToolButton
+                  key={group.id}
+                  active={groupActive || openGroup?.id === group.id}
+                  onClick={(event) => {
+                    const button = event.currentTarget.getBoundingClientRect();
+                    const sectionRect = event.currentTarget.closest("section")?.getBoundingClientRect();
+                    // El menú nunca sale de la sección: si abajo no cabe, se ancla arriba y hace scroll.
+                    const top = sectionRect
+                      ? Math.max(6, Math.min(button.top - sectionRect.top, sectionRect.height - 200))
+                      : 6;
+                    setOpenGroup((current) =>
+                      current?.id === group.id ? null : { id: group.id, top },
+                    );
+                  }}
+                  label={`${group.label} · ${group.items.length} herramientas`}
+                >
+                  {group.icon}
+                </ToolButton>
+              );
+            })}
+            <div className="my-0.5 h-px w-6 bg-line" />
+            <ToolButton
+              active={tool === ERASER_TOOL.id}
+              onClick={() => selectTool(ERASER_TOOL.id)}
+              label={ERASER_TOOL.label}
+            >
+              {ERASER_TOOL.icon}
+            </ToolButton>
             <div className="my-0.5 h-px w-6 bg-line" />
             <ToolButton
               onClick={handleUndo}
@@ -1087,6 +1300,55 @@ export function ChartViewer({
             </ToolButton>
           </div>
 
+          {openGroup ? (
+            (() => {
+              const group = TOOL_GROUPS.find((item) => item.id === openGroup.id);
+              if (!group) return null;
+              return (
+                <>
+                  <div
+                    className="absolute inset-0 z-20"
+                    onClick={() => setOpenGroup(null)}
+                    aria-hidden="true"
+                  />
+                  <div
+                    className="absolute left-[46px] z-30 flex w-64 flex-col overflow-hidden rounded-[12px] border border-line bg-panel p-1.5 shadow-[var(--shadow-panel)]"
+                    style={{
+                      top: openGroup.top,
+                      maxHeight: `calc(100% - ${openGroup.top + 6}px)`,
+                    }}
+                  >
+                    <p className="shrink-0 px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                      {group.label}
+                    </p>
+                    <div className="min-h-0 flex-1 overflow-y-auto">
+                      {group.items.map((item) => (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => {
+                            setOpenGroup(null);
+                            setTool(item.id);
+                          }}
+                          className={cn(
+                            "flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12px] transition-colors",
+                            tool === item.id
+                              ? "bg-brand/12 text-brand"
+                              : "text-fg/85 hover:bg-white/[0.06] hover:text-fg",
+                          )}
+                        >
+                          <span className="shrink-0">{item.icon}</span>
+                          <span className="min-w-0 flex-1 truncate">{item.label}</span>
+                          {tool === item.id ? <Check className="h-3.5 w-3.5 shrink-0" /> : null}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </>
+              );
+            })()
+          ) : null}
+
           <div className="relative min-h-0 min-w-0 flex-1">
             {error ? (
               <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
@@ -1094,7 +1356,7 @@ export function ChartViewer({
                   <AlertTriangle className="h-4 w-4 text-down" />
                 </span>
                 <p className="text-[12.5px] font-medium text-fg">
-                  No se pudo cargar el gráfico de {symbol}
+                  No se pudo cargar el gráfico de {prettySymbol(symbol)}
                 </p>
                 <p className="max-w-[400px] break-words text-[11px] leading-relaxed text-muted">
                   {error}
@@ -1116,14 +1378,14 @@ export function ChartViewer({
             ) : (
               <div className="flex h-full items-center justify-center gap-2 text-[12px] text-muted">
                 <Loader2 className="h-4 w-4 animate-spin text-brand" />
-                Cargando {symbol} · {rangeKey}…
+                Cargando {prettySymbol(symbol)} · {rangeKey}…
               </div>
             )}
 
             {data && !error ? (
               <div className="pointer-events-none absolute left-3 top-2.5 z-10 max-w-[calc(100%-150px)]">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-muted">
-                  <span className="num text-[11.5px] font-semibold text-fg">{symbol}</span>
+                  <span className="num text-[11.5px] font-semibold text-fg">{prettySymbol(symbol)}</span>
                   <span className="text-dim">·</span>
                   <span>{INTERVAL_LABELS[interval]}</span>
                   {legendBar ? (
@@ -1191,8 +1453,18 @@ export function ChartViewer({
             ) : null}
 
             {tool !== "cursor" && data && !error ? (
-              <div className="pointer-events-none absolute bottom-9 left-1/2 z-10 -translate-x-1/2 whitespace-nowrap rounded-full border border-line bg-panel/90 px-3 py-1 text-[10.5px] text-muted shadow-[var(--shadow-panel)]">
-                {TOOL_HINTS[tool]}
+              <div className="pointer-events-none absolute bottom-9 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-panel/90 px-3 py-1 text-[10.5px] text-muted shadow-[var(--shadow-panel)]">
+                <span>{describeToolHint(tool)}</span>
+                {isAnnotationKind(tool as DrawingKind) ? (
+                  <input
+                    value={drawingLabel}
+                    maxLength={120}
+                    placeholder="Texto…"
+                    aria-label="Texto de la anotación"
+                    onChange={(event) => setDrawingLabel(event.target.value)}
+                    className="pointer-events-auto h-6 w-36 rounded-full border border-line bg-panel-2 px-2 text-[10.5px] text-fg outline-none placeholder:text-dim focus:border-brand/50"
+                  />
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -1247,7 +1519,7 @@ export function ChartViewer({
                     label="Cambio"
                     value={
                       metrics.change != null
-                        ? formatSignedMoney(metrics.change, digits)
+                        ? formatSignedQuoteChange(symbol, metrics.change, digits)
                         : "—"
                     }
                     tone={toneClass(metrics.change)}
@@ -1604,34 +1876,74 @@ export function ChartViewer({
 
                   <section>
                     <h4 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
-                      Catálogo
+                      Catálogo · {filteredIndicators.length} de {INDICATOR_META.length}
                     </h4>
-                    <div className="space-y-1.5">
-                      {INDICATOR_META.map((meta) => (
-                        <div
-                          key={meta.kind}
-                          className="flex items-start gap-3 rounded-[10px] border border-line bg-panel-2/40 px-3 py-2.5"
+                    <div className="relative mb-2">
+                      <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
+                      <Input
+                        value={indicatorQuery}
+                        onChange={(event) => setIndicatorQuery(event.target.value)}
+                        placeholder="Buscar indicador (nombre o concepto)…"
+                        aria-label="Buscar indicador"
+                        className="h-8 pl-8 text-[12px]"
+                      />
+                    </div>
+                    <div className="mb-2 flex flex-wrap gap-1">
+                      {["Todos", ...INDICATOR_CATEGORIES].map((category) => (
+                        <button
+                          key={category}
+                          type="button"
+                          onClick={() => setIndicatorCategory(category)}
+                          className={cn(
+                            "rounded-full border px-2.5 py-0.5 text-[10.5px] transition-colors",
+                            indicatorCategory === category
+                              ? "border-brand/40 bg-brand/10 text-brand"
+                              : "border-line text-muted hover:text-fg",
+                          )}
                         >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[12px] font-medium text-fg">{meta.name}</span>
-                              <Badge variant="neutral">{meta.short}</Badge>
-                              {meta.pane ? <Badge variant="neutral">Panel aparte</Badge> : null}
-                            </div>
-                            <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
-                              {meta.description}
-                            </p>
-                          </div>
-                          <Button
-                            variant="default"
-                            size="sm"
-                            onClick={() => addIndicator(meta.kind)}
-                          >
-                            <Plus className="h-3 w-3" />
-                            Añadir
-                          </Button>
-                        </div>
+                          {category}
+                        </button>
                       ))}
+                    </div>
+                    {filteredIndicators.length === 0 ? (
+                      <p className="rounded-[10px] border border-dashed border-line px-3 py-6 text-center text-[11.5px] text-muted">
+                        Ningún indicador coincide con la búsqueda.
+                      </p>
+                    ) : null}
+                    <div className="space-y-1.5">
+                      {filteredIndicators.map((meta, index) => {
+                        const previous = filteredIndicators[index - 1];
+                        const showHeader = !previous || previous.category !== meta.category;
+                        return (
+                          <React.Fragment key={meta.kind}>
+                            {showHeader ? (
+                              <h5 className="pb-0.5 pt-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                                {meta.category}
+                              </h5>
+                            ) : null}
+                            <div className="flex items-start gap-3 rounded-[10px] border border-line bg-panel-2/40 px-3 py-2.5">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="text-[12px] font-medium text-fg">{meta.name}</span>
+                                  <Badge variant="neutral">{meta.short}</Badge>
+                                  {meta.pane ? <Badge variant="neutral">Panel aparte</Badge> : null}
+                                </div>
+                                <p className="mt-0.5 text-[11px] leading-relaxed text-muted">
+                                  {meta.description}
+                                </p>
+                              </div>
+                              <Button
+                                variant="default"
+                                size="sm"
+                                onClick={() => addIndicator(meta.kind)}
+                              >
+                                <Plus className="h-3 w-3" />
+                                Añadir
+                              </Button>
+                            </div>
+                          </React.Fragment>
+                        );
+                      })}
                     </div>
                   </section>
                 </div>

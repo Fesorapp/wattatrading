@@ -7,7 +7,7 @@ El código está en `src/lib/wrun/`:
 | Archivo | Función |
 | --- | --- |
 | `source.ts` | Detecta `//@lang=wrun-ts` y extrae `param(...)`, `output(...)` y `strategy(...)`. |
-| `kit.ts` | Clases TA (Sma, Ema, Rsi, Bb, Supertrend, Ichimoku…) y el espacio `strategy`/`bar`. |
+| `kit.ts` | Clases TA (Sma, Ema, Rsi, Bb, Supertrend, Ichimoku…) y extra `ta-plus` (Dev, Trix, Vortex, Kama…), además del espacio `strategy`/`bar`. |
 | `compiler.ts` | Compila con `assemblyscript/asc` (en el navegador), genera accesores y traduce errores a español. |
 | `runtime.ts` | Instancia el WASM, llama `onStart()` una vez y `onBar()` por vela; conecta el bróker. |
 | `strategy.ts` | Bróker y testador: órdenes, llenados, comisiones, deslizamiento, trailing, métricas. |
@@ -63,6 +63,35 @@ Cada clase se actualiza una vez por vela con `.update(...)`; devuelve `NaN` mien
 - **Cruces:** `Cross` → `update(a, b)` devuelve `1` al cruzar arriba, `-1` abajo o `0`; `PineCross` devuelve `1.0` o `0.0`.
 - **Utilidades:** `Math.*`, `isNaN(x)`, `nz(x, respaldo)`, `na(x)`.
 
+### Extra `ta-plus`
+
+Las 26 clases equivalentes al módulo `./sdk/ta-plus` de openmarket. Siguen la misma regla: `NaN` durante el calentamiento y mientras un valor no finito esté dentro de la ventana; los campos públicos se leen tras `update`.
+
+- **Dev(periodo)** — desviación media absoluta de los últimos `periodo` valores respecto a su `Sma`; `.update(x)`.
+- **PercentRank(periodo)** — percentil 0–100 del valor actual entre los `periodo` valores previos (la vela actual no cuenta); `.update(x)`; primer valor en la barra `periodo`.
+- **Bbw(periodo, mult)** — ancho de las bandas de Bollinger `(upper - lower) / basis`; `.update(x)`; campos `basis`, `upper`, `lower`.
+- **Kcw(periodo, mult, atrPeriodo)** — ancho del canal de Keltner `(upper - lower) / basis`; `.update(x, high, low, close)`; campos `basis`, `upper`, `lower`.
+- **AccDist()** — suma acumulada de `((2·close − high − low) / (high − low)) · volumen`; `.update(high, low, close, volumen)`; `reset()`.
+- **Wad()** — Williams Accumulation/Distribution, suma acumulada según suba o baje el cierre; `.update(high, low, close)`; `reset()`.
+- **Wvad()** — Williams Variable A/D de la vela `((close − open) / (high − low)) · volumen` (no acumulado; para una línea, pásalo por `Cum`); `.update(open, high, low, close, volumen)`.
+- **Nvi()** / **Pvi()** — Negative/Positive Volume Index, empiezan en 1 y solo se mueven cuando el volumen baja (`Nvi`) o sube (`Pvi`); `.update(close, volumen)`; `reset()`.
+- **Pvt()** — Price Volume Trend, suma acumulada de `((close − prevClose) / prevClose) · volumen`; `.update(close, volumen)`; `reset()`.
+- **RunningMax()** / **RunningMin()** — máximo/mínimo acumulado sin ventana; ignoran valores no finitos; `.update(x)`; `reset()`.
+- **Mode(periodo)** — valor más repetido de la ventana (igualdad exacta); los empates van al menor; `.update(x)`.
+- **Range(periodo)** — `Highest − Lowest` de los últimos `periodo` valores; `.update(x)`.
+- **Cog(periodo)** — Center of Gravity `−Σ(i + 1)·x[n − i] / Σx`; `NaN` si la suma es 0; `.update(x)`.
+- **Iii()** — Intraday Intensity de la vela `(2·close − high − low) / ((high − low) · volumen)`; `.update(high, low, close, volumen)`.
+- **Dema(periodo)** — doble EMA `2·e1 − e2`; `.update(x)`.
+- **Tema(periodo)** — triple EMA `3·e1 − 3·e2 + e3`; `.update(x)`.
+- **Zlema(periodo)** — EMA de `x + (x − x[lag])` con `lag = floor((periodo − 1) / 2)`; `.update(x)`.
+- **Trix(periodo, senalPeriodo = 9)** — `10000 ×` el cambio de una vela de `Ema(Ema(Ema(ln x)))`; `.update(x)`; campos `trix`, `signal` (`signal` es opcional y usa `Ema(senalPeriodo)` del TRIX).
+- **Ultimate(p1 = 7, p2 = 14, p3 = 28)** — Ultimate Oscillator `100·(4·avg1 + 2·avg2 + avg3) / 7`; `.update(high, low, close)`.
+- **Vortex(periodo)** — `plus` = Σ|high − prevLow| / ΣTR, `minus` = Σ|low − prevHigh| / ΣTR; `.update(high, low, close)` devuelve `plus`; campos `plus`, `minus`.
+- **Aroon(periodo)** — `up` y `down` desde `Highest`/`Lowest` de `periodo + 1` barras; `.update(high, low)` devuelve `osc = up − down`; campos `up`, `down`, `osc`.
+- **Choppiness(periodo)** — `100 · log10(ΣTR / (Highest(high) − Lowest(low))) / log10(periodo)`; `.update(high, low, close)`.
+- **Efficiency(periodo)** — ratio de eficiencia de Kaufman `|x − x[periodo]| / Σ|x − x[1]|`; `.update(x)`.
+- **Kama(periodo, fast = 2, slow = 30)** — media móvil adaptativa de Kaufman; `.update(x)`.
+
 ## Estrategias y testador
 
 Añade `strategy(...)` al principio del script y opera con el espacio `strategy`:
@@ -108,11 +137,11 @@ Lo que no cubre lo indica como **aviso** y lo omite: `request.security`, `strate
 
 La sección **Biblioteca** del visor trae indicadores y estrategias propios en wrun-ts listos para **Instalar** o **Quitar**, con buscador y categorías (Medias, Osciladores, Volatilidad, Tendencia, Volumen, Estrategias):
 
-- **Medias:** Cruce de EMAs, ALMA (9).
-- **Osciladores:** RSI (14), Estocástico (14, 3, 3), MACD (12, 26, 9), CCI (20), Williams %R (14).
+- **Medias:** Cruce de EMAs, ALMA (9), KAMA (10, 2, 30), DEMA (20), TEMA (20), ZLEMA (20).
+- **Osciladores:** RSI (14), Estocástico (14, 3, 3), Estocástico RSI (14, 14, 3, 3), MACD (12, 26, 9), CCI (20), Williams %R (14), TRIX (15, 9), Ultimate Oscillator (7, 14, 28).
 - **Volatilidad:** Bandas de Bollinger, ATR (14), Canales de Keltner.
-- **Tendencia:** Canal de Donchian, SuperTrend (3, 10), ADX (14), Ichimoku (9, 26, 52), Parabólico SAR.
-- **Volumen:** VWAP anclado (diario/semanal/mensual con `param.choice`), OBV, MFI (14).
+- **Tendencia:** Canal de Donchian, SuperTrend (3, 10), ADX (14), Ichimoku (9, 26, 52), Parabólico SAR, Vortex (14), Aroon (14), Choppiness Index (14).
+- **Volumen:** VWAP anclado (diario/semanal/mensual con `param.choice`), VWAP con bandas σ (anclaje diario/semanal/mensual y ±1σ con ±2σ opcionales), OBV, MFI (14), PVT, Acumulación / Distribución (ADL).
 - **Estrategias:** Cruce de EMAs, Reversión RSI, Ruptura Donchian.
 
 Al instalarlos se guardan en tus scripts con `catalogId` y `origin: "catalog"`; puedes editarlos y ajustar sus parámetros y siguen vinculados a la biblioteca hasta que los quites. No se descargan ni redistribuyen scripts de TradingView.

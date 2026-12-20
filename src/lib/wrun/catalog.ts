@@ -443,6 +443,379 @@ function onBar(): void {
 `,
   },
   {
+    id: "kama",
+    name: "KAMA (10, 2, 30)",
+    description: "Media móvil adaptativa de Kaufman: acelera cuando hay tendencia y frena en rango.",
+    category: "Medias",
+    source: `//@lang=wrun-ts
+param.int("periodo", 10, { min: 1, max: 200, description: "Ventana del ratio de eficiencia" });
+param.int("rapida", 2, { min: 1, max: 100, description: "Periodo de la EMA rápida" });
+param.int("lenta", 30, { min: 1, max: 400, description: "Periodo de la EMA lenta" });
+output("kama", line, overlay, { color: "#F59E0B", width: 2, description: "KAMA" });
+
+let kama = new Kama(10, 2, 30);
+
+function onStart(): void {
+  kama = new Kama(i32(p_periodo()), i32(p_rapida()), i32(p_lenta()));
+}
+
+function onBar(): void {
+  const value = kama.update(bar.close());
+  if (!isNaN(value)) out_kama(value);
+}
+`,
+  },
+  {
+    id: "dema",
+    name: "DEMA (20)",
+    description: "Media móvil exponencial doble: menos retardo que la EMA con un suavizado parecido.",
+    category: "Medias",
+    source: `//@lang=wrun-ts
+param.int("periodo", 20, { min: 1, max: 400, description: "Periodo de las EMAs" });
+output("dema", line, overlay, { color: "#3B82F6", width: 2, description: "DEMA" });
+
+let dema = new Dema(20);
+
+function onStart(): void {
+  dema = new Dema(i32(p_periodo()));
+}
+
+function onBar(): void {
+  const value = dema.update(bar.close());
+  if (!isNaN(value)) out_dema(value);
+}
+`,
+  },
+  {
+    id: "tema",
+    name: "TEMA (20)",
+    description: "Media móvil exponencial triple: muy suave y con menos retardo que la EMA.",
+    category: "Medias",
+    source: `//@lang=wrun-ts
+param.int("periodo", 20, { min: 1, max: 400, description: "Periodo de las EMAs" });
+output("tema", line, overlay, { color: "#8B5CF6", width: 2, description: "TEMA" });
+
+let tema = new Tema(20);
+
+function onStart(): void {
+  tema = new Tema(i32(p_periodo()));
+}
+
+function onBar(): void {
+  const value = tema.update(bar.close());
+  if (!isNaN(value)) out_tema(value);
+}
+`,
+  },
+  {
+    id: "zlema",
+    name: "ZLEMA (20)",
+    description: "Media móvil exponencial de retardo cero: corrige el desfase de la EMA.",
+    category: "Medias",
+    source: `//@lang=wrun-ts
+param.int("periodo", 20, { min: 1, max: 400, description: "Periodo de la ZLEMA" });
+output("zlema", line, overlay, { color: "#10B981", width: 2, description: "ZLEMA" });
+
+let zlema = new Zlema(20);
+
+function onStart(): void {
+  zlema = new Zlema(i32(p_periodo()));
+}
+
+function onBar(): void {
+  const value = zlema.update(bar.close());
+  if (!isNaN(value)) out_zlema(value);
+}
+`,
+  },
+  {
+    id: "trix",
+    name: "TRIX (15, 9)",
+    description: "Cambio porcentual de la triple EMA del logaritmo del precio, con línea de señal.",
+    category: "Osciladores",
+    source: `//@lang=wrun-ts
+param.int("periodo", 15, { min: 1, max: 200, description: "Periodo de las EMAs" });
+param.int("senal", 9, { min: 1, max: 200, description: "Periodo de la señal" });
+output("trix", line, lower, { color: "#F472B6", description: "TRIX" });
+output("senal", line, lower, { color: "#F59E0B", description: "Señal" });
+
+let trix = new Trix(15, 9);
+
+function onStart(): void {
+  trix = new Trix(i32(p_periodo()), i32(p_senal()));
+}
+
+function onBar(): void {
+  const value = trix.update(bar.close());
+  if (isNaN(value)) return;
+  out_trix(value);
+  if (!isNaN(trix.signal)) out_senal(trix.signal);
+}
+`,
+  },
+  {
+    id: "ultimate",
+    name: "Ultimate Oscillator (7, 14, 28)",
+    description: "Oscilador de presión compradora en tres marcos temporales; niveles habituales 30 y 70.",
+    category: "Osciladores",
+    source: `//@lang=wrun-ts
+param.int("periodo1", 7, { min: 1, max: 200, description: "Primer periodo" });
+param.int("periodo2", 14, { min: 1, max: 200, description: "Segundo periodo" });
+param.int("periodo3", 28, { min: 1, max: 400, description: "Tercer periodo" });
+output("ultimate", line, lower, { color: "#22D3EE", description: "Ultimate Oscillator" });
+
+let uo = new Ultimate(7, 14, 28);
+
+function onStart(): void {
+  uo = new Ultimate(i32(p_periodo1()), i32(p_periodo2()), i32(p_periodo3()));
+}
+
+function onBar(): void {
+  const value = uo.update(bar.high(), bar.low(), bar.close());
+  if (!isNaN(value)) out_ultimate(value);
+}
+`,
+  },
+  {
+    id: "stoch-rsi",
+    name: "Estocástico RSI (14, 14, 3, 3)",
+    description: "%K y %D del estocástico aplicado al RSI, en panel inferior.",
+    category: "Osciladores",
+    source: `//@lang=wrun-ts
+param.int("rsiPeriodo", 14, { min: 2, max: 200, description: "Periodo del RSI" });
+param.int("estocastico", 14, { min: 1, max: 200, description: "Ventana del estocástico sobre el RSI" });
+param.int("suavizadoK", 3, { min: 1, max: 50, description: "Suavizado de %K" });
+param.int("suavizadoD", 3, { min: 1, max: 50, description: "Suavizado de %D" });
+output("k", line, lower, { color: "#22D3EE", description: "%K" });
+output("d", line, lower, { color: "#F59E0B", description: "%D" });
+
+let rsi = new Rsi(14);
+let highest = new Highest(14);
+let lowest = new Lowest(14);
+let smoothK = new Sma(3);
+let smoothD = new Sma(3);
+
+function onStart(): void {
+  rsi = new Rsi(i32(p_rsiPeriodo()));
+  highest = new Highest(i32(p_estocastico()));
+  lowest = new Lowest(i32(p_estocastico()));
+  smoothK = new Sma(i32(p_suavizadoK()));
+  smoothD = new Sma(i32(p_suavizadoD()));
+}
+
+function onBar(): void {
+  const value = rsi.update(bar.close());
+  if (isNaN(value)) return;
+  const hh = highest.update(value);
+  const ll = lowest.update(value);
+  if (isNaN(hh) || isNaN(ll)) return;
+  let raw = 0.0;
+  if (hh > ll) raw = 100.0 * (value - ll) / (hh - ll);
+  const k = smoothK.update(raw);
+  if (isNaN(k)) return;
+  out_k(k);
+  const d = smoothD.update(k);
+  if (!isNaN(d)) out_d(d);
+}
+`,
+  },
+  {
+    id: "vortex",
+    name: "Vortex (14)",
+    description: "Indicador Vortex: VI+ y VI− comparan el movimiento alcista y bajista frente al rango.",
+    category: "Tendencia",
+    source: `//@lang=wrun-ts
+param.int("periodo", 14, { min: 1, max: 200, description: "Periodo del Vortex" });
+output("plus", line, lower, { color: "#22C55E", description: "VI+" });
+output("minus", line, lower, { color: "#EF4444", description: "VI−" });
+
+let vortex = new Vortex(14);
+
+function onStart(): void {
+  vortex = new Vortex(i32(p_periodo()));
+}
+
+function onBar(): void {
+  const plus = vortex.update(bar.high(), bar.low(), bar.close());
+  if (isNaN(plus)) return;
+  out_plus(plus);
+  if (!isNaN(vortex.minus)) out_minus(vortex.minus);
+}
+`,
+  },
+  {
+    id: "aroon",
+    name: "Aroon (14)",
+    description: "Aroon Up y Aroon Down: distancia desde el máximo y el mínimo recientes.",
+    category: "Tendencia",
+    source: `//@lang=wrun-ts
+param.int("periodo", 14, { min: 1, max: 200, description: "Periodo del Aroon" });
+output("arriba", line, lower, { color: "#22C55E", description: "Aroon Up" });
+output("abajo", line, lower, { color: "#EF4444", description: "Aroon Down" });
+
+let aroon = new Aroon(14);
+
+function onStart(): void {
+  aroon = new Aroon(i32(p_periodo()));
+}
+
+function onBar(): void {
+  const osc = aroon.update(bar.high(), bar.low());
+  if (isNaN(osc)) return;
+  out_arriba(aroon.up);
+  out_abajo(aroon.down);
+}
+`,
+  },
+  {
+    id: "choppiness",
+    name: "Choppiness Index (14)",
+    description: "Índice de agitación: cerca de 100 indica rango y cerca de 0 tendencia direccional.",
+    category: "Tendencia",
+    source: `//@lang=wrun-ts
+param.int("periodo", 14, { min: 2, max: 200, description: "Periodo del Choppiness" });
+output("choppiness", line, lower, { color: "#A78BFA", description: "Choppiness Index" });
+
+let chop = new Choppiness(14);
+
+function onStart(): void {
+  chop = new Choppiness(i32(p_periodo()));
+}
+
+function onBar(): void {
+  const value = chop.update(bar.high(), bar.low(), bar.close());
+  if (!isNaN(value)) out_choppiness(value);
+}
+`,
+  },
+  {
+    id: "vwap-bandas",
+    name: "VWAP con bandas σ",
+    description: "VWAP anclado al día, semana o mes con bandas de ±1σ (y ±2σ opcionales).",
+    category: "Volumen",
+    source: `//@lang=wrun-ts
+// VWAP anclado al periodo en UTC con bandas de desviación típica ponderada
+// por volumen: sigma = sqrt(sum(w * (tp - vwap)^2) / sum(w)).
+param("desviaciones", 1.0, { min: 0.5, max: 4.0, description: "Ancho de las bandas en desviaciones típicas" });
+param.bool("bandas2", false, { description: "Añadir bandas exteriores a ±2σ" });
+param.choice("ancla", ["Día", "Semana", "Mes"], "Día");
+output("vwap", stepline, overlay, { color: "#34D399", width: 2, description: "VWAP anclado" });
+output("superior", stepline, overlay, { color: "#F472B6", description: "Banda superior" });
+output("inferior", stepline, overlay, { color: "#F472B6", description: "Banda inferior" });
+output("superior2", stepline, overlay, { color: "#F9A8D4", description: "Banda superior exterior" });
+output("inferior2", stepline, overlay, { color: "#F9A8D4", description: "Banda inferior exterior" });
+
+let anchorKind: i32 = 1;
+let mult: f64 = 1.0;
+let showSecond: bool = false;
+let bucket: f64 = NaN;
+let sumPV: f64 = 0.0;
+let sumV: f64 = 0.0;
+let sumPV2: f64 = 0.0;
+
+function anchorBucket(t: f64): f64 {
+  const days = Math.floor(t / 86400.0);
+  if (anchorKind == 1) return days;
+  if (anchorKind == 2) return Math.floor((days + 3.0) / 7.0);
+  const z = days + 719468.0;
+  const era = Math.floor(z / 146097.0);
+  const doe = z - era * 146097.0;
+  const yoe = Math.floor(
+    (doe - Math.floor(doe / 1460.0) + Math.floor(doe / 36524.0) - Math.floor(doe / 146096.0)) /
+      365.0,
+  );
+  const y = yoe + era * 400.0;
+  const doy = doe - (365.0 * yoe + Math.floor(yoe / 4.0) - Math.floor(yoe / 100.0));
+  const mp = Math.floor((5.0 * doy + 2.0) / 153.0);
+  const m = mp + (mp < 10.0 ? 3.0 : -9.0);
+  const year = y + (m <= 2.0 ? 1.0 : 0.0);
+  return year * 12.0 + m;
+}
+
+function onStart(): void {
+  mult = p_desviaciones();
+  showSecond = pb_bandas2();
+  const label = ps_ancla();
+  anchorKind = 1;
+  if (label.length > 0) {
+    const first = label.charCodeAt(0);
+    if (first == 83) anchorKind = 2;
+    else if (first == 77) anchorKind = 3;
+  }
+  bucket = NaN;
+  sumPV = 0.0;
+  sumV = 0.0;
+  sumPV2 = 0.0;
+}
+
+function onBar(): void {
+  const high = bar.high();
+  const low = bar.low();
+  const close = bar.close();
+  if (isNaN(high) || isNaN(low) || isNaN(close)) return;
+  let volume = bar.volume();
+  if (isNaN(volume)) volume = 0.0;
+  const tp = (high + low + close) / 3.0;
+  const t = bar.time();
+  if (isNaN(t)) return;
+  const current = anchorBucket(t);
+  if (isNaN(bucket) || current != bucket) {
+    bucket = current;
+    sumPV = 0.0;
+    sumV = 0.0;
+    sumPV2 = 0.0;
+  }
+  sumPV += tp * volume;
+  sumV += volume;
+  sumPV2 += tp * tp * volume;
+  if (sumV <= 0.0) return;
+  const vwap = sumPV / sumV;
+  let variance = sumPV2 / sumV - vwap * vwap;
+  if (variance < 0.0) variance = 0.0;
+  const sigma = Math.sqrt(variance);
+  out_vwap(vwap);
+  out_superior(vwap + mult * sigma);
+  out_inferior(vwap - mult * sigma);
+  if (showSecond) {
+    out_superior2(vwap + 2.0 * mult * sigma);
+    out_inferior2(vwap - 2.0 * mult * sigma);
+  }
+}
+`,
+  },
+  {
+    id: "pvt",
+    name: "PVT",
+    description: "Price Volume Trend: suma acumulada del cambio del precio ponderado por volumen.",
+    category: "Volumen",
+    source: `//@lang=wrun-ts
+output("pvt", line, lower, { color: "#0891B2", description: "Price Volume Trend" });
+
+let pvt = new Pvt();
+
+function onBar(): void {
+  const value = pvt.update(bar.close(), bar.volume());
+  if (!isNaN(value)) out_pvt(value);
+}
+`,
+  },
+  {
+    id: "adl",
+    name: "Acumulación / Distribución (ADL)",
+    description: "Línea de acumulación y distribución de Chaikin: presión compradora según cierre y rango.",
+    category: "Volumen",
+    source: `//@lang=wrun-ts
+output("adl", line, lower, { color: "#2563EB", description: "Acumulación / Distribución" });
+
+let adl = new AccDist();
+
+function onBar(): void {
+  const value = adl.update(bar.high(), bar.low(), bar.close(), bar.volume());
+  if (!isNaN(value)) out_adl(value);
+}
+`,
+  },
+  {
     id: "estrategia-cruce-medias",
     name: "Estrategia: cruce de EMAs",
     description: "Opera largo y corto cuando la EMA rápida cruza la lenta.",

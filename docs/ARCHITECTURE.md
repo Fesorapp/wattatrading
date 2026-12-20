@@ -9,7 +9,7 @@ flowchart LR
   subgraph Escritorio["Tauri 2 (Windows)"]
     UI["Frontend React 19<br/>src/"] -->|invoke IPC| Rust["Backend Rust<br/>src-tauri/src/"]
     Rust --> Cache[(Caché en memoria)]
-    Rust --> Upstream["Yahoo Finance · FRED"]
+    Rust --> Upstream["Yahoo Finance · Binance · Coinbase<br/>Bybit · FRED"]
     Rust --> Disk[("%APPDATA%\\com.wattatrading.desktop\\<br/>userdata.json + respaldos")]
   end
   UI -. "sin puente Tauri (navegador)" .-> Demo["Proveedor demo<br/>src/lib/demo.ts + localStorage"]
@@ -19,7 +19,7 @@ flowchart LR
 ```
 
 - **Frontend:** React 19 + TypeScript + Vite + Tailwind CSS v4. Componentes de `components/ui` (shadcn/ui sobre Radix), gráficas de `components/tremor` (adaptadas con Recharts) y Lightweight Charts para velas.
-- **Backend:** Rust con comandos Tauri (`market.rs`), clientes HTTP a Yahoo/FRED (`upstream.rs`, `fred.rs`), caché (`cache.rs`) y almacenamiento (`storage.rs`).
+- **Backend:** Rust con comandos Tauri (`market.rs`), catálogo y proveedores de exchanges públicos (`exchanges.rs`), clientes HTTP (`upstream.rs`, `fred.rs`), caché (`cache.rs`) y almacenamiento (`storage.rs`).
 - **Automatización:** el mismo ejecutable arranca en modo `--mcp` un servidor MCP por stdio (`mcp.rs`) que, con la app abierta, manda órdenes a la interfaz a través de un puente local en `127.0.0.1` (`bridge.rs` → evento `wata-bridge-request` → `lib/bridge.ts`).
 - **Sin servidor externo:** todo el estado vive en disco; en el navegador se usa un proveedor demo determinista.
 
@@ -31,14 +31,15 @@ flowchart LR
 | `components/PriceChart.tsx` | Motor del gráfico: velas, volumen, escala de tiempo, zoom/desplazamiento, tick en vivo y, opcionalmente, dibujos + indicadores + scripts mediante `workspace`. |
 | `components/ChartViewer.tsx` | Visor ampliado: cabecera, barra de intervalos/rangos, riel de dibujo, leyenda OHLC, panel de métricas y diálogo de indicadores/scripts. |
 | `components/InstrumentHeader.tsx` | Cabecera del activo en la vista principal; botón «Visor». |
-| `components/WatchSidebar.tsx`, `TickerMarquee.tsx`, `CommandPalette.tsx` | Lista de seguimiento, cinta de precios y paleta (`Ctrl+K`). |
+| `components/WatchSidebar.tsx`, `TickerMarquee.tsx`, `CommandPalette.tsx` | Lista de seguimiento con filtros de categoría/exchange, cinta de precios y explorador de mercados (`Ctrl+K`): categorías, exchanges, resultados agrupados y comandos. |
 | `components/KpiCards.tsx`, `SummaryCard.tsx` | Tarjetas KPI y resumen de patrimonio. |
 | `components/OrderPanel.tsx`, `OrdersList.tsx`, `PositionsTable.tsx` | Órdenes, historial y posiciones. |
 | `components/TitleBar.tsx`, `Toasts.tsx`, `WattMark.tsx` | Ventana sin marco, notificaciones y marca. |
 | `lib/api.ts` | Capa tipada sobre IPC: decide entre backend Rust o demo. |
 | `lib/bridge.ts` | Manejador del puente MCP en la interfaz: `state.get`, `ui.navigate`, `ui.open_panel`, lista de seguimiento, órdenes, catálogo/scripts/ajustes/backtests y conversión Pine, con validación de argumentos; `useMcpBridge` escucha `wata-bridge-request` y responde con `bridge_reply`. |
 | `lib/demo.ts` | Backend simulado para navegador (comandos `fetch_chart`, `fetch_quotes`, … y estado en `localStorage`). |
-| `lib/market.ts` | Rangos, intervalos, etiquetas, `rangeForInterval`, lista de seguimiento por defecto y helpers de símbolos. |
+| `lib/market.ts` | Rangos, intervalos, etiquetas, `rangeForInterval`, lista de seguimiento por defecto y helpers de símbolos (incluye secciones para símbolos con prefijo). |
+| `lib/catalog.ts` | Catálogo del explorador: categorías (`ASSET_CATEGORIES`), exchanges (`EXCHANGES` con su color y etiquetas), catálogo popular local (`POPULAR_RESULTS`), prefijos (`prettySymbol`/`rawSymbol`), categoría y tipo de un símbolo, e `intervalsForSymbol` (qué intervalos soporta cada exchange). |
 | `lib/types.ts` | Tipos compartidos de dominio, ajustes y estado. |
 | `lib/trading.ts` | Estado inicial, normalización/saneado (`normalizeState`), cartera FIFO, órdenes y cálculos de P&L. |
 | `lib/live.ts` | `applyLiveTick`: aplica un tick a la última vela o abre una nueva según el periodo. |
@@ -89,9 +90,10 @@ flowchart LR
 | `lib.rs` | Arranque de Tauri, plugin de registro, estado compartido `Backend` (`market`, `storage`, `bridge`), comandos `bridge_ready`/`bridge_reply` y registro de comandos. |
 | `main.rs` | Punto de entrada: con `--mcp` ejecuta `mcp::run()` sin ventana; si no, `wattatrading_lib::run()`. |
 | `bridge.rs` | Puente local de la app abierta: listener TCP en `127.0.0.1` con puerto efímero, token en `bridge.json`, `POST /rpc` con `Authorization: Bearer`, métodos de mercado directos (`market.chart/quotes/search/fred`) y reenvío a la interfaz por evento `wata-bridge-request` con espera de 120 s. |
-| `mcp.rs` | Servidor MCP por stdio: `initialize`/`ping`/`tools/list`/`tools/call` y recursos (`resources/list`, `resources/read`), 21 herramientas `wata_*`, validación de argumentos, recurso `wata://docs/scripting` (incluye `docs/SCRIPTING.md`), cliente HTTP del puente y respaldo sin app (Yahoo/FRED y lectura de `userdata.json`). Pruebas unitarias del protocolo. |
-| `market.rs` | Comandos Tauri: `fetch_chart`, `fetch_quotes`, `fetch_sparks`, `search_symbols`, `fetch_fred`, `load_state`, `save_state`, `app_info`; transformación de respuestas de Yahoo y pruebas unitarias. `MarketService` también lo usa `mcp.rs` en modo sin app. |
-| `upstream.rs` | Cliente HTTP a Yahoo Finance (cabeceras, reintentos, cookies). |
+| `mcp.rs` | Servidor MCP por stdio: `initialize`/`ping`/`tools/list`/`tools/call` y recursos (`resources/list`, `resources/read`), 21 herramientas `wata_*`, validación de argumentos, recurso `wata://docs/scripting` (incluye `docs/SCRIPTING.md`), cliente HTTP del puente y respaldo sin app (Mercado con todos los proveedores, FRED y lectura de `userdata.json`). Pruebas unitarias del protocolo. |
+| `market.rs` | Comandos Tauri: `fetch_chart`, `fetch_quotes`, `fetch_sparks`, `search_symbols`, `fetch_fred`, `load_state`, `save_state`, `app_info`; `MarketService` enruta por exchange según el prefijo del símbolo (Yahoo sin prefijo; `BINANCE:`, `BINANCE_FUTURES:`, `COINBASE:`, `BYBIT:`, `BYBIT_FUTURES:`), pagina/remuestrea velas, agrupa cotizaciones y combina la búsqueda de Yahoo con los catálogos de exchanges. Pruebas unitarias. `MarketService` también lo usa `mcp.rs` en modo sin app. |
+| `exchanges.rs` | Catálogo de exchanges públicos y todo lo específico de cada uno: metadatos, parseo de símbolos con prefijo (`parse_symbol`), categorías/tipos, catálogo popular por categoría y exchange, URLs y parseo de instrumentos, velas, tickers y búsqueda puntuada de Binance Spot/Futuros, Coinbase y Bybit Spot/Futuros, además de conversión de intervalos, resampling y planificación de páginas. Pruebas unitarias. |
+| `upstream.rs` | Cliente HTTP (cabeceras de navegador, reintentos, cookies y crumb de Yahoo). |
 | `cache.rs` | Caché en memoria con caducidad para respuestas de mercado. |
 | `storage.rs` | Lectura/escritura atómica de `userdata.json` y respaldos diarios. |
 | `fred.rs` | Cliente de la API de FRED. |

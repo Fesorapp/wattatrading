@@ -16,6 +16,7 @@ import {
   formatSignedPercent,
   toneClass,
 } from "@/lib/format";
+import { prettySymbol } from "@/lib/catalog";
 import type { PositionView } from "@/lib/trading";
 import type { OrderSide } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -124,7 +125,7 @@ export function PositionsTable({
                               selected ? "text-fg" : "text-fg/90",
                             )}
                           >
-                            {position.symbol}
+                            {prettySymbol(position.symbol)}
                           </div>
                           <div className="max-w-[118px] truncate text-[10px] leading-tight text-dim">
                             {position.name}

@@ -9,6 +9,7 @@ import {
   formatQuotePrice,
   priceDigits,
 } from "@/lib/format";
+import { prettySymbol } from "@/lib/catalog";
 import type { OrderInput } from "@/lib/trading";
 import type { OrderSide, OrderType, Quote } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -182,7 +183,7 @@ export function OrderPanel({
           Nueva orden
         </h2>
         <span className="num truncate text-[10.5px] text-dim">
-          {symbol}
+          {prettySymbol(symbol)}
           {quote ? ` · ${formatQuotePrice(symbol, quote.price)}` : ""}
         </span>
       </div>

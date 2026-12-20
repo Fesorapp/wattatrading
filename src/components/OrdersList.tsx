@@ -7,6 +7,7 @@ import {
   formatQuantity,
   formatQuotePrice,
 } from "@/lib/format";
+import { prettySymbol } from "@/lib/catalog";
 import type { Order } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -100,7 +101,7 @@ export function OrdersList({ orders, onCancel }: OrdersListProps) {
                   <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
                     <span className="num text-[11.5px] font-medium text-fg">
                       {buy ? "Compra" : "Venta"} {formatQuantity(order.quantity)}{" "}
-                      {order.symbol}
+                      {prettySymbol(order.symbol)}
                     </span>
                     <Badge variant={statusVariant(order.status)}>
                       {statusLabel}
