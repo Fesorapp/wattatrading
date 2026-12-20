@@ -11,8 +11,14 @@ import type { SeriesValues } from "@/lib/indicators";
 import type { ScriptPlot } from "@/lib/script";
 import type { CompiledWrun } from "./compiler";
 import type { WrunParamDef } from "./source";
+import { StrategyBroker, type StrategyRunResult } from "./strategy";
 
 export type WrunParamValues = Record<string, number | boolean>;
+
+export interface WrunRunResult {
+  plots: ScriptPlot[];
+  strategy: StrategyRunResult | null;
+}
 
 function defaultParams(defs: WrunParamDef[], overrides?: WrunParamValues): number[] {
   return defs.map((def) => {
@@ -54,17 +60,18 @@ function trapMessage(error: unknown): string {
   return String(error);
 }
 
-export function runCompiledWrun(
+export function runWrun(
   compiled: CompiledWrun,
   bars: ChartBar[],
   overrides?: WrunParamValues,
-): ScriptPlot[] {
+): WrunRunResult {
   const outputs = compiled.meta.outputs;
   const paramValues = defaultParams(compiled.meta.params, overrides);
   const count = bars.length;
   const series: SeriesValues[] = outputs.map(() => new Array<number | null>(count).fill(null));
   const currentValues = new Float64Array(outputs.length);
   const outputCount = outputs.length;
+  const broker = compiled.meta.strategy ? new StrategyBroker(compiled.meta.strategy, bars) : null;
 
   let currentBar: ChartBar | null = null;
   let currentIndex = -1;
@@ -108,6 +115,20 @@ export function runCompiledWrun(
         if (index >= 0 && index < outputCount) currentValues[index] = value;
       },
       __wata_bar: readBar,
+      __wata_cmd: (
+        op: number,
+        a: number,
+        b: number,
+        c: number,
+        d: number,
+        e: number,
+        f: number,
+        g: number,
+        h: number,
+      ): void => {
+        broker?.command(op, a, b, c, d, e, f, g, h);
+      },
+      __wata_pos: (field: number): number => (broker ? broker.position(field) : 0),
     },
   };
 
@@ -135,22 +156,46 @@ export function runCompiledWrun(
     currentIndex = index;
     currentBar = bars[index];
     currentValues.fill(NaN);
+    if (broker) {
+      broker.setMarket(index, bars[index]);
+      broker.beforeBar(index, bars[index]);
+    }
     try {
       onBar();
     } catch (error) {
       throw new Error(`Error en onBar() en la vela ${index + 1}: ${trapMessage(error)}`);
     }
+    broker?.afterBar(bars[index]);
     for (let outputIndex = 0; outputIndex < outputCount; outputIndex += 1) {
       const value = currentValues[outputIndex];
       series[outputIndex][index] = Number.isFinite(value) ? value : null;
     }
   }
 
-  return outputs.map((output, outputIndex) => ({
+  const plots = outputs.map((output, outputIndex) => ({
     title: output.title,
     values: series[outputIndex],
     color: output.color ?? undefined,
   }));
+  return { plots, strategy: broker ? broker.finish() : null };
+}
+
+export function runCompiledWrun(
+  compiled: CompiledWrun,
+  bars: ChartBar[],
+  overrides?: WrunParamValues,
+): ScriptPlot[] {
+  return runWrun(compiled, bars, overrides).plots;
+}
+
+export async function runWrunSourceFull(
+  source: string,
+  bars: ChartBar[],
+  overrides?: WrunParamValues,
+): Promise<WrunRunResult> {
+  const { compileWrun } = await import("./compiler");
+  const compiled = await compileWrun(source);
+  return runWrun(compiled, bars, overrides);
 }
 
 export async function runWrunSource(
@@ -158,7 +203,5 @@ export async function runWrunSource(
   bars: ChartBar[],
   overrides?: WrunParamValues,
 ): Promise<ScriptPlot[]> {
-  const { compileWrun } = await import("./compiler");
-  const compiled = await compileWrun(source);
-  return runCompiledWrun(compiled, bars, overrides);
+  return (await runWrunSourceFull(source, bars, overrides)).plots;
 }

@@ -8,7 +8,7 @@
  * líneas) antes de compilarlo junto al kit.
  */
 
-export type WrunParamKind = "number" | "int" | "bool";
+export type WrunParamKind = "number" | "int" | "bool" | "choice";
 
 export interface WrunParamDef {
   name: string;
@@ -18,6 +18,8 @@ export interface WrunParamDef {
   max?: number;
   description?: string;
   label?: string;
+  /** Opciones de un param.choice; el default es el índice de la opción elegida. */
+  choices?: string[];
 }
 
 export interface WrunOutputDef {
@@ -25,22 +27,39 @@ export interface WrunOutputDef {
   title: string;
   color: string | null;
   width: number | null;
+  /** Estilo declarado: line, histogram, stepline, dots, none… (none = solo datos). */
+  plotStyle: string;
   /** Panel declarado: "overlay" sobre el precio o el identificador de un panel inferior. */
   panel: string;
   overlay: boolean;
 }
 
+export interface WrunStrategyDef {
+  initialCapital: number;
+  currency: string;
+  commissionPercent: number;
+  slippageBps: number;
+  qtyType: "fixed" | "percentOfEquity" | "cash";
+  qtyValue: number;
+  pyramiding: number;
+  allowEntryIn: "both" | "long" | "short";
+  maxDrawdownPercent: number;
+  processOrdersOnClose: boolean;
+}
+
 export interface WrunMeta {
   params: WrunParamDef[];
   outputs: WrunOutputDef[];
+  strategy?: WrunStrategyDef;
 }
 
 export interface PreparedWrunSource {
   meta: WrunMeta;
-  /** Código sin las declaraciones param/output (mismas líneas que el original). */
+  /** Código sin las declaraciones param/output/strategy (mismas líneas que el original). */
   code: string;
   hasOnStart: boolean;
   hasOnBar: boolean;
+  hasStrategy: boolean;
   outputCount: number;
 }
 
@@ -67,7 +86,7 @@ export function isWrunSource(source: string): boolean {
 }
 
 interface RawDecl {
-  kind: "param" | "output" | "input";
+  kind: "param" | "output" | "input" | "strategy";
   fullName: string;
   start: number;
   end: number;
@@ -176,7 +195,11 @@ function scanTopLevelDeclarations(source: string): RawDecl[] {
       let k = j;
       while (k < n && (source[k] === " " || source[k] === "\t")) k += 1;
       const isDecl =
-        (word === "param" || word.startsWith("param.") || word === "output" || word === "input") &&
+        (word === "param" ||
+          word.startsWith("param.") ||
+          word === "output" ||
+          word === "input" ||
+          word === "strategy") &&
         source[k] === "(";
       if (isDecl) {
         const close = findMatchingParen(source, k);
@@ -184,7 +207,14 @@ function scanTopLevelDeclarations(source: string): RawDecl[] {
           throw new Error(`Línea ${line}: falta cerrar el paréntesis de ${word}(...).`);
         }
         decls.push({
-          kind: word === "output" ? "output" : word === "input" ? "input" : "param",
+          kind:
+            word === "output"
+              ? "output"
+              : word === "input"
+                ? "input"
+                : word === "strategy"
+                  ? "strategy"
+                  : "param",
           fullName: word,
           start: i,
           end: close + 1,
@@ -307,6 +337,10 @@ function parseAtom(raw: string): unknown {
   if (text === "true") return true;
   if (text === "false") return false;
   if (/^-?\d+(\.\d+)?$/.test(text)) return Number(text);
+  if (text.startsWith("[") && text.endsWith("]")) {
+    const body = text.slice(1, -1);
+    return splitTopLevel(body).map((part) => parseAtom(part));
+  }
   if (text.startsWith("{") && text.endsWith("}")) {
     const body = text.slice(1, -1);
     const object: Record<string, unknown> = {};
@@ -377,6 +411,27 @@ function parseParamDecl(decl: RawDecl): WrunParamDef {
       `Línea ${decl.line}: param("nombre", valor) necesita un nombre válido (letras, números y _).`,
     );
   }
+  if (decl.fullName === "param.choice") {
+    const rawChoices = args[1] ? parseAtom(args[1]) : null;
+    if (!Array.isArray(rawChoices) || rawChoices.length === 0) {
+      throw new Error(
+        `Línea ${decl.line}: param.choice("${name}", ["A", "B"], "A") necesita una lista de opciones.`,
+      );
+    }
+    const choices: string[] = [];
+    for (const choice of rawChoices) {
+      if (typeof choice !== "string" || !choice.trim()) {
+        throw new Error(
+          `Línea ${decl.line}: las opciones de param.choice("${name}", ...) deben ser textos.`,
+        );
+      }
+      if (choices.length >= 16) break;
+      choices.push(choice.trim().slice(0, 40));
+    }
+    const fallbackText = parseStringLiteral(args[2] ?? "");
+    const defaultIndex = fallbackText !== null ? Math.max(0, choices.indexOf(fallbackText)) : 0;
+    return { name, kind: "choice", default: defaultIndex, choices };
+  }
   if (args.length < 2) {
     throw new Error(`Línea ${decl.line}: a ${decl.fullName}("${name}", valor) le falta el valor por defecto.`);
   }
@@ -427,6 +482,7 @@ function parseOutputDecl(decl: RawDecl): WrunOutputDef {
       positional.push(stripComments(trimmed).trim());
     }
   }
+  const plotStyle = positional.length >= 1 && positional[0] ? positional[0].toLowerCase() : "line";
   const panelToken = positional.length >= 2 ? positional[1] : "";
   const overlay = !panelToken || panelToken === "overlay" || panelToken === "main";
   const panel = overlay ? "overlay" : panelToken;
@@ -441,8 +497,46 @@ function parseOutputDecl(decl: RawDecl): WrunOutputDef {
     title,
     color: normalizeColor(options.color),
     width: asNumber(options.width) ?? null,
+    plotStyle,
     panel,
     overlay,
+  };
+}
+
+function parseStrategyDecl(decl: RawDecl): WrunStrategyDef {
+  const args = splitTopLevel(decl.argsText);
+  let options: Record<string, unknown> = {};
+  if (args.length > 0 && args[0]) {
+    const parsed = parseAtom(args[0]);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      options = parsed as Record<string, unknown>;
+    }
+  }
+  const bounded = (key: string, fallback: number, min: number, max: number): number => {
+    const value = asNumber(options[key]);
+    if (value === undefined) return fallback;
+    return Math.min(max, Math.max(min, value));
+  };
+  const qtyRaw = typeof options.qtyType === "string" ? options.qtyType : "percentOfEquity";
+  const qtyType: WrunStrategyDef["qtyType"] =
+    qtyRaw === "fixed" || qtyRaw === "cash" ? qtyRaw : "percentOfEquity";
+  const allowRaw = typeof options.allowEntryIn === "string" ? options.allowEntryIn : "both";
+  const allowEntryIn: WrunStrategyDef["allowEntryIn"] =
+    allowRaw === "long" || allowRaw === "short" ? allowRaw : "both";
+  return {
+    initialCapital: bounded("initialCapital", 10000, 1, 1e12),
+    currency:
+      typeof options.currency === "string" && options.currency.trim()
+        ? options.currency.trim().slice(0, 8)
+        : "USD",
+    commissionPercent: bounded("commissionPercent", 0, 0, 10),
+    slippageBps: bounded("slippageBps", 0, 0, 1000),
+    qtyType,
+    qtyValue: bounded("qtyValue", 100, 0.000001, 1e12),
+    pyramiding: Math.round(bounded("pyramiding", 1, 1, 20)),
+    allowEntryIn,
+    maxDrawdownPercent: bounded("maxDrawdownPercent", 0, 0, 100),
+    processOrdersOnClose: options.processOrdersOnClose === true,
   };
 }
 
@@ -455,17 +549,29 @@ export function parseWrunSource(source: string): PreparedWrunSource {
   const outputs: WrunOutputDef[] = [];
   const paramNames = new Set<string>();
   const outputNames = new Set<string>();
+  let strategy: WrunStrategyDef | undefined;
   for (const decl of decls) {
     if (decl.kind === "input") {
       throw new Error(
         `Línea ${decl.line}: input(...) (datos externos) todavía no está soportado; usa bar.open(), bar.high(), bar.low(), bar.close() y bar.volume().`,
       );
     }
+    if (decl.kind === "strategy") {
+      if (strategy) {
+        throw new Error(`Línea ${decl.line}: la declaración strategy(...) está repetida.`);
+      }
+      strategy = parseStrategyDecl(decl);
+      continue;
+    }
     if (decl.kind === "param") {
       if (!decl.fullName.startsWith("param")) continue;
-      if (!["param", "param.int", "param.number", "param.float", "param.bool"].includes(decl.fullName)) {
+      if (
+        !["param", "param.int", "param.number", "param.float", "param.bool", "param.choice"].includes(
+          decl.fullName,
+        )
+      ) {
         throw new Error(
-          `Línea ${decl.line}: ${decl.fullName}(...) no está soportado todavía; usa param, param.int, param.number o param.bool.`,
+          `Línea ${decl.line}: ${decl.fullName}(...) no está soportado todavía; usa param, param.int, param.number, param.bool o param.choice.`,
         );
       }
       const def = parseParamDecl(decl);
@@ -483,7 +589,7 @@ export function parseWrunSource(source: string): PreparedWrunSource {
     outputNames.add(out.name);
     outputs.push(out);
   }
-  if (outputs.length === 0) {
+  if (outputs.length === 0 && !strategy) {
     throw new Error("Declara al menos un output(...) para dibujar una serie.");
   }
   if (outputs.length > 8) {
@@ -505,10 +611,11 @@ export function parseWrunSource(source: string): PreparedWrunSource {
     throw new Error("Los accesores in_*() de datos externos todavía no están soportados en WATATRADING.");
   }
   return {
-    meta: { params, outputs },
+    meta: { params, outputs, ...(strategy ? { strategy } : {}) },
     code,
     hasOnStart,
     hasOnBar,
+    hasStrategy: Boolean(strategy),
     outputCount: outputs.length,
   };
 }

@@ -158,6 +158,13 @@ export interface IndicatorConfig {
   enabled: boolean;
 }
 
+export interface ScriptPlotStyle {
+  /** Color hexadecimal #RRGGBB que sustituye al declarado en output(...). */
+  color?: string;
+  /** Si es false, la salida se calcula pero no se dibuja. */
+  visible?: boolean;
+}
+
 export interface ScriptConfig {
   id: string;
   name: string;
@@ -167,6 +174,10 @@ export interface ScriptConfig {
   catalogId?: string;
   /** Procedencia del script: escrito a mano, instalado de la biblioteca o convertido de Pine. */
   origin?: "user" | "catalog" | "pine";
+  /** Valores personalizados de los param(...) del script, por nombre. */
+  params?: Record<string, number | boolean>;
+  /** Estilo por output (nombre del output): color y visibilidad. */
+  plotStyles?: Record<string, ScriptPlotStyle>;
 }
 
 export type DrawingKind = "trend" | "horizontal" | "vertical" | "rect" | "fib";

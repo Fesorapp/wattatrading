@@ -6,7 +6,7 @@ Estado y próximos pasos de WATATRADING. Este archivo es también el punto de tr
 
 - **Versión:** `0.1.0` (19 de diciembre de 2026).
 - **Base:** app de escritorio Tauri 2 (Windows), instalador NSIS funcional (`src-tauri/target/release/bundle/nsis/WATATRADING_0.1.0_x64-setup.exe`).
-- **Verificación:** `npx tsc -b` sin errores; `npm run lint` sin errores (quedan avisos menores de hooks); `cargo test` con 11 pruebas en verde; lenguaje de scripts con 52 casos en verde (vía `jiti`); visor probado en navegador (modo demo) y en escritorio con datos reales de BTC-USD; identidad WATATRADING comprobada en la app recompilada.
+- **Verificación:** `npx tsc -b` sin errores; `npm run lint` sin errores (quedan avisos menores de hooks); `cargo test` con 11 pruebas en verde; scripts wrun-ts probados vía `jiti` (21 elementos de biblioteca compilan y ejecutan, 26 comprobaciones del bróker y smoke del kit TA) y en navegador (modo demo): ajustes por script, biblioteca con buscador/categorías, paneles inferiores con histograma, testador con marcadores y recarga en frío; visor probado en escritorio con datos reales de BTC-USD; identidad WATATRADING comprobada en la app recompilada.
 - **Repositorio:** git inicializado en la rama `main`, sin remoto configurado todavía.
 
 ## Hecho
@@ -59,24 +59,26 @@ Ordenados por valor para quien usa la app. Marca cada punto al completarlo y an�
    - Firma de código del instalador, auto-actualizador y flujo de GitHub Releases.
    - Publicar el repositorio en GitHub y activar la CI incluida en `.github/workflows/ci.yml`.
 
-7. **Scripts wrun-ts, biblioteca y conversor Pine (base hecha)**
-   - **Hecho (19-dic-2026):** motor wrun-ts propio con el mismo esquema de openmarket.xyz: AssemblyScript 0.27.37 compilado a WebAssembly en el navegador, `//@lang=wrun-ts`, `param`/`output`, `onStart`/`onBar`, `bar.*`, kit TA (Sma, Ema, Rsi, Bb, Macd, Atr, Donchian, Cross…), ejecución vela a vela y errores con línea/columna en español. Biblioteca instalable con 6 indicadores propios (`catalogId`/`origin` en `settings.scripts`) y conversor de un subconjunto Pine open source con avisos.
-   - **Pendiente de esta línea:** editar parámetros de `param()` por script, más clases del kit (Ichimoku, Supertrend, squeeze…), paneles inferiores reales y `input()` de datos externos. El conversor Pine no cubre `request.security`, funciones de usuario, bucles, `plotshape`, `bgcolor` ni objetos gráficos, y no ejecuta Pine propietario/protegido.
+7. **Scripts wrun-ts, biblioteca, estrategias y testador (base hecha)**
+   - **Hecho (19-dic-2026):** motor wrun-ts propio con el mismo esquema de openmarket.xyz: AssemblyScript 0.27.37 compilado a WebAssembly en el navegador, `//@lang=wrun-ts`, `param`/`param.int`/`param.bool`/`param.choice`, `output` con estilos (`line`, `histogram`, `stepline`, `dots`, `none`) y panel inferior propio, `onStart`/`onBar`, `bar.*`, errores con línea/columna en español, **ajustes por script** (parámetros, color y visibilidad) y **Copiar para IA**.
+   - **Hecho (19-dic-2026):** kit TA ampliado a más de 50 clases (Alma, Swma, Linreg, Median, Percentile, Correlation, Cmo, Tsi, Cci, Mfi, Wpr, Stoch, Obv, Vwap anclado, Adx, Ichimoku, Psar, Supertrend, PivotHigh/Low, ValueWhen, BarsSince, Rising/Falling, HighestBars/LowestBars, PineCross…), biblioteca con 20 indicadores/estrategias, buscador y categorías, y conversor de un subconjunto Pine open source con avisos.
+   - **Hecho (19-dic-2026):** estrategias estilo openmarket.xyz con `strategy(...)` y espacio `strategy` (`long/short/exit/close*/cancel*`, lecturas de posición y cuenta), bróker con llenado en apertura siguiente o cierre, limitadas/stop, brackets, trailing, cierres parciales, inversión, comisiones, deslizamiento y stop por caída máxima; **Testador** bajo el gráfico (métricas, curva de capital, operaciones) y marcadores de compra/venta en las velas.
+   - **Pendiente de esta línea:** piramidación, optimización de parámetros, fuentes `input()` externas, `plotshape` y objetos gráficos, Squeeze/Stochastic RSI y más clases del kit. El conversor Pine no cubre `request.security`, funciones de usuario, bucles, `plotshape`, `bgcolor` ni objetos gráficos, y no ejecuta Pine propietario/protegido.
    - *OpenMarket no publica su compilador/kit propietario; se usa el mismo compilador open source (Apache-2.0) y una implementación compatible propia.*
 
 8. **Scripts (siguiente nivel)**
-   - `plotshape` / señales visuales sobre velas, estilos de línea y parámetros editables en la interfaz.
+   - `plotshape` / señales visuales configurable dentro de scripts, estilos de línea reales (`stepline`/`dots`), curvas de parámetros y más indicadores nativos en `src/lib/indicators.ts` o en la biblioteca.
 
 ## Ideas aparcadas
 
 - Compatibilidad Pine más amplia (funciones de usuario, bucles, `plotshape`, `bgcolor`, `request.security`); mucho esfuerzo para cobertura parcial.
 - Modo claro / densidad ajustable de interfaz.
-- Backtesting de scripts sobre el histórico visible.
 
 ## Notas para retomar
 
 - El visor vive en `src/components/ChartViewer.tsx`; el motor de gráfico reutilizable (con `workspace` opcional para dibujos/indicadores/scripts) está en `src/components/PriceChart.tsx`.
-- Los scripts nuevos son wrun-ts y viven en `src/lib/wrun/` (`source.ts` declaraciones, `kit.ts` clases TA, `compiler.ts` AssemblyScript→WASM, `runtime.ts` ejecución por velas, `pine.ts` conversor, `catalog.ts` biblioteca, `useScriptResults.ts` hook). Los scripts antiguos siguen en `src/lib/script.ts`. Al cambiar el lenguaje, actualiza `docs/SCRIPTING.md` y la ayuda del diálogo del visor.
+- Los scripts nuevos son wrun-ts y viven en `src/lib/wrun/` (`source.ts` declaraciones, `kit.ts` clases TA y `strategy`, `compiler.ts` AssemblyScript→WASM, `runtime.ts` ejecución por velas, `strategy.ts` bróker/testador, `pine.ts` conversor, `catalog.ts` biblioteca, `useScriptResults.ts` hook). Los scripts antiguos siguen en `src/lib/script.ts`. Al cambiar el lenguaje, actualiza `docs/SCRIPTING.md` y la ayuda del diálogo del visor.
+- El testador se pinta en `StrategyTesterPanel` dentro de `ChartViewer.tsx` y se alimenta de `ScriptView.strategy`; los marcadores de compra/venta y los paneles inferiores se dibujan en `PriceChart.tsx`. Los ajustes por script se editan en `ScriptSettingsPanel` y se guardan en `settings.scripts[].params`/`plotStyles`.
 - Los indicadores y sus cálculos están en `src/lib/indicators.ts`; los dibujos, en `src/lib/drawings.ts` y `src/lib/drawingsPrimitive.ts`.
 - El estado persistente incluye `settings.chartDrawings`, `settings.indicators` y `settings.scripts`; `normalizeState` en `src/lib/trading.ts` los sanea al cargar.
 - Antes de dar algo por terminado: `npx tsc -b`, `npm run lint`, `npm run build` y, si aplica, `$env:CI='false'; npm run app:build`.

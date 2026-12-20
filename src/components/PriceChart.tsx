@@ -7,11 +7,14 @@ import {
   LineSeries,
   LineStyle,
   createChart,
+  createSeriesMarkers,
   type CandlestickData,
   type HistogramData,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
+  type ISeriesMarkersPluginApi,
+  type SeriesMarker,
   type Time,
 } from "lightweight-charts";
 import { CandlestickChart, Loader2 } from "lucide-react";
@@ -20,6 +23,7 @@ import { nextDrawingColor } from "@/lib/drawings";
 import { DrawingsPrimitive, type DraftState } from "@/lib/drawingsPrimitive";
 import { priceDigits } from "@/lib/format";
 import { computeIndicator, type LineSpec, type SeriesValues } from "@/lib/indicators";
+import type { ScriptView } from "@/lib/wrun/useScriptResults";
 import { applyLiveTick, type LiveBar, type LiveTick } from "@/lib/live";
 import { INTERVAL_SECONDS } from "@/lib/market";
 import { uid } from "@/lib/trading";
@@ -60,12 +64,7 @@ export interface ChartHoverInfo {
   }>;
 }
 
-export interface ScriptResultView {
-  script: ScriptConfig;
-  plots: Array<{ title: string; values: SeriesValues; color: string }>;
-  error: string | null;
-  pending?: boolean;
-}
+export type ScriptResultView = ScriptView;
 
 export interface ChartWorkspace {
   tool: DrawingTool;
@@ -124,6 +123,11 @@ export function PriceChart({
     }>
   >([]);
   const indicatorSeriesRef = React.useRef<IndicatorSeries[]>([]);
+  const markersRef = React.useRef<{
+    chart: IChartApi;
+    series: ISeriesApi<"Candlestick">;
+    plugin: ISeriesMarkersPluginApi<Time>;
+  } | null>(null);
   const primitiveRef = React.useRef<DrawingsPrimitive | null>(null);
   const draftRef = React.useRef<DraftState | null>(null);
 
@@ -464,6 +468,11 @@ export function PriceChart({
       precision,
       minMove: Math.pow(10, -precision),
     };
+    const plainFormat = {
+      type: "price" as const,
+      precision: 2,
+      minMove: 0.01,
+    };
     const hoverEntries: Array<{
       title: string;
       color: string;
@@ -473,11 +482,12 @@ export function PriceChart({
     }> = [];
 
     const addSeriesSpec = (spec: LineSpec, paneIndex: number): void => {
+      const format = paneIndex === 0 && spec.format === "price" ? priceFormat : plainFormat;
       if (spec.kind === "histogram") {
         const series = chart.addSeries(
           HistogramSeries,
           {
-            priceFormat,
+            priceFormat: format,
             priceLineVisible: false,
             lastValueVisible: false,
           },
@@ -509,8 +519,8 @@ export function PriceChart({
           LineSeries,
           {
             color: spec.color,
-            lineWidth: 2,
-            priceFormat,
+            lineWidth: Math.min(4, Math.max(1, spec.width ?? 2)) as 1 | 2 | 3 | 4,
+            priceFormat: format,
             priceLineVisible: false,
             lastValueVisible: true,
             crosshairMarkerVisible: false,
@@ -561,20 +571,77 @@ export function PriceChart({
     for (const view of activeScriptResults ?? []) {
       const script = view.script;
       if (!script.enabled) continue;
+      let scriptPane = -1;
       view.plots.forEach((plot, plotIndex) => {
+        if (!plot.visible) return;
+        let paneIndex = 0;
+        if (!plot.overlay) {
+          if (scriptPane < 0) {
+            while (chart.panes().length <= nextPane) chart.addPane();
+            scriptPane = nextPane;
+            nextPane += 1;
+          }
+          paneIndex = scriptPane;
+        }
         addSeriesSpec(
           {
             key: `${script.id}-${plotIndex}`,
             title: plot.title,
             color: plot.color,
             values: plot.values,
-            kind: "line",
-            pane: "main",
-            format: "price",
+            kind: plot.plotStyle === "histogram" ? "histogram" : "line",
+            pane: paneIndex === 0 ? "main" : "pane",
+            format: paneIndex === 0 ? "price" : "plain",
+            width: plot.width,
           },
-          0,
+          paneIndex,
         );
       });
+    }
+
+    // Marcadores de compra/venta de las estrategias sobre las velas. Los
+    // llenados de una misma vela se agrupan en un único marcador porque el
+    // plugin exige horas estrictamente crecientes.
+    const perBar = new Map<number, { buy: boolean; text: string[] }>();
+    for (const view of activeScriptResults ?? []) {
+      if (!view.script.enabled || !view.strategy) continue;
+      for (const fill of view.strategy.fills) {
+        if (!bars[fill.index]) continue;
+        const buy = fill.side === "buy";
+        const current = perBar.get(fill.index);
+        if (current) {
+          current.text.push(buy ? "C" : "V");
+          if (buy) current.buy = true;
+        } else {
+          perBar.set(fill.index, { buy, text: [buy ? "C" : "V"] });
+        }
+      }
+    }
+    const markers: SeriesMarker<Time>[] = Array.from(perBar.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([index, entry]) => ({
+        time: bars[index].time,
+        position: entry.buy ? "belowBar" : "aboveBar",
+        color: entry.buy ? UP : DOWN,
+        shape: entry.buy ? "arrowUp" : "arrowDown",
+        text: entry.text.join("/"),
+      }));
+    const candle = candleRef.current;
+    if (candle) {
+      if (markers.length === 0) {
+        if (markersRef.current) markersRef.current.plugin.setMarkers([]);
+      } else {
+        const existing = markersRef.current;
+        if (existing && existing.chart === chart && existing.series === candle) {
+          existing.plugin.setMarkers(markers);
+        } else {
+          markersRef.current = {
+            chart,
+            series: candle,
+            plugin: createSeriesMarkers(candle, markers),
+          };
+        }
+      }
     }
 
     for (let index = 1; index < chart.panes().length; index += 1) {

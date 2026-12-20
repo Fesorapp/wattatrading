@@ -38,6 +38,8 @@ export function buildWrunModuleSource(source: string): BuiltModuleSource {
     '@external("env", "__wata_param") declare function __wata_param(i: i32): f64;',
     '@external("env", "__wata_out") declare function __wata_out(i: i32, v: f64): void;',
     '@external("env", "__wata_bar") declare function __wata_bar(f: i32): f64;',
+    '@external("env", "__wata_cmd") declare function __wata_cmd(op: i32, a: f64, b: f64, c: f64, d: f64, e: f64, f: f64, g: f64, h: f64): void;',
+    '@external("env", "__wata_pos") declare function __wata_pos(f: i32): f64;',
   ];
   prepared.meta.params.forEach((param, index) => {
     lines.push(`function p_${param.name}(): f64 { return __wata_param(${index}); }`);
@@ -45,6 +47,14 @@ export function buildWrunModuleSource(source: string): BuiltModuleSource {
       lines.push(
         `function pb_${param.name}(): bool { return __wata_param(${index}) != 0.0; }`,
       );
+    }
+    if (param.kind === "choice" && param.choices && param.choices.length > 0) {
+      let body = `function ps_${param.name}(): string { const v = i32(__wata_param(${index}));`;
+      param.choices.forEach((choice, choiceIndex) => {
+        body += ` if (v == ${choiceIndex}) return ${JSON.stringify(choice)};`;
+      });
+      body += ' return ""; }';
+      lines.push(body);
     }
   });
   prepared.meta.outputs.forEach((output, index) => {

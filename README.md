@@ -21,7 +21,7 @@ Se abre con el botón **«Visor»** o con doble clic sobre el gráfico, y se cie
 
 - **Dibujos:** línea de tendencia, horizontal, vertical, rectángulo y retroceso de Fibonacci, con borrador por clic, deshacer/rehacer (`Ctrl+Z` / `Ctrl+Y`), borrar todos y vista previa mientras se traza. Se guardan por activo e intervalo (`"NVDA|1m"`) y siguen anclados a precio y tiempo al cambiar de rango, zoom o intervalo.
 - **Indicadores:** SMA, EMA, Bandas de Bollinger y VWAP sobre el precio; RSI y MACD en paneles propios, con parámetros editables.
-- **Scripts wrun-ts:** indicadores en sintaxis TypeScript (AssemblyScript 0.27.37) compilados a WebAssembly en tu equipo y ejecutados vela a vela con el mismo esquema que [openmarket.xyz](https://openmarket.xyz): marcador `//@lang=wrun-ts`, `param(...)`, `output(...)`, estado de módulo, `onStart()`/`onBar()`, `bar.open/high/low/close/volume/time/...` y un kit TA (Sma, Ema, Rsi, Bb, Macd, Atr, Donchian, Cross…). Incluye **Biblioteca** de indicadores instalables y **Convertir desde Pine** (subconjunto open source) con avisos. Los scripts antiguos del mini-lenguaje siguen funcionando. Ver [docs/SCRIPTING.md](docs/SCRIPTING.md). *No ejecuta Pine Script de TradingView tal cual.*
+- **Scripts wrun-ts:** indicadores y estrategias en sintaxis TypeScript (AssemblyScript 0.27.37) compilados a WebAssembly en tu equipo y ejecutados vela a vela con el mismo esquema que [openmarket.xyz](https://openmarket.xyz): marcador `//@lang=wrun-ts`, `param(...)`/`param.choice`, `output(...)` con estilos y paneles inferiores, `strategy(...)`, estado de módulo, `onStart()`/`onBar()`, `bar.*`, kit TA de más de 50 clases y **ajustes por script** (parámetros, color y visibilidad). Incluye **Biblioteca** con 20 indicadores y estrategias instalables, **testador** bajo el gráfico (métricas, curva de capital, operaciones y marcadores en las velas), **Copiar para IA** y **Convertir desde Pine** (subconjunto open source) con avisos. Los scripts antiguos del mini-lenguaje siguen funcionando. Ver [docs/SCRIPTING.md](docs/SCRIPTING.md). *No ejecuta Pine Script de TradingView tal cual.*
 - **Leyenda OHLC en vivo** bajo el símbolo y **panel de métricas** del periodo: último precio, variación, apertura, máximo, mínimo, rango medio, ATR (14), volatilidad anual estimada, volumen total/medio y número de velas.
 - Todo (dibujos, indicadores, scripts) persiste al reabrir la app.
 
@@ -91,7 +91,7 @@ wattatrading/
 | Documento | Contenido |
 | --- | --- |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Cómo está montada la app: capas, módulos, flujos de datos, persistencia y visor. |
-| [docs/SCRIPTING.md](docs/SCRIPTING.md) | Referencia del mini-lenguaje de scripts del visor. |
+| [docs/SCRIPTING.md](docs/SCRIPTING.md) | Referencia de scripts wrun-ts: kit TA, estrategias, testador, biblioteca y conversor Pine. |
 | [ROADMAP.md](ROADMAP.md) | Qué está hecho, qué sigue y notas para retomar el trabajo. |
 | [CHANGELOG.md](CHANGELOG.md) | Cambios por versión. |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Convenciones de código, commits y verificación. |

@@ -6,7 +6,11 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
   CodeXml,
+  Copy,
   Eraser,
   Eye,
   EyeOff,
@@ -19,7 +23,9 @@ import {
   Redo2,
   RefreshCw,
   Rows3,
+  Search,
   SeparatorVertical,
+  Settings2,
   SlidersHorizontal,
   Square,
   Trash2,
@@ -74,13 +80,21 @@ import {
   RANGES,
 } from "@/lib/market";
 import { runScript } from "@/lib/script";
-import { WRUN_CATALOG, type WrunCatalogItem } from "@/lib/wrun/catalog";
+import {
+  WRUN_CATALOG,
+  WRUN_CATALOG_CATEGORIES,
+  type WrunCatalogItem,
+} from "@/lib/wrun/catalog";
 import { compileWrun } from "@/lib/wrun/compiler";
 import { convertPineToWrun } from "@/lib/wrun/pine";
-import { runCompiledWrun } from "@/lib/wrun/runtime";
-import { isWrunSource } from "@/lib/wrun/source";
-import { WRUN_TEMPLATE, WRUN_TEMPLATE_PINE } from "@/lib/wrun/template";
-import { useScriptResults } from "@/lib/wrun/useScriptResults";
+import { runWrun } from "@/lib/wrun/runtime";
+import { isWrunSource, parseWrunSource, type WrunMeta } from "@/lib/wrun/source";
+import {
+  WRUN_STRATEGY_TEMPLATE,
+  WRUN_TEMPLATE,
+  WRUN_TEMPLATE_PINE,
+} from "@/lib/wrun/template";
+import { useScriptResults, type ScriptView } from "@/lib/wrun/useScriptResults";
 import { uid } from "@/lib/trading";
 import type {
   ChartResponse,
@@ -259,6 +273,12 @@ export function ChartViewer({
   const [scriptWarnings, setScriptWarnings] = React.useState<string[]>([]);
   const [pineDraft, setPineDraft] = React.useState<string | null>(null);
   const [pineError, setPineError] = React.useState<string | null>(null);
+  const [settingsScriptId, setSettingsScriptId] = React.useState<string | null>(null);
+  const [catalogQuery, setCatalogQuery] = React.useState("");
+  const [catalogCategory, setCatalogCategory] = React.useState("Todas");
+  const [copiedScript, setCopiedScript] = React.useState(false);
+  const [testerOpen, setTesterOpen] = React.useState(true);
+  const [testerScriptId, setTesterScriptId] = React.useState<string | null>(null);
 
   const drawingsKey = `${symbol}|${interval}`;
   const intraday = INTERVAL_SECONDS[interval] < 86_400;
@@ -337,11 +357,12 @@ export function ChartViewer({
       for (const view of scriptViews) {
         if (!view.script.enabled) continue;
         for (const plot of view.plots) {
+          if (!plot.visible) continue;
           values.push({
             title: plot.title,
             color: plot.color,
             value: lastValue(plot.values),
-            format: "price",
+            format: plot.format,
           });
         }
       }
@@ -566,7 +587,7 @@ export function ChartViewer({
     try {
       if (isWrunSource(source)) {
         const compiled = await compileWrun(source);
-        runCompiledWrun(compiled, bars);
+        runWrun(compiled, bars);
       } else {
         runScript(source, bars);
       }
@@ -595,6 +616,7 @@ export function ChartViewer({
     setScriptWarnings([]);
     setPineDraft(null);
     setPineError(null);
+    setSettingsScriptId(null);
     setDialogOpen(true);
   };
 
@@ -606,6 +628,7 @@ export function ChartViewer({
       setScriptWarnings([]);
       setPineDraft(null);
       setPineError(null);
+      setSettingsScriptId(null);
     }
   };
 
@@ -614,8 +637,57 @@ export function ChartViewer({
     setScriptError(null);
     setScriptWarnings([]);
     setPineDraft(null);
+    setSettingsScriptId(null);
     setDialogTab("scripts");
     setDialogOpen(true);
+  };
+
+  const openScriptSettings = (script: ScriptConfig) => {
+    setScriptDraft(null);
+    setScriptError(null);
+    setScriptWarnings([]);
+    setPineDraft(null);
+    setPineError(null);
+    setSettingsScriptId(script.id);
+    setDialogTab("scripts");
+    setDialogOpen(true);
+  };
+
+  const updateScriptParam = (id: string, name: string, value: number | boolean) => {
+    onUpdateSettings((current) => ({
+      scripts: current.scripts.map((item) =>
+        item.id === id
+          ? { ...item, params: { ...(item.params ?? {}), [name]: value } }
+          : item,
+      ),
+    }));
+  };
+
+  const updateScriptPlotStyle = (
+    id: string,
+    outputName: string,
+    patch: { color?: string; visible?: boolean },
+  ) => {
+    onUpdateSettings((current) => ({
+      scripts: current.scripts.map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...(item.plotStyles?.[outputName] ?? {}), ...patch };
+        return {
+          ...item,
+          plotStyles: { ...(item.plotStyles ?? {}), [outputName]: next },
+        };
+      }),
+    }));
+  };
+
+  const resetScriptSettings = (id: string) => {
+    onUpdateSettings((current) => ({
+      scripts: current.scripts.map((item) => {
+        if (item.id !== id) return item;
+        const { params: _params, plotStyles: _plotStyles, ...rest } = item;
+        return rest;
+      }),
+    }));
   };
 
   const installCatalogIndicator = (item: WrunCatalogItem) => {
@@ -690,6 +762,100 @@ export function ChartViewer({
     handleCreateDrawing,
     handleEraseDrawing,
   ]);
+
+  const settingsScript = settingsScriptId
+    ? (settings.scripts.find((item) => item.id === settingsScriptId) ?? null)
+    : null;
+  const settingsView = settingsScriptId
+    ? scriptViews.find((view) => view.script.id === settingsScriptId)
+    : undefined;
+  const settingsMeta = React.useMemo<WrunMeta | null>(() => {
+    if (!settingsScript) return null;
+    if (settingsView?.meta) return settingsView.meta;
+    if (!isWrunSource(settingsScript.source)) return null;
+    try {
+      return parseWrunSource(settingsScript.source).meta;
+    } catch {
+      return null;
+    }
+  }, [settingsScript, settingsView]);
+
+  const strategyViews = React.useMemo(
+    () => scriptViews.filter((view) => view.script.enabled && view.strategy),
+    [scriptViews],
+  );
+  const activeStrategyView =
+    strategyViews.find((view) => view.script.id === testerScriptId) ?? strategyViews[0] ?? null;
+
+  const filteredCatalog = React.useMemo(() => {
+    const query = catalogQuery.trim().toLowerCase();
+    return WRUN_CATALOG.filter((item) => {
+      if (catalogCategory !== "Todas" && item.category !== catalogCategory) return false;
+      if (!query) return true;
+      return `${item.name} ${item.description} ${item.category}`.toLowerCase().includes(query);
+    });
+  }, [catalogQuery, catalogCategory]);
+
+  const buildLlmPrompt = React.useCallback((): string => {
+    if (!scriptDraft) return "";
+    const numbered = scriptDraft.source
+      .split("\n")
+      .map((line, index) => `${String(index + 1).padStart(3, " ")} | ${line}`)
+      .join("\n");
+    return [
+      "# Script wrun-ts para WATATRADING",
+      "",
+      "Escribe o corrige un script en wrun-ts (dialecto TypeScript de AssemblyScript 0.27, compilado a WebAssembly).",
+      "",
+      "## Reglas",
+      "- Primera línea: `//@lang=wrun-ts`.",
+      "- Declaraciones solo al nivel superior (sin llaves):",
+      "  - `param(\"x\", 1.0, { min, max, description })`, `param.int(\"n\", 14, {...})`, `param.bool(\"b\", true)`, `param.choice(\"modo\", [\"A\",\"B\"], \"A\")`.",
+      "  - `output(\"nombre\", estilo, panel, { color: \"#RRGGBB\", width: 2, description })` con estilo line|histogram|stepline|dots|none y panel overlay|lower. Máximo 8 outputs.",
+      "  - `strategy({ initialCapital, qtyType: \"fixed\"|\"percentOfEquity\"|\"cash\", qtyValue, commissionPercent, slippageBps, allowEntryIn: \"both\"|\"long\"|\"short\", maxDrawdownPercent, processOrdersOnClose })` para backtest.",
+      "- Accesores generados: `p_x(): f64`, `pb_x(): bool`, `ps_x(): string` (choice), `out_nombre(valor): void`.",
+      "- Hooks: estado en variables de módulo, `function onStart(): void` una vez y `function onBar(): void` por vela (obligatorio).",
+      "- Datos de la vela: `bar.open() bar.high() bar.low() bar.close() bar.volume() bar.time() bar.index() bar.isLast() bar.count() bar.isClosed()`; helpers `hl2() hlc3() ohlc4() hlcc4()`.",
+      "- Números f64 (escribe 1.0), periodos i32 (`i32(p_x())`). `isNaN(x)`, `nz(x, respaldo)`, `Math.*`.",
+      "- Kit TA (método `.update(...)` devuelve NaN en calentamiento): Sma Ema Rma Wma Hma Vwma Alma Swma Linreg Median Percentile Variance Stdev Zscore Correlation Sum Change Mom Roc Cum Fixnan Rsi Cmo Tsi Cci Mfi Wpr Stoch Stochastic Macd Obv Tr Atr Bb Keltner Donchian Highest Lowest HighestBars LowestBars Adx Ichimoku Psar Supertrend Vwap Rising Falling PivotHigh PivotLow ValueWhen BarsSince Cross PineCross.",
+      "- Estrategias: `strategy.long(\"id\").send()`, `.short(\"id\")`, `.qty(n)`/`.qtyPercent(p)`/`.limit(px)`/`.stop(px)`/`.profit(pts)`/`.loss(pts)`/`.trail(pts, offset)`; `strategy.exit(\"id\").from(\"entrada\")...send()`; `strategy.close(\"id\")`, `strategy.closeAll()`, `strategy.closeQty`, `strategy.closePercent`; lecturas `strategy.positionSize() positionAvgPrice() equity() cash() openProfit() netProfit() closedTrades()`.",
+      "- Las declaraciones se borran en tiempo de compilación y se conserva el número de línea; el resto es TypeScript estricto (sin `any`, tipos explícitos en los parámetros).",
+      "",
+      "## Script actual",
+      "```ts",
+      numbered,
+      "```",
+      "",
+      scriptError ? `## Error actual\n${scriptError}` : "## Estado\nCompila sin errores.",
+      "",
+      "Devuelve solo el código completo corregido o mejorado, listo para pegar.",
+    ].join("\n");
+  }, [scriptDraft, scriptError]);
+
+  const copyScriptForLlm = async () => {
+    const text = buildLlmPrompt();
+    if (!text) return;
+    let ok = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      ok = true;
+    } catch {
+      try {
+        const area = document.createElement("textarea");
+        area.value = text;
+        area.style.position = "fixed";
+        area.style.opacity = "0";
+        document.body.appendChild(area);
+        area.select();
+        ok = document.execCommand("copy");
+        document.body.removeChild(area);
+      } catch {
+        ok = false;
+      }
+    }
+    setCopiedScript(ok);
+    if (ok) window.setTimeout(() => setCopiedScript(false), 1800);
+  };
 
   const price = quote?.price ?? data?.regularMarketPrice ?? null;
   const previousClose = quote?.previousClose ?? data?.previousClose ?? null;
@@ -856,6 +1022,7 @@ export function ChartViewer({
       </header>
 
       <div className="flex min-h-0 flex-1 gap-2.5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
         <section className="panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
           <div className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel-2/40 py-2">
             {TOOL_ITEMS.slice(0, 1).map((item) => (
@@ -1013,6 +1180,18 @@ export function ChartViewer({
             ) : null}
           </div>
         </section>
+
+        {activeStrategyView?.strategy ? (
+          <StrategyTesterPanel
+            views={strategyViews}
+            view={activeStrategyView}
+            open={testerOpen}
+            onToggle={() => setTesterOpen((value) => !value)}
+            onSelect={(id) => setTesterScriptId(id)}
+            formatPrice={priceText}
+          />
+        ) : null}
+        </div>
 
         {metricsOpen ? (
           <aside className="panel flex w-[300px] shrink-0 flex-col overflow-hidden">
@@ -1225,9 +1404,19 @@ export function ChartViewer({
                           >
                             {view.script.name}
                           </span>
-                          {view.script.enabled && view.plots.length === 1 && !view.error ? (
+                          {view.script.enabled && view.plots.length === 1 && view.plots[0].visible && !view.error ? (
                             <span className="num text-[11px] text-fg/90">
-                              {formatValue(lastValue(view.plots[0].values), "price")}
+                              {formatValue(lastValue(view.plots[0].values), view.plots[0].format)}
+                            </span>
+                          ) : view.script.enabled && view.strategy && !view.error ? (
+                            <span
+                              className={cn(
+                                "num text-[11px]",
+                                view.strategy.stats.netProfit >= 0 ? "text-up" : "text-down",
+                              )}
+                            >
+                              {view.strategy.stats.netPercent >= 0 ? "+" : ""}
+                              {view.strategy.stats.netPercent.toFixed(1)}%
                             </span>
                           ) : null}
                           <button
@@ -1245,6 +1434,15 @@ export function ChartViewer({
                           </button>
                           <button
                             type="button"
+                            onClick={() => openScriptSettings(view.script)}
+                            title="Ajustes del script"
+                            aria-label="Ajustes del script"
+                            className={ICON_BUTTON}
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => editScript(view.script)}
                             title="Editar script"
                             aria-label="Editar script"
@@ -1259,21 +1457,23 @@ export function ChartViewer({
                           <p className="mt-1 break-words pl-3.5 text-[10.5px] leading-relaxed text-down">
                             {view.error}
                           </p>
-                        ) : view.plots.length > 1 ? (
+                        ) : view.plots.some((plot) => plot.visible) ? (
                           <div className="mt-1.5 space-y-1 pl-3.5">
-                            {view.plots.map((plot, index) => (
-                              <div
-                                key={`${plot.title}-${index}`}
-                                className="flex items-baseline justify-between gap-2 text-[10.5px]"
-                              >
-                                <span className="truncate" style={{ color: plot.color }}>
-                                  {plot.title}
-                                </span>
-                                <span className="num shrink-0 text-fg/85">
-                                  {formatValue(lastValue(plot.values), "price")}
-                                </span>
-                              </div>
-                            ))}
+                            {view.plots
+                              .filter((plot) => plot.visible)
+                              .map((plot, index) => (
+                                <div
+                                  key={`${plot.title}-${index}`}
+                                  className="flex items-baseline justify-between gap-2 text-[10.5px]"
+                                >
+                                  <span className="truncate" style={{ color: plot.color }}>
+                                    {plot.title}
+                                  </span>
+                                  <span className="num shrink-0 text-fg/85">
+                                    {formatValue(lastValue(plot.values), plot.format)}
+                                  </span>
+                                </div>
+                              ))}
                           </div>
                         ) : null}
                       </div>
@@ -1509,15 +1709,44 @@ export function ChartViewer({
                         <span className="num text-fg/80">i32(p_periodo())</span>).
                       </p>
                       <p>
-                        <span className="text-fg/80">Kit TA:</span> Sma, Ema, Rma, Wma, Hma, Vwma,
-                        Rsi, Stdev, Variance, Zscore, Bb, Keltner, Donchian, Macd, Atr, Tr, Highest,
-                        Lowest, Cross, Change, Mom, Roc, Sum, Cum, Fixnan, más{" "}
+                        <span className="text-fg/80">Kit TA (clases con .update()):</span> Sma, Ema,
+                        Rma, Wma, Hma, Vwma, Alma, Swma, Linreg, Median, Percentile, Variance,
+                        Stdev, Zscore, Correlation, Sum, Change, Mom, Roc, Cum, Fixnan, Rsi, Cmo,
+                        Tsi, Cci, Mfi, Wpr, Stoch, Stochastic, Macd, Obv, Tr, Atr, Bb, Keltner,
+                        Donchian, Highest, Lowest, HighestBars, LowestBars, Adx, Ichimoku, Psar,
+                        Supertrend, Vwap, Rising, Falling, PivotHigh, PivotLow, ValueWhen,
+                        BarsSince, Cross, PineCross; además{" "}
+                        <span className="num text-fg/80">hl2()</span>,{" "}
+                        <span className="num text-fg/80">hlc3()</span>,{" "}
+                        <span className="num text-fg/80">ohlc4()</span>,{" "}
+                        <span className="num text-fg/80">hlcc4()</span>,{" "}
                         <span className="num text-fg/80">Math.*</span>,{" "}
                         <span className="num text-fg/80">isNaN(x)</span> y{" "}
-                        <span className="num text-fg/80">nz(x, respaldo)</span>. Cada clase se crea{" "}
-                        en <span className="num text-fg/80">onStart()</span> y se actualiza con{" "}
-                        <span className="num text-fg/80">.update(...)</span> una vez por vela;
-                        devuelve NaN durante el calentamiento.
+                        <span className="num text-fg/80">nz(x, respaldo)</span>. Devuelven NaN
+                        durante el calentamiento. Además{" "}
+                        <span className="num text-fg/80">param.choice("modo", ["A", "B"], "A")</span>{" "}
+                        genera <span className="num text-fg/80">ps_modo()</span>;{" "}
+                        <span className="num text-fg/80">output(..., lower)</span> abre un panel
+                        inferior propio y <span className="num text-fg/80">output(..., none)</span>{" "}
+                        calcula sin dibujar.
+                      </p>
+                      <p>
+                        <span className="text-fg/80">Estrategias:</span> añade{" "}
+                        <span className="num text-fg/80">
+                          strategy({"{"} initialCapital, qtyType, qtyValue, commissionPercent,
+                          slippageBps {"}"})
+                        </span>{" "}
+                        y opera con <span className="num text-fg/80">strategy.long("id").send()</span>,{" "}
+                        <span className="num text-fg/80">strategy.short("id")</span>,{" "}
+                        <span className="num text-fg/80">
+                          strategy.exit("salida").from("id").stop(px).profit(pts).trail(pts,
+                          0.0).send()
+                        </span>{" "}
+                        y <span className="num text-fg/80">strategy.closeAll()</span>. Consulta{" "}
+                        <span className="num text-fg/80">strategy.positionSize()</span>,{" "}
+                        <span className="num text-fg/80">strategy.equity()</span> o{" "}
+                        <span className="num text-fg/80">strategy.openProfit()</span>. El testador
+                        aparece bajo el gráfico con operaciones, curva de capital y métricas.
                       </p>
                       <p>
                         <span className="text-fg/80">Dibujar:</span> escribe{" "}
@@ -1527,7 +1756,7 @@ export function ChartViewer({
                         funcionando.
                       </p>
                     </div>
-                    <div className="flex justify-end gap-2">
+                    <div className="flex flex-wrap justify-end gap-2">
                       <Button
                         variant="ghost"
                         size="sm"
@@ -1538,6 +1767,14 @@ export function ChartViewer({
                         }}
                       >
                         Cancelar
+                      </Button>
+                      <Button variant="ghost" size="sm" onClick={copyScriptForLlm}>
+                        {copiedScript ? (
+                          <Check className="h-3.5 w-3.5" />
+                        ) : (
+                          <Copy className="h-3.5 w-3.5" />
+                        )}
+                        {copiedScript ? "Copiado" : "Copiar para IA"}
                       </Button>
                       <Button variant="primary" size="sm" onClick={saveScript}>
                         <Check className="h-3.5 w-3.5" />
@@ -1592,13 +1829,27 @@ export function ChartViewer({
                       </Button>
                     </div>
                   </div>
+                ) : settingsScript ? (
+                  <ScriptSettingsPanel
+                    key={settingsScript.id}
+                    script={settingsScript}
+                    meta={settingsMeta}
+                    view={settingsView}
+                    onBack={() => setSettingsScriptId(null)}
+                    onParam={(name, value) => updateScriptParam(settingsScript.id, name, value)}
+                    onPlotStyle={(outputName, patch) =>
+                      updateScriptPlotStyle(settingsScript.id, outputName, patch)
+                    }
+                    onReset={() => resetScriptSettings(settingsScript.id)}
+                    onEdit={() => editScript(settingsScript)}
+                  />
                 ) : (
                   <div className="space-y-3 px-5 py-3.5">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-[11px] leading-relaxed text-muted">
-                        Escribe indicadores en wrun-ts (TypeScript compilado a WebAssembly, el
-                        mismo esquema que openmarket.xyz). Se guardan con tus preferencias y se
-                        dibujan sobre el precio.
+                        Escribe indicadores o estrategias en wrun-ts (TypeScript compilado a
+                        WebAssembly, el mismo esquema que openmarket.xyz). Se guardan con tus
+                        preferencias y se dibujan sobre el gráfico.
                       </p>
                       <div className="flex shrink-0 items-center gap-1.5">
                         <Button
@@ -1611,6 +1862,22 @@ export function ChartViewer({
                           }}
                         >
                           Desde Pine
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => {
+                            setScriptDraft({
+                              id: null,
+                              name: "Cruce de EMAs",
+                              source: WRUN_STRATEGY_TEMPLATE,
+                            });
+                            setScriptError(null);
+                            setScriptWarnings([]);
+                          }}
+                        >
+                          <TrendingUp className="h-3 w-3" />
+                          Estrategia
                         </Button>
                         <Button
                           variant="default"
@@ -1677,12 +1944,29 @@ export function ChartViewer({
                                     : view
                                       ? view.pending
                                         ? "Compilando a WebAssembly…"
-                                        : `${view.plots.length} ${
-                                            view.plots.length === 1 ? "serie" : "series"
-                                          } · ${view.plots.map((plot) => plot.title).join(", ")}`
+                                        : view.strategy
+                                          ? `Estrategia · ${view.strategy.stats.trades} ops · ${
+                                              view.strategy.stats.netPercent >= 0 ? "+" : ""
+                                            }${view.strategy.stats.netPercent.toFixed(2)}% neto · ${
+                                              view.strategy.stats.winRate != null
+                                                ? `${view.strategy.stats.winRate.toFixed(0)}% acierto`
+                                                : "sin cierres"
+                                            }`
+                                          : `${view.plots.length} ${
+                                              view.plots.length === 1 ? "serie" : "series"
+                                            } · ${view.plots.map((plot) => plot.title).join(", ")}`
                                       : "—"}
                                 </p>
                               </div>
+                              <button
+                                type="button"
+                                onClick={() => openScriptSettings(script)}
+                                title="Ajustes del script"
+                                aria-label="Ajustes del script"
+                                className={ICON_BUTTON}
+                              >
+                                <Settings2 className="h-3.5 w-3.5" />
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => editScript(script)}
@@ -1707,15 +1991,49 @@ export function ChartViewer({
                       </div>
                     )}
                     <div className="border-t border-line pt-3">
-                      <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
-                        Biblioteca
-                      </p>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
+                          Biblioteca
+                        </p>
+                        <div className="relative w-48">
+                          <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-dim" />
+                          <Input
+                            value={catalogQuery}
+                            onChange={(event) => setCatalogQuery(event.target.value)}
+                            placeholder="Buscar indicador…"
+                            aria-label="Buscar en la biblioteca"
+                            className="h-7 pl-7 text-[11px]"
+                          />
+                        </div>
+                      </div>
                       <p className="mt-1 text-[10.5px] leading-relaxed text-muted">
-                        Indicadores propios en wrun-ts listos para usar. Instálalos o quítalos
-                        cuando quieras; quedan guardados en tus scripts.
+                        Indicadores y estrategias propios en wrun-ts listos para usar. Instálalos o
+                        quítalos cuando quieras; quedan guardados en tus scripts.
                       </p>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {WRUN_CATALOG_CATEGORIES.map((category) => (
+                          <button
+                            key={category}
+                            type="button"
+                            onClick={() => setCatalogCategory(category)}
+                            className={cn(
+                              "rounded-full border px-2 py-0.5 text-[10px] transition-colors",
+                              catalogCategory === category
+                                ? "border-brand/50 bg-brand/10 text-fg"
+                                : "border-line text-muted hover:text-fg",
+                            )}
+                          >
+                            {category}
+                          </button>
+                        ))}
+                      </div>
                       <div className="mt-2 space-y-1.5">
-                        {WRUN_CATALOG.map((item) => {
+                        {filteredCatalog.length === 0 ? (
+                          <p className="rounded-[10px] border border-dashed border-line px-3 py-4 text-center text-[11px] text-muted">
+                            No hay indicadores con ese filtro.
+                          </p>
+                        ) : null}
+                        {filteredCatalog.map((item) => {
                           const installed = settings.scripts.some(
                             (script) => script.catalogId === item.id,
                           );
@@ -1725,9 +2043,12 @@ export function ChartViewer({
                               className="flex items-center gap-2 rounded-[10px] border border-line bg-panel-2/40 px-3 py-2"
                             >
                               <div className="min-w-0 flex-1">
-                                <p className="truncate text-[12px] font-medium text-fg">
-                                  {item.name}
-                                </p>
+                                <div className="flex items-center gap-1.5">
+                                  <p className="truncate text-[12px] font-medium text-fg">
+                                    {item.name}
+                                  </p>
+                                  <Badge variant="neutral">{item.category}</Badge>
+                                </div>
                                 <p className="truncate text-[10.5px] text-muted">
                                   {item.description}
                                 </p>
@@ -1776,4 +2097,599 @@ interface ChartHoverBarLike {
   low: number;
   close: number;
   volume: number;
+}
+
+interface StrategyTesterPanelProps {
+  views: ScriptView[];
+  view: ScriptView;
+  open: boolean;
+  onToggle: () => void;
+  onSelect: (id: string) => void;
+  formatPrice: (value: number) => string;
+}
+
+function StrategyTesterPanel({
+  views,
+  view,
+  open,
+  onToggle,
+  onSelect,
+  formatPrice,
+}: StrategyTesterPanelProps) {
+  const result = view.strategy;
+  if (!result) return null;
+  const { stats, trades, equity, config, openPosition, halted } = result;
+  const currency = config.currency;
+  const money = (value: number): string => {
+    const body = Math.abs(value).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    const sign = value < 0 ? "-" : "";
+    return currency === "USD" ? `${sign}$${body}` : `${sign}${body} ${currency}`;
+  };
+  const pct = (value: number): string => `${value >= 0 ? "+" : ""}${value.toFixed(2)}%`;
+  const tone = stats.netProfit >= 0 ? "text-up" : "text-down";
+  const tradeCount = trades.length;
+  const recentTrades = trades.slice(-40).reverse();
+  const equityPoints = equity
+    .map((value, index) => ({ value, index }))
+    .filter((point): point is { value: number; index: number } => point.value != null);
+  let curve: string | null = null;
+  let baselineY: number | null = null;
+  if (equityPoints.length >= 2) {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const point of equityPoints) {
+      if (point.value < min) min = point.value;
+      if (point.value > max) max = point.value;
+    }
+    if (config.initialCapital < min) min = config.initialCapital;
+    if (config.initialCapital > max) max = config.initialCapital;
+    const span = max - min || 1;
+    const width = 260;
+    const height = 52;
+    const lastIndex = equityPoints[equityPoints.length - 1].index || 1;
+    curve = equityPoints
+      .map((point) => {
+        const x = (point.index / lastIndex) * width;
+        const y = height - ((point.value - min) / span) * (height - 6) - 3;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(" ");
+    baselineY = height - ((config.initialCapital - min) / span) * (height - 6) - 3;
+  }
+
+  return (
+    <section className="panel shrink-0 overflow-hidden">
+      <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5">
+        <button
+          type="button"
+          onClick={onToggle}
+          className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-brand transition-colors hover:text-fg"
+          title={open ? "Ocultar testador" : "Mostrar testador"}
+        >
+          <TrendingUp className="h-3.5 w-3.5" />
+          {open ? <ChevronDown className="h-3 w-3" /> : <ChevronUp className="h-3 w-3" />}
+          Testador
+        </button>
+        {views.length > 1 ? (
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+            {views.map((item) => (
+              <button
+                key={item.script.id}
+                type="button"
+                onClick={() => onSelect(item.script.id)}
+                className={cn(
+                  "truncate rounded-full border px-2 py-0.5 text-[10px] transition-colors",
+                  item.script.id === view.script.id
+                    ? "border-brand/50 bg-brand/10 text-fg"
+                    : "border-line text-muted hover:text-fg",
+                )}
+              >
+                {item.script.name}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <span className="min-w-0 truncate text-[11px] font-medium text-fg">
+            {view.script.name}
+          </span>
+        )}
+        <span className="ml-auto flex flex-wrap items-center gap-2.5 text-[10.5px]">
+          <span className={cn("num font-semibold", tone)}>
+            {pct(stats.netPercent)} · {money(stats.netProfit)}
+          </span>
+          <span className="num text-muted">
+            Acierto {stats.winRate != null ? `${stats.winRate.toFixed(0)}%` : "—"}
+          </span>
+          <span className="num text-muted">Caída {stats.maxDrawdownPercent.toFixed(1)}%</span>
+          <span className="num text-muted">Ops {stats.trades}</span>
+          {halted ? <Badge variant="down">Stop por caída</Badge> : null}
+        </span>
+      </header>
+      {open ? (
+        <div className="grid gap-3 px-3 py-2.5 lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)]">
+          <div className="space-y-2.5">
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10.5px]">
+              <TesterStat label="Neto" value={`${money(stats.netProfit)} (${pct(stats.netPercent)})`} tone={tone} />
+              <TesterStat
+                label="Acierto"
+                value={
+                  stats.winRate != null
+                    ? `${stats.winRate.toFixed(1)}% · ${stats.wins}G/${stats.losses}P`
+                    : "Sin operaciones"
+                }
+              />
+              <TesterStat
+                label="Factor beneficio"
+                value={
+                  stats.profitFactor == null
+                    ? "—"
+                    : Number.isFinite(stats.profitFactor)
+                      ? stats.profitFactor.toFixed(2)
+                      : "∞"
+                }
+              />
+              <TesterStat
+                label="Máx. caída"
+                value={`${stats.maxDrawdownPercent.toFixed(2)}% (${money(stats.maxDrawdown)})`}
+              />
+              <TesterStat
+                label="Sharpe"
+                value={stats.sharpe != null ? stats.sharpe.toFixed(2) : "—"}
+              />
+              <TesterStat label="Exposición" value={`${stats.exposure.toFixed(0)}%`} />
+              <TesterStat label="Comisiones" value={money(stats.fees)} />
+              <TesterStat label="Buy & hold" value={pct(stats.buyHoldPercent)} />
+              <TesterStat
+                label="Largos / cortos"
+                value={`${money(stats.longNet)} (${stats.longTrades}) / ${money(stats.shortNet)} (${stats.shortTrades})`}
+              />
+              <TesterStat
+                label="Capital final"
+                value={money(stats.finalEquity)}
+              />
+            </dl>
+            {curve ? (
+              <div>
+                <p className="mb-1 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-dim">
+                  Curva de capital
+                </p>
+                <svg viewBox="0 0 260 52" className="h-[52px] w-full" preserveAspectRatio="none">
+                  {baselineY != null ? (
+                    <line
+                      x1="0"
+                      x2="260"
+                      y1={baselineY}
+                      y2={baselineY}
+                      stroke="rgba(148,163,184,0.35)"
+                      strokeDasharray="3 3"
+                      strokeWidth="1"
+                    />
+                  ) : null}
+                  <polyline
+                    points={curve}
+                    fill="none"
+                    stroke={stats.netProfit >= 0 ? "#22C55E" : "#EF4444"}
+                    strokeWidth="1.6"
+                    vectorEffect="non-scaling-stroke"
+                  />
+                </svg>
+              </div>
+            ) : null}
+          </div>
+          <div className="min-w-0">
+            <p className="mb-1 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-dim">
+              Operaciones
+            </p>
+            <div className="max-h-[150px] overflow-y-auto rounded-[8px] border border-line bg-panel-2/40">
+              {tradeCount === 0 && !openPosition ? (
+                <p className="px-3 py-3 text-[10.5px] text-muted">
+                  La estrategia no ha cerrado operaciones en estas velas.
+                </p>
+              ) : (
+                <table className="w-full border-collapse text-left text-[10px]">
+                  <thead className="sticky top-0 bg-panel text-[9px] uppercase tracking-[0.08em] text-dim">
+                    <tr>
+                      <th className="px-2 py-1 font-medium">#</th>
+                      <th className="px-2 py-1 font-medium">Lado</th>
+                      <th className="px-2 py-1 font-medium">Entrada</th>
+                      <th className="px-2 py-1 font-medium">Salida</th>
+                      <th className="px-2 py-1 text-right font-medium">P&amp;L</th>
+                      <th className="px-2 py-1 text-right font-medium">%</th>
+                      <th className="px-2 py-1 font-medium">Motivo</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {openPosition ? (
+                      <tr className="border-t border-line/70 text-muted">
+                        <td className="px-2 py-1">…</td>
+                        <td className="px-2 py-1">{openPosition.qty > 0 ? "Largo" : "Corto"}</td>
+                        <td className="num px-2 py-1">
+                          {formatPrice(openPosition.avgPrice)} · {Math.abs(openPosition.qty).toFixed(4)} u.
+                        </td>
+                        <td className="px-2 py-1">abierta</td>
+                        <td
+                          className={cn(
+                            "num px-2 py-1 text-right",
+                            openPosition.unrealized >= 0 ? "text-up" : "text-down",
+                          )}
+                        >
+                          {money(openPosition.unrealized)}
+                        </td>
+                        <td className="px-2 py-1" />
+                        <td className="px-2 py-1">en curso</td>
+                      </tr>
+                    ) : null}
+                    {recentTrades.map((trade, index) => (
+                      <tr key={`${trade.index}-${trade.exitIndex}-${index}`} className="border-t border-line/70">
+                        <td className="num px-2 py-1 text-dim">{tradeCount - index}</td>
+                        <td className="px-2 py-1">{trade.side === "long" ? "Largo" : "Corto"}</td>
+                        <td className="num px-2 py-1">{formatPrice(trade.entryPrice)}</td>
+                        <td className="num px-2 py-1">{formatPrice(trade.exitPrice)}</td>
+                        <td
+                          className={cn(
+                            "num px-2 py-1 text-right",
+                            trade.pnl >= 0 ? "text-up" : "text-down",
+                          )}
+                        >
+                          {money(trade.pnl)}
+                        </td>
+                        <td className="num px-2 py-1 text-right">
+                          {trade.pnlPercent >= 0 ? "+" : ""}
+                          {trade.pnlPercent.toFixed(2)}%
+                        </td>
+                        <td className="px-2 py-1 text-muted">{trade.exitReason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            <p className="mt-1 text-[9.5px] leading-relaxed text-dim">
+              Capital inicial {money(config.initialCapital)} · comisión {config.commissionPercent}% ·
+              deslizamiento {config.slippageBps} pb · llenado en la apertura siguiente a la señal
+              {config.processOrdersOnClose ? " (o al cierre con processOrdersOnClose)" : ""}.
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+function TesterStat({ label, value, tone }: { label: string; value: string; tone?: string }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-[9.5px] uppercase tracking-[0.08em] text-dim">{label}</dt>
+      <dd className={cn("num truncate text-[11px] text-fg/90", tone)}>{value}</dd>
+    </div>
+  );
+}
+
+interface ScriptSettingsPanelProps {
+  script: ScriptConfig;
+  meta: WrunMeta | null;
+  view?: ScriptView;
+  onBack: () => void;
+  onParam: (name: string, value: number | boolean) => void;
+  onPlotStyle: (outputName: string, patch: { color?: string; visible?: boolean }) => void;
+  onReset: () => void;
+  onEdit: () => void;
+}
+
+function lastPlotValue(values: Array<number | null>): number | null {
+  for (let index = values.length - 1; index >= 0; index -= 1) {
+    const value = values[index];
+    if (value != null) return value;
+  }
+  return null;
+}
+
+function ScriptSettingsPanel({
+  script,
+  meta,
+  view,
+  onBack,
+  onParam,
+  onPlotStyle,
+  onReset,
+  onEdit,
+}: ScriptSettingsPanelProps) {
+  if (!meta) {
+    return (
+      <div className="space-y-3 px-5 py-4">
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={onBack}>
+            <ChevronLeft className="h-3.5 w-3.5" />
+            Volver
+          </Button>
+          <p className="truncate text-[12.5px] font-medium text-fg">{script.name}</p>
+        </div>
+        <p className="text-[11px] leading-relaxed text-muted">
+          Este script no declara ajustes con <span className="num text-fg/80">param(...)</span> ni
+          salidas con <span className="num text-fg/80">output(...)</span> (puede ser un script del
+          mini-lenguaje anterior). Edítalo para añadirlos.
+        </p>
+        <Button variant="default" size="sm" onClick={onEdit}>
+          <Pencil className="h-3.5 w-3.5" />
+          Editar código
+        </Button>
+      </div>
+    );
+  }
+  const hasOverrides =
+    Boolean(script.params && Object.keys(script.params).length > 0) ||
+    Boolean(script.plotStyles && Object.keys(script.plotStyles).length > 0);
+  const formatNumber = (value: number): string =>
+    value.toLocaleString("en-US", { maximumFractionDigits: 4 });
+
+  return (
+    <div className="space-y-4 px-5 py-3.5">
+      <div className="flex items-center gap-2">
+        <Button variant="ghost" size="sm" onClick={onBack}>
+          <ChevronLeft className="h-3.5 w-3.5" />
+          Volver
+        </Button>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-[12.5px] font-medium text-fg">{script.name}</p>
+          <p className="truncate text-[10px] text-muted">
+            {meta.strategy
+              ? `Estrategia · capital ${meta.strategy.initialCapital} ${meta.strategy.currency} · comisión ${meta.strategy.commissionPercent}%`
+              : `${meta.outputs.length} ${meta.outputs.length === 1 ? "salida" : "salidas"} · ${meta.params.length} ${meta.params.length === 1 ? "parámetro" : "parámetros"}`}
+          </p>
+        </div>
+        <Button variant="ghost" size="sm" onClick={onEdit}>
+          <Pencil className="h-3.5 w-3.5" />
+          Editar código
+        </Button>
+      </div>
+
+      {view?.error ? (
+        <p className="rounded-[9px] border border-down/35 bg-down/10 px-3 py-2 text-[10.5px] text-down">
+          {view.error}
+        </p>
+      ) : null}
+
+      {meta.strategy ? (
+        <section>
+          <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+            Estrategia
+          </p>
+          <div className="flex flex-wrap gap-1.5 text-[10px]">
+            <Badge variant="neutral">
+              Tamaño:{" "}
+              {meta.strategy.qtyType === "fixed"
+                ? `${meta.strategy.qtyValue} unidades`
+                : meta.strategy.qtyType === "cash"
+                  ? `${meta.strategy.qtyValue} ${meta.strategy.currency}`
+                  : `${meta.strategy.qtyValue}% del capital`}
+            </Badge>
+            <Badge variant="neutral">Deslizamiento: {meta.strategy.slippageBps} pb</Badge>
+            <Badge variant="neutral">
+              Entradas:{" "}
+              {meta.strategy.allowEntryIn === "both"
+                ? "largos y cortos"
+                : meta.strategy.allowEntryIn === "long"
+                  ? "solo largos"
+                  : "solo cortos"}
+            </Badge>
+            {meta.strategy.maxDrawdownPercent > 0 ? (
+              <Badge variant="neutral">Stop por caída: {meta.strategy.maxDrawdownPercent}%</Badge>
+            ) : null}
+            {meta.strategy.processOrdersOnClose ? (
+              <Badge variant="neutral">Órdenes al cierre</Badge>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+
+      <section>
+        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+          Parámetros
+        </p>
+        {meta.params.length === 0 ? (
+          <p className="text-[10.5px] text-muted">Este script no tiene parámetros editables.</p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            {meta.params.map((param) => {
+              const label = param.label ?? param.name;
+              const raw = script.params?.[param.name];
+              if (param.kind === "bool") {
+                const checked =
+                  typeof raw === "boolean" ? raw : param.default === true || param.default === 1;
+                return (
+                  <label
+                    key={param.name}
+                    className="flex items-center justify-between gap-2 rounded-[9px] border border-line bg-panel-2/40 px-2.5 py-1.5"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[11px] text-fg/90">{label}</span>
+                      {param.description ? (
+                        <span className="block truncate text-[9.5px] text-muted">
+                          {param.description}
+                        </span>
+                      ) : null}
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(event) => onParam(param.name, event.target.checked)}
+                      className="h-3.5 w-3.5 shrink-0 accent-[#22d3ee]"
+                    />
+                  </label>
+                );
+              }
+              if (param.kind === "choice") {
+                const choices = param.choices ?? [];
+                const fallback =
+                  typeof param.default === "number" ? Math.round(param.default) : 0;
+                const selected =
+                  typeof raw === "number" ? Math.round(raw) : fallback;
+                return (
+                  <label
+                    key={param.name}
+                    className="flex items-center justify-between gap-2 rounded-[9px] border border-line bg-panel-2/40 px-2.5 py-1.5"
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-[11px] text-fg/90">{label}</span>
+                      {param.description ? (
+                        <span className="block truncate text-[9.5px] text-muted">
+                          {param.description}
+                        </span>
+                      ) : null}
+                    </span>
+                    <select
+                      value={String(Math.min(Math.max(selected, 0), Math.max(choices.length - 1, 0)))}
+                      onChange={(event) => onParam(param.name, Number(event.target.value))}
+                      className="h-7 shrink-0 rounded-[7px] border border-line bg-panel px-1.5 text-[11px] text-fg outline-none focus:border-brand/50"
+                    >
+                      {choices.map((choice, choiceIndex) => (
+                        <option key={`${choice}-${choiceIndex}`} value={choiceIndex}>
+                          {choice}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                );
+              }
+              const fallback =
+                typeof param.default === "number" ? param.default : 0;
+              const numeric = typeof raw === "number" ? raw : fallback;
+              const step = param.kind === "int" ? 1 : "any";
+              return (
+                <label
+                  key={param.name}
+                  className="flex items-center justify-between gap-2 rounded-[9px] border border-line bg-panel-2/40 px-2.5 py-1.5"
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-[11px] text-fg/90">{label}</span>
+                    {param.description ? (
+                      <span className="block truncate text-[9.5px] text-muted">
+                        {param.description}
+                      </span>
+                    ) : null}
+                  </span>
+                  <Input
+                    type="number"
+                    value={Number.isFinite(numeric) ? numeric : 0}
+                    step={step}
+                    min={param.min}
+                    max={param.max}
+                    onChange={(event) => {
+                      const parsed = Number(event.target.value);
+                      if (!Number.isFinite(parsed)) return;
+                      let next = param.kind === "int" ? Math.round(parsed) : parsed;
+                      if (param.min != null && next < param.min) next = param.min;
+                      if (param.max != null && next > param.max) next = param.max;
+                      onParam(param.name, next);
+                    }}
+                    className="h-7 w-24 shrink-0 text-right text-[11px]"
+                  />
+                </label>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <section>
+        <p className="mb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted">
+          Salidas
+        </p>
+        {meta.outputs.length === 0 ? (
+          <p className="text-[10.5px] text-muted">
+            Esta estrategia no dibuja salidas; sus operaciones aparecen en el gráfico y en el
+            testador.
+          </p>
+        ) : (
+          <div className="overflow-hidden rounded-[9px] border border-line">
+            {meta.outputs.map((output, outputIndex) => {
+              const style = script.plotStyles?.[output.name];
+              const plot = view?.plots.find((item) => item.name === output.name);
+              const declaredColor = output.color ?? "#22D3EE";
+              const color = (style?.color ?? declaredColor).toUpperCase();
+              const dataOnly = output.plotStyle === "none";
+              const visible = !dataOnly && style?.visible !== false;
+              const last = plot ? lastPlotValue(plot.values) : null;
+              return (
+                <div
+                  key={output.name}
+                  className={cn(
+                    "flex items-center gap-2 px-2.5 py-1.5",
+                    outputIndex > 0 && "border-t border-line/70",
+                  )}
+                >
+                  <label
+                    className="relative h-5 w-5 shrink-0 cursor-pointer overflow-hidden rounded-[5px] border border-line"
+                    style={{ backgroundColor: color }}
+                    title="Color de la línea"
+                  >
+                    <input
+                      type="color"
+                      value={color}
+                      disabled={dataOnly}
+                      onChange={(event) =>
+                        onPlotStyle(output.name, { color: event.target.value.toUpperCase() })
+                      }
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0 disabled:cursor-not-allowed"
+                      aria-label={`Color de ${output.title}`}
+                    />
+                  </label>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-[11px] text-fg/90">{output.title}</p>
+                    <p className="truncate text-[9.5px] text-muted">
+                      {output.overlay ? "Sobre el precio" : "Panel inferior"} ·{" "}
+                      {output.plotStyle === "histogram"
+                        ? "histograma"
+                        : output.plotStyle === "line"
+                          ? "línea"
+                          : output.plotStyle}
+                      {output.width ? ` · grosor ${output.width}` : ""} ·{" "}
+                      <span className="num">
+                        {last != null ? formatNumber(last) : "sin dato"}
+                      </span>
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onPlotStyle(output.name, { visible: !visible })}
+                    disabled={dataOnly}
+                    title={
+                      dataOnly
+                        ? "Salida solo de datos (output(..., none))"
+                        : visible
+                          ? "Ocultar del gráfico"
+                          : "Mostrar en el gráfico"
+                    }
+                    aria-label={visible ? "Ocultar del gráfico" : "Mostrar en el gráfico"}
+                    className={cn(ICON_BUTTON, "disabled:cursor-not-allowed disabled:opacity-40")}
+                  >
+                    {visible ? (
+                      <Eye className="h-3.5 w-3.5" />
+                    ) : (
+                      <EyeOff className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      <div className="flex justify-end gap-2">
+        {hasOverrides ? (
+          <Button variant="ghost" size="sm" onClick={onReset}>
+            <RefreshCw className="h-3.5 w-3.5" />
+            Restablecer ajustes
+          </Button>
+        ) : null}
+        <Button variant="default" size="sm" onClick={onBack}>
+          Listo
+        </Button>
+      </div>
+    </div>
+  );
 }

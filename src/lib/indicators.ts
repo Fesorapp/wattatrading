@@ -23,6 +23,8 @@ export interface LineSpec {
   pane: "main" | "pane";
   format: "price" | "plain";
   digits?: number;
+  /** Grosor de la línea (1 a 4). */
+  width?: number;
   priceLines?: PriceLineSpec[];
 }
 
@@ -534,6 +536,44 @@ export function sanitizeScripts(value: unknown): ScriptConfig[] {
       typeof item.catalogId === "string" && item.catalogId.trim()
         ? item.catalogId.trim().slice(0, 60)
         : undefined;
+    const params: Record<string, number | boolean> = {};
+    if (item.params && typeof item.params === "object" && !Array.isArray(item.params)) {
+      let count = 0;
+      for (const [key, rawValue] of Object.entries(item.params)) {
+        if (count >= 32) break;
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+        if (typeof rawValue === "number" && Number.isFinite(rawValue)) {
+          params[key] = rawValue;
+          count += 1;
+        } else if (typeof rawValue === "boolean") {
+          params[key] = rawValue;
+          count += 1;
+        }
+      }
+    }
+    const plotStyles: Record<string, { color?: string; visible?: boolean }> = {};
+    if (
+      item.plotStyles &&
+      typeof item.plotStyles === "object" &&
+      !Array.isArray(item.plotStyles)
+    ) {
+      let count = 0;
+      for (const [key, rawStyle] of Object.entries(item.plotStyles)) {
+        if (count >= 16) break;
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+        if (!rawStyle || typeof rawStyle !== "object") continue;
+        const style = rawStyle as { color?: unknown; visible?: unknown };
+        const entry: { color?: string; visible?: boolean } = {};
+        if (typeof style.color === "string" && /^#[0-9a-fA-F]{6}$/.test(style.color)) {
+          entry.color = style.color.toUpperCase();
+        }
+        if (typeof style.visible === "boolean") entry.visible = style.visible;
+        if (entry.color || entry.visible !== undefined) {
+          plotStyles[key] = entry;
+          count += 1;
+        }
+      }
+    }
     out.push({
       id,
       name,
@@ -541,6 +581,8 @@ export function sanitizeScripts(value: unknown): ScriptConfig[] {
       enabled: item.enabled !== false,
       ...(catalogId ? { catalogId } : {}),
       ...(origin ? { origin } : {}),
+      ...(Object.keys(params).length > 0 ? { params } : {}),
+      ...(Object.keys(plotStyles).length > 0 ? { plotStyles } : {}),
     });
   });
   return out;

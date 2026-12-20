@@ -39,7 +39,10 @@ flowchart LR
 | `lib/live.ts` | `applyLiveTick`: aplica un tick a la última vela o abre una nueva según el periodo. |
 | `lib/chartTime.ts` | Conversión de tiempos, etiquetas y `prepareBars` (ordena y limpia velas). |
 | `lib/indicators.ts` | Matemática de series (SMA, EMA, RSI, desviación, máximos/mínimos), indicadores integrados, `INDICATOR_META` y `computeMetrics`. |
-| `lib/script.ts` | Tokenizador, analizador y evaluador del mini-lenguaje de scripts (sin `eval`), con sintaxis estilo Pine (`ta.*`, `math.*`, comparaciones, lógica, ternario, `crossover`, `plot` con `title`/`color`). |
+| `lib/script.ts` | Tokenizador, analizador y evaluador del mini-lenguaje antiguo de scripts (sin `eval`); se conserva por compatibilidad. |
+| `lib/wrun/source.ts`, `compiler.ts`, `runtime.ts` | Scripts wrun-ts: declaraciones `param`/`output`/`strategy`, compilación AssemblyScript→WebAssembly en el navegador, ejecución vela a vela. |
+| `lib/wrun/kit.ts`, `strategy.ts` | Kit TA y espacio `strategy`/`bar`; bróker y testador (órdenes, comisiones, trailing, métricas). |
+| `lib/wrun/pine.ts`, `catalog.ts`, `useScriptResults.ts` | Conversor de Pine open source, biblioteca de indicadores/estrategias y hook de compilación/ejecución en React. |
 | `lib/drawings.ts` | Tipos, colores, niveles de Fibonacci y saneado de dibujos. |
 | `lib/drawingsPrimitive.ts` | Primitiva de Lightweight Charts que dibuja y detecta clics sobre los dibujos. |
 | `lib/format.ts` | Formato de precios, porcentajes, volumen y números. |
@@ -59,14 +62,14 @@ flowchart LR
 - `workspace` es opcional: la vista principal lo omite y el visor lo aporta con herramienta activa, dibujos, indicadores, scripts y callbacks.
 - **Dibujos:** los puntos se guardan como `{ time, price }`; al pintar se traducen a píxeles con `timeScale().logicalToCoordinate` y `series.priceToCoordinate`, por lo que siguen al activo al hacer zoom, desplazar o cambiar de rango. Los clics se convierten a la vela más cercana y a precio con `coordinateToLogical` / `coordinateToPrice`. El borrador se dibuja con trazo discontinuo.
 - **Indicadores:** los superpuestos van al panel 0; los osciladores (`pane: true`) crean paneles nuevos con `chart.addPane()` y altura fija. Las líneas de precio (RSI 70/50/30, cero del MACD) se añaden con `createPriceLine`.
-- **Scripts:** `runScript` devuelve series que se pintan como líneas en el panel 0 con la paleta `SCRIPT_COLORS`; los errores se muestran en el panel lateral, no rompen el gráfico.
+- **Scripts:** el visor aporta `scriptResults` ya compilados y ejecutados por `useScriptResults`. Las salidas `overlay` van al panel 0; cada script con salidas `lower` abre su propio panel; los estilos `histogram` usan `HistogramSeries`. Las estrategias dibujan marcadores de compra/venta agrupados por vela con `createSeriesMarkers`. Los errores se muestran en la lista y el panel lateral, sin romper el gráfico.
 - **Tick en vivo:** actualiza la serie con `series.update`, mantiene `barsRef`/`barIndexRef` al día y emite la información de hover para la leyenda y las métricas.
 
 ### Visor (`ChartViewer`)
 
 - **Clave de dibujos:** `${symbol}|${interval}` con el intervalo con el que se cargaron las velas. Cambiar de intervalo cambia de conjunto de dibujos.
 - **Deshacer/rehacer:** pilas de hasta 24 instantáneas de `Drawing[]`; se limpian al cambiar de clave de dibujos. Atajos: `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` o `Ctrl+Y`; `Esc` vuelve a la herramienta de cursor.
-- **Indicadores y scripts:** son globales (no por activo) y se guardan en `settings.indicators` y `settings.scripts`. El diálogo tiene pestañas «Indicadores» (activos con parámetros + catálogo) y «Scripts» (editor, validación con `runScript` sobre las velas actuales y lista).
+- **Indicadores y scripts:** son globales (no por activo) y se guardan en `settings.indicators` y `settings.scripts` (los scripts wrun-ts añaden `catalogId`, `origin`, `params` y `plotStyles`). El diálogo tiene pestañas «Indicadores» (activos con parámetros + catálogo) y «Scripts» (editor wrun-ts o Pine, ajustes por script, lista y biblioteca con buscador/categorías); la validación compila y ejecuta sobre las velas actuales. El **Testador** (`StrategyTesterPanel`) se muestra bajo el gráfico cuando hay una estrategia activa.
 - **Métricas:** `computeMetrics(bars, interval)` calcula resumen del periodo; se muestran en el panel lateral y en la leyenda se ve el OHLC de la vela bajo el cursor (o de la última vela en vivo).
 
 ### Proveedor demo
