@@ -4,12 +4,22 @@ import type { AssetCategory, ExchangeId } from "@/lib/catalog";
 import type {
   AppInfo,
   AppStateData,
+  CalendarEvent,
   ChartResponse,
+  ExportResult,
+  Financials,
   FredPoint,
+  Fundamentals,
+  MarketMovers,
+  NewsItem,
+  OptionsSnapshot,
   Quote,
   SaveInfo,
+  ScreenerRow,
   SearchResult,
   SparkSeries,
+  WebhookInput,
+  WebhookResult,
 } from "@/lib/types";
 
 type BackendMode = "unknown" | "tauri" | "demo";
@@ -95,5 +105,35 @@ export const api = {
   },
   appInfo(): Promise<AppInfo> {
     return call<AppInfo>("app_info");
+  },
+  fetchFundamentals(symbol: string): Promise<Fundamentals> {
+    return call<Fundamentals>("fetch_fundamentals", { symbol });
+  },
+  fetchFinancials(symbol: string): Promise<Financials> {
+    return call<Financials>("fetch_financials", { symbol });
+  },
+  fetchNews(symbols: string[]): Promise<NewsItem[]> {
+    return call<NewsItem[]>("fetch_news", { symbols });
+  },
+  fetchCalendar(symbols: string[]): Promise<CalendarEvent[]> {
+    return call<CalendarEvent[]>("fetch_calendar", { symbols });
+  },
+  fetchOptions(symbol: string, expiration?: number | null): Promise<OptionsSnapshot> {
+    return call<OptionsSnapshot>("fetch_options", {
+      symbol,
+      expiration: expiration ?? null,
+    });
+  },
+  fetchScreener(symbols: string[]): Promise<ScreenerRow[]> {
+    return call<ScreenerRow[]>("fetch_screener", { symbols });
+  },
+  fetchMarketMovers(): Promise<MarketMovers> {
+    return call<MarketMovers>("fetch_market_movers");
+  },
+  sendWebhook(input: WebhookInput): Promise<WebhookResult> {
+    return call<WebhookResult>("send_webhook", { ...input });
+  },
+  saveExport(fileName: string, content: string): Promise<ExportResult> {
+    return call<ExportResult>("save_export", { fileName, content });
   },
 };

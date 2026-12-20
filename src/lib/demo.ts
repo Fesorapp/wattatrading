@@ -19,14 +19,28 @@ import {
 import { rangeDef } from "@/lib/market";
 import type {
   AppStateData,
+  CalendarEvent,
   Candle,
+  ChartEvent,
   ChartResponse,
+  ExportResult,
+  FinancialPeriod,
+  Financials,
+  Fundamentals,
   IntervalKey,
+  MarketMovers,
+  MoverRow,
+  NewsItem,
+  OptionQuote,
+  OptionsSnapshot,
   Quote,
   RangeKey,
   SaveInfo,
+  ScreenerRow,
   SearchResult,
+  SectorRow,
   SparkSeries,
+  WebhookResult,
 } from "@/lib/types";
 
 interface DemoAsset {
@@ -320,6 +334,24 @@ function demoChart(
   last.high = Math.max(last.high, target, last.open);
   last.low = Math.min(last.low, target, last.open);
 
+  const dailyLike = step >= 86_400;
+  const events: ChartEvent[] = [];
+  if (dailyLike && bars >= 20) {
+    const addEvent = (type: ChartEvent["type"], label: string, index: number, value?: number) => {
+      const bar = candles[Math.max(0, Math.min(candles.length - 1, index))];
+      events.push({ time: bar.time, type, label, value: value ?? null });
+    };
+    addEvent("earnings", "Resultados", Math.floor(bars * 0.24));
+    addEvent("dividend", `Dividendo ${(target * 0.002).toFixed(2)} $`, Math.floor(bars * 0.48), target * 0.002);
+    addEvent("earnings", "Resultados", Math.floor(bars * 0.72));
+    addEvent("dividend", `Dividendo ${(target * 0.0022).toFixed(2)} $`, Math.floor(bars * 0.9), target * 0.0022);
+  }
+  const adjClose = candles.map((candle, index) =>
+    index === candles.length - 1
+      ? candle.close
+      : candle.close * (0.97 + (0.03 * index) / Math.max(1, candles.length - 1)),
+  );
+
   return {
     symbol,
     name: asset.name,
@@ -339,6 +371,10 @@ function demoChart(
     candles,
     cache: "demo",
     age: 0,
+    events,
+    adjClose,
+    fiftyDayAverage: target * 0.985,
+    twoHundredDayAverage: target * 0.94,
   };
 }
 
@@ -443,6 +479,471 @@ function saveDemoState(state: AppStateData): SaveInfo {
   };
 }
 
+/* ------------------------------------------------------------------ */
+/* Datos demo para los módulos de investigación                        */
+/* ------------------------------------------------------------------ */
+
+const SECTOR_DEFS: Array<{ symbol: string; name: string }> = [
+  { symbol: "XLK", name: "Tecnología" },
+  { symbol: "XLF", name: "Financiero" },
+  { symbol: "XLV", name: "Salud" },
+  { symbol: "XLY", name: "Consumo discrecional" },
+  { symbol: "XLP", name: "Consumo básico" },
+  { symbol: "XLE", name: "Energía" },
+  { symbol: "XLI", name: "Industrial" },
+  { symbol: "XLB", name: "Materiales" },
+  { symbol: "XLRE", name: "Inmobiliario" },
+  { symbol: "XLU", name: "Servicios públicos" },
+  { symbol: "XLC", name: "Comunicaciones" },
+];
+
+const INDUSTRY_NAMES = [
+  "Software",
+  "Semiconductores",
+  "Servicios financieros",
+  "Salud y farmacia",
+  "Comercio electrónico",
+  "Energía renovable",
+  "Automatización industrial",
+  "Medios y entretenimiento",
+];
+
+const DAY_MS = 86_400_000;
+
+function seededRandom(symbol: string, salt: string): () => number {
+  return mulberry32(hashString(`${salt}|${symbol}`));
+}
+
+function roundTo(value: number, digits = 2): number {
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
+function demoFundamentals(symbol: string): Fundamentals {
+  const quote = demoQuote(symbol);
+  const asset = assetFor(symbol);
+  const rng = seededRandom(symbol, "fund");
+  const now = Date.now();
+  const price = quote.price;
+  const isEquity = asset.type === "EQUITY";
+  const isFund = asset.type === "ETF" || asset.type === "MUTUALFUND";
+  const marketCap = quote.marketCap ?? (isEquity || isFund ? price * (4e8 + rng() * 9e9) : null);
+  const pe = isEquity ? roundTo(11 + rng() * 32) : null;
+  const eps = pe ? roundTo(price / pe) : null;
+  const revenue = isEquity && marketCap ? marketCap * (0.18 + rng() * 0.25) : null;
+  const margin = 0.08 + rng() * 0.28;
+  return {
+    symbol,
+    asOf: now,
+    name: asset.name,
+    sector: isEquity || isFund ? SECTOR_DEFS[Math.floor(rng() * SECTOR_DEFS.length)].name : null,
+    industry: isEquity ? INDUSTRY_NAMES[Math.floor(rng() * INDUSTRY_NAMES.length)] : null,
+    country: isEquity ? "Estados Unidos" : null,
+    employees: isEquity ? Math.round(800 + rng() * 180_000) : null,
+    summary: isEquity
+      ? `${asset.name} opera en el sector de ${SECTOR_DEFS[Math.floor(rng() * SECTOR_DEFS.length)].name.toLowerCase()}. Este resumen es un dato de demostración para el modo navegador.`
+      : null,
+    quoteType: asset.type,
+    currency: quote.currency ?? "USD",
+    exchange: quote.exchange,
+    marketCap,
+    enterpriseValue: marketCap ? marketCap * (1.02 + rng() * 0.18) : null,
+    trailingPE: pe,
+    forwardPE: pe ? roundTo(pe * (0.78 + rng() * 0.16)) : null,
+    pegRatio: pe ? roundTo(0.8 + rng() * 1.8) : null,
+    priceToBook: isEquity ? roundTo(1.2 + rng() * 9) : null,
+    priceToSales: isEquity ? roundTo(1 + rng() * 10) : null,
+    epsTrailing: eps,
+    epsForward: eps ? roundTo(eps * (1.05 + rng() * 0.18)) : null,
+    dividendRate: isEquity || isFund ? roundTo(price * 0.003 + rng()) : null,
+    dividendYield: isEquity || isFund ? roundTo(0.4 + rng() * 3.2) : null,
+    payoutRatio: isEquity ? roundTo(0.12 + rng() * 0.55) : null,
+    exDividendDate: isEquity || isFund ? now + Math.round(6 + rng() * 50) * DAY_MS : null,
+    fiveYearAvgDividendYield: isFund ? roundTo(1.2 + rng() * 1.6) : null,
+    beta: roundTo(0.65 + rng() * 1.1),
+    fiftyTwoWeekHigh: quote.fiftyTwoWeekHigh ?? price * 1.2,
+    fiftyTwoWeekLow: quote.fiftyTwoWeekLow ?? price * 0.75,
+    fiftyDayAverage: price * (0.97 + rng() * 0.05),
+    twoHundredDayAverage: price * (0.9 + rng() * 0.12),
+    sharesOutstanding: marketCap ? Math.round(marketCap / price) : null,
+    floatShares: marketCap ? Math.round((marketCap / price) * (0.7 + rng() * 0.25)) : null,
+    heldPercentInsiders: isEquity ? roundTo(rng() * 12) : null,
+    heldPercentInstitutions: isEquity ? roundTo(45 + rng() * 45) : null,
+    shortPercentOfFloat: isEquity ? roundTo(rng() * 6) : null,
+    shortRatio: isEquity ? roundTo(0.8 + rng() * 5) : null,
+    avgVolume: quote.volume ? Math.round(quote.volume * (0.7 + rng() * 0.8)) : null,
+    volume: quote.volume,
+    revenue,
+    revenueGrowth: isEquity ? roundTo((rng() - 0.3) * 28) : null,
+    grossMargins: isEquity ? roundTo(0.25 + rng() * 0.45) : null,
+    operatingMargins: isEquity ? roundTo(margin) : null,
+    profitMargins: isEquity ? roundTo(margin * (0.65 + rng() * 0.3)) : null,
+    ebitda: revenue ? revenue * (0.12 + rng() * 0.25) : null,
+    returnOnEquity: isEquity ? roundTo(0.04 + rng() * 0.32) : null,
+    returnOnAssets: isEquity ? roundTo(0.02 + rng() * 0.16) : null,
+    totalCash: isEquity && marketCap ? marketCap * (0.03 + rng() * 0.12) : null,
+    totalDebt: isEquity && marketCap ? marketCap * (0.05 + rng() * 0.35) : null,
+    debtToEquity: isEquity ? roundTo(15 + rng() * 140) : null,
+    currentRatio: isEquity ? roundTo(0.9 + rng() * 2.2) : null,
+    quickRatio: isEquity ? roundTo(0.7 + rng() * 1.8) : null,
+    freeCashflow: revenue ? revenue * (0.04 + rng() * 0.16) : null,
+    operatingCashflow: revenue ? revenue * (0.08 + rng() * 0.18) : null,
+    bookValue: isEquity ? roundTo(price * (0.15 + rng() * 0.4)) : null,
+    recommendationKey: isEquity ? ["buy", "hold", "strong_buy", "underperform"][Math.floor(rng() * 4)] : null,
+    recommendationMean: isEquity ? roundTo(1.5 + rng() * 2.2) : null,
+    numberOfAnalystOpinions: isEquity ? Math.round(4 + rng() * 30) : null,
+    targetMean: isEquity ? roundTo(price * (0.95 + rng() * 0.35)) : null,
+    targetHigh: isEquity ? roundTo(price * (1.15 + rng() * 0.35)) : null,
+    targetLow: isEquity ? roundTo(price * (0.72 + rng() * 0.2)) : null,
+    targetMedian: isEquity ? roundTo(price * (1 + rng() * 0.25)) : null,
+    earningsDate: isEquity ? now + Math.round(3 + rng() * 40) * DAY_MS : null,
+    revenueEstimate: revenue ? revenue * (1.02 + rng() * 0.12) : null,
+    earningsEstimate: eps ? eps * (1.03 + rng() * 0.14) : null,
+    netAssets: isFund && marketCap ? marketCap : null,
+    expenseRatio: isFund ? roundTo(0.03 + rng() * 0.6) : null,
+    category: isFund ? "Índice amplio" : null,
+    navPrice: isFund ? price : null,
+    totalHoldings: isFund ? Math.round(50 + rng() * 450) : null,
+  };
+}
+
+function demoFinancials(symbol: string): Financials {
+  const quote = demoQuote(symbol);
+  const rng = seededRandom(symbol, "fin");
+  const baseRevenue = quote.price * (4e7 + rng() * 8e9);
+  const now = new Date();
+  const annual: FinancialPeriod[] = [];
+  for (let i = 0; i < 4; i++) {
+    const year = now.getUTCFullYear() - 4 + i;
+    const growth = 1 + (i - 3) * (0.045 + rng() * 0.03);
+    const revenue = baseRevenue * growth;
+    const netIncome = revenue * (0.08 + rng() * 0.16);
+    annual.push({
+      date: `${year}-12-31`,
+      revenue: roundTo(revenue, 0),
+      netIncome: roundTo(netIncome, 0),
+      eps: roundTo(netIncome / (quote.marketCap && quote.price > 0 ? quote.marketCap / quote.price : 1e8)),
+      grossProfit: roundTo(revenue * (0.32 + rng() * 0.3), 0),
+      operatingIncome: roundTo(revenue * (0.12 + rng() * 0.18), 0),
+      ebitda: roundTo(revenue * (0.17 + rng() * 0.2), 0),
+      freeCashFlow: roundTo(revenue * (0.05 + rng() * 0.14), 0),
+      operatingCashFlow: roundTo(revenue * (0.1 + rng() * 0.15), 0),
+    });
+  }
+  const quarterly: FinancialPeriod[] = [];
+  for (let i = 0; i < 8; i++) {
+    const date = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - (7 - i) * 3, 28));
+    const revenue = (baseRevenue / 4) * (0.88 + i * 0.02 + rng() * 0.05);
+    const netIncome = revenue * (0.07 + rng() * 0.15);
+    quarterly.push({
+      date: date.toISOString().slice(0, 10),
+      revenue: roundTo(revenue, 0),
+      netIncome: roundTo(netIncome, 0),
+      eps: roundTo((netIncome / baseRevenue) * 2.4, 2),
+      grossProfit: roundTo(revenue * (0.3 + rng() * 0.3), 0),
+      operatingIncome: roundTo(revenue * (0.1 + rng() * 0.18), 0),
+      ebitda: roundTo(revenue * (0.16 + rng() * 0.18), 0),
+      freeCashFlow: roundTo(revenue * (0.05 + rng() * 0.12), 0),
+      operatingCashFlow: roundTo(revenue * (0.09 + rng() * 0.14), 0),
+    });
+  }
+  const epsHistory = quarterly.map((period) => ({
+    date: period.date,
+    eps: period.eps ?? 0,
+  }));
+  const earningsSurprises = quarterly.slice(-4).map((period) => {
+    const estimate = (period.eps ?? 0.5) * (0.92 + rng() * 0.1);
+    const actual = period.eps ?? 0.5;
+    return {
+      date: period.date,
+      actual: roundTo(actual),
+      estimate: roundTo(estimate),
+      surprisePct: estimate !== 0 ? roundTo(((actual - estimate) / Math.abs(estimate)) * 100) : 0,
+    };
+  });
+  const total = 24 + Math.floor(rng() * 12);
+  const strongBuy = Math.round(total * 0.3);
+  const buy = Math.round(total * 0.35);
+  const hold = Math.round(total * 0.22);
+  const sell = Math.max(0, total - strongBuy - buy - hold - 1);
+  return {
+    symbol,
+    annual,
+    quarterly,
+    epsHistory,
+    earningsSurprises,
+    recommendations: [
+      { period: "Actual", strongBuy, buy, hold, sell, strongSell: 1 },
+      { period: "Hace 1 mes", strongBuy: strongBuy + 1, buy: buy - 1, hold, sell, strongSell: 1 },
+      { period: "Hace 3 meses", strongBuy, buy, hold: hold + 1, sell: Math.max(0, sell - 1), strongSell: 1 },
+    ],
+    targets: {
+      current: quote.price,
+      low: quote.price * 0.8,
+      median: quote.price * 1.08,
+      high: quote.price * 1.3,
+    },
+  };
+}
+
+function demoNews(symbols: string[]): NewsItem[] {
+  const targets = symbols.length > 0 ? symbols : ["SPY"];
+  const now = Date.now();
+  const templates = [
+    "Lo que el mercado espera de sus próximos resultados",
+    "Analistas ajustan su precio objetivo",
+    "Claves del movimiento reciente y niveles a vigilar",
+    "Nuevos datos del sector y su impacto en la acción",
+    "Resumen de la sesión: volumen y flujo de opciones",
+    "Guía para inversores: qué mirar esta semana",
+  ];
+  const publishers = ["Reuters", "Bloomberg", "MarketWatch", "Yahoo Finance", "Barron's"];
+  const items: NewsItem[] = [];
+  for (const symbol of targets.slice(0, 8)) {
+    const rng = seededRandom(symbol, "news");
+    for (let i = 0; i < 3; i++) {
+      const title = templates[Math.floor(rng() * templates.length)];
+      items.push({
+        id: `news_${symbol}_${i}`,
+        title: `${prettySymbol(symbol)} · ${title}`,
+        publisher: publishers[Math.floor(rng() * publishers.length)],
+        link: `https://finance.yahoo.com/quote/${encodeURIComponent(symbol)}/news`,
+        publishedAt: now - (i * 4 + 1 + Math.floor(rng() * 3)) * 3_600_000,
+        symbols: [symbol],
+        thumbnail: null,
+      });
+    }
+  }
+  return items.sort((a, b) => b.publishedAt - a.publishedAt).slice(0, 80);
+}
+
+function demoCalendar(symbols: string[]): CalendarEvent[] {
+  const targets = symbols.length > 0 ? symbols : ["SPY"];
+  const now = Date.now();
+  const events: CalendarEvent[] = [];
+  for (const symbol of targets.slice(0, 40)) {
+    const asset = assetFor(symbol);
+    const rng = seededRandom(symbol, "cal");
+    const name = asset.name;
+    if (asset.type === "EQUITY") {
+      const date = now + Math.round(1 + rng() * 38) * DAY_MS;
+      events.push({
+        id: `cal_earn_${symbol}`,
+        symbol,
+        name,
+        type: "earnings",
+        date,
+        time: rng() > 0.5 ? "post" : "pre",
+        estimate: roundTo(0.8 + rng() * 4),
+        detail: "Resultados trimestrales",
+      });
+      if (rng() > 0.35) {
+        const exDate = now + Math.round(2 + rng() * 40) * DAY_MS;
+        const amount = roundTo(0.2 + rng() * 1.8);
+        events.push({
+          id: `cal_exdiv_${symbol}`,
+          symbol,
+          name,
+          type: "ex_dividend",
+          date: exDate,
+          amount,
+          detail: "Fecha ex-dividendo",
+        });
+        events.push({
+          id: `cal_div_${symbol}`,
+          symbol,
+          name,
+          type: "dividend",
+          date: exDate + 14 * DAY_MS,
+          amount,
+          detail: "Pago de dividendo",
+        });
+      }
+    }
+  }
+  return events.sort((a, b) => a.date - b.date);
+}
+
+function normCdf(x: number): number {
+  const t = 1 / (1 + 0.2316419 * Math.abs(x));
+  const density = 0.3989423 * Math.exp((-x * x) / 2);
+  const tail =
+    density * t * (0.3193815 + t * (-0.3565638 + t * (1.781478 + t * (-1.821256 + t * 1.330274))));
+  return x > 0 ? 1 - tail : tail;
+}
+
+function blackScholes(
+  spot: number,
+  strike: number,
+  years: number,
+  vol: number,
+  rate: number,
+  isCall: boolean,
+): number {
+  if (years <= 0 || spot <= 0 || strike <= 0) {
+    return Math.max(0, isCall ? spot - strike : strike - spot);
+  }
+  const root = vol * Math.sqrt(years);
+  const d1 = (Math.log(spot / strike) + (rate + (vol * vol) / 2) * years) / root;
+  const d2 = d1 - root;
+  return isCall
+    ? spot * normCdf(d1) - strike * Math.exp(-rate * years) * normCdf(d2)
+    : strike * Math.exp(-rate * years) * normCdf(-d2) - spot * normCdf(-d1);
+}
+
+function nextFridays(now: number, count: number): number[] {
+  const out: number[] = [];
+  const cursor = new Date(now);
+  cursor.setUTCHours(20, 0, 0, 0);
+  while (out.length < count) {
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    if (cursor.getUTCDay() === 5) out.push(cursor.getTime());
+  }
+  return out;
+}
+
+function demoOptions(symbol: string, expiration: number | null): OptionsSnapshot {
+  const quote = demoQuote(symbol);
+  const now = Date.now();
+  const expirations = nextFridays(now, 4);
+  const chosen =
+    expiration && expirations.includes(expiration) ? expiration : expirations[0];
+  const rng = seededRandom(`${symbol}|${chosen}`, "opt");
+  const spot = quote.price;
+  const step =
+    spot > 1000 ? 50 : spot > 250 ? 10 : spot > 100 ? 5 : spot > 25 ? 2.5 : spot > 5 ? 1 : 0.25;
+  const atm = Math.round(spot / step) * step;
+  const years = Math.max(1 / 365, (chosen - now) / (365 * DAY_MS));
+  const calls: OptionQuote[] = [];
+  const puts: OptionQuote[] = [];
+  for (let offset = -10; offset <= 10; offset++) {
+    const strike = Math.max(step, roundTo(atm + offset * step, 2));
+    const moneyness = Math.log(strike / spot);
+    const ivCall = Math.max(0.08, 0.24 + moneyness * 0.25 + (rng() - 0.5) * 0.03);
+    const ivPut = Math.max(0.08, 0.26 - moneyness * 0.3 + (rng() - 0.5) * 0.03);
+    const callMid = Math.max(0.01, blackScholes(spot, strike, years, ivCall, 0.04, true));
+    const putMid = Math.max(0.01, blackScholes(spot, strike, years, ivPut, 0.04, false));
+    const spread = Math.max(0.02, callMid * 0.04);
+    const putSpread = Math.max(0.02, putMid * 0.04);
+    calls.push({
+      contractSymbol: `${symbol}${chosen}${strike}C`,
+      strike,
+      lastPrice: roundTo(callMid),
+      bid: roundTo(Math.max(0.01, callMid - spread / 2)),
+      ask: roundTo(callMid + spread / 2),
+      change: roundTo((rng() - 0.5) * callMid * 0.3),
+      percentChange: roundTo((rng() - 0.5) * 30),
+      volume: Math.round(rng() * 2500),
+      openInterest: Math.round(100 + rng() * 6000),
+      impliedVolatility: roundTo(ivCall),
+      inTheMoney: strike < spot,
+    });
+    puts.push({
+      contractSymbol: `${symbol}${chosen}${strike}P`,
+      strike,
+      lastPrice: roundTo(putMid),
+      bid: roundTo(Math.max(0.01, putMid - putSpread / 2)),
+      ask: roundTo(putMid + putSpread / 2),
+      change: roundTo((rng() - 0.5) * putMid * 0.3),
+      percentChange: roundTo((rng() - 0.5) * 30),
+      volume: Math.round(rng() * 2500),
+      openInterest: Math.round(100 + rng() * 6000),
+      impliedVolatility: roundTo(ivPut),
+      inTheMoney: strike > spot,
+    });
+  }
+  return {
+    symbol,
+    underlyingPrice: spot,
+    expirations,
+    expiration: chosen,
+    calls,
+    puts,
+    fetchedAt: now,
+  };
+}
+
+function demoScreener(symbols: string[]): ScreenerRow[] {
+  const now = Date.now();
+  return symbols.map((symbol) => {
+    const quote = demoQuote(symbol, now);
+    const asset = assetFor(symbol);
+    const rng = seededRandom(symbol, "screen");
+    const price = quote.price;
+    const perf1m = roundTo((rng() - 0.42) * 16);
+    const perf1w = roundTo(perf1m * 0.3 + (rng() - 0.5) * 4);
+    const perf1y = roundTo((rng() - 0.3) * 55);
+    const perfYtd = roundTo((rng() - 0.35) * 32);
+    const dist50 = roundTo((rng() - 0.5) * 14);
+    const dist200 = roundTo((rng() - 0.5) * 28);
+    const pe = asset.type === "EQUITY" ? roundTo(9 + rng() * 34) : null;
+    const dividendYield = asset.type === "EQUITY" || asset.type === "ETF" ? roundTo(rng() * 3.4) : null;
+    const marketCap = quote.marketCap ?? (asset.type === "EQUITY" ? price * (3e8 + rng() * 8e10) : null);
+    const avgVolume = quote.volume ? Math.round(quote.volume * (0.55 + rng() * 0.9)) : null;
+    const relVolume =
+      quote.volume && avgVolume ? roundTo(quote.volume / Math.max(1, avgVolume)) : null;
+    return {
+      symbol,
+      name: quote.name,
+      price,
+      changePct: quote.changePercent,
+      perf1w,
+      perf1m,
+      perfYtd,
+      perf1y,
+      rsi14: roundTo(28 + rng() * 48),
+      sma50: roundTo(price / (1 + dist50 / 100)),
+      sma200: roundTo(price / (1 + dist200 / 100)),
+      dist50,
+      dist200,
+      off52High: -roundTo(rng() * 22),
+      pe,
+      dividendYield,
+      marketCap,
+      avgVolume,
+      relVolume,
+      nextEarnings:
+        asset.type === "EQUITY" ? now + Math.round(2 + rng() * 35) * DAY_MS : null,
+      spark: demoSpark(symbol).closes,
+    };
+  });
+}
+
+function demoMarketMovers(): MarketMovers {
+  const now = Date.now();
+  const rows: MoverRow[] = Object.keys(ASSETS)
+    .filter((symbol) => ASSETS[symbol].type === "EQUITY" || ASSETS[symbol].type === "ETF")
+    .map((symbol) => {
+      const quote = demoQuote(symbol, now);
+      return {
+        symbol,
+        name: quote.name,
+        price: quote.price,
+        changePct: quote.changePercent,
+        volume: quote.volume,
+        marketCap: quote.marketCap,
+      };
+    });
+  const byChange = [...rows].sort((a, b) => (b.changePct ?? 0) - (a.changePct ?? 0));
+  const byVolume = [...rows].sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0));
+  const sectors: SectorRow[] = SECTOR_DEFS.map((sector) => {
+    const rng = seededRandom(sector.symbol, "sector");
+    return {
+      symbol: sector.symbol,
+      name: sector.name,
+      changePct: roundTo((rng() - 0.42) * 3.4),
+    };
+  });
+  return {
+    gainers: byChange.slice(0, 8),
+    losers: byChange.slice(-8).reverse(),
+    active: byVolume.slice(0, 8),
+    trending: byChange.slice(0, 4).concat(byChange.slice(-2)),
+    sectors,
+    fetchedAt: now,
+  };
+}
+
 export async function demoCall<T>(
   command: string,
   args?: Record<string, unknown>,
@@ -500,6 +1001,74 @@ export async function demoCall<T>(
         platform: "web",
         backend: "demo",
       } as T;
+    case "fetch_fundamentals": {
+      await sleep(DELAY_MS);
+      const result: Fundamentals = demoFundamentals(String(args?.symbol ?? "AAPL"));
+      return result as T;
+    }
+    case "fetch_financials": {
+      await sleep(DELAY_MS);
+      const result: Financials = demoFinancials(String(args?.symbol ?? "AAPL"));
+      return result as T;
+    }
+    case "fetch_news": {
+      await sleep(120);
+      const result: NewsItem[] = demoNews((args?.symbols as string[]) ?? []);
+      return result as T;
+    }
+    case "fetch_calendar": {
+      await sleep(120);
+      const result: CalendarEvent[] = demoCalendar((args?.symbols as string[]) ?? []);
+      return result as T;
+    }
+    case "fetch_options": {
+      await sleep(DELAY_MS);
+      const expiration =
+        typeof args?.expiration === "number" ? (args.expiration as number) : null;
+      const result: OptionsSnapshot = demoOptions(String(args?.symbol ?? "AAPL"), expiration);
+      return result as T;
+    }
+    case "fetch_screener": {
+      await sleep(DELAY_MS);
+      const result: ScreenerRow[] = demoScreener((args?.symbols as string[]) ?? []);
+      return result as T;
+    }
+    case "fetch_market_movers": {
+      await sleep(120);
+      const result: MarketMovers = demoMarketMovers();
+      return result as T;
+    }
+    case "send_webhook": {
+      await sleep(80);
+      const result: WebhookResult = {
+        ok: false,
+        error:
+          "Los avisos externos (Telegram/Discord) solo se envían desde la app de escritorio.",
+      };
+      return result as T;
+    }
+    case "save_export": {
+      await sleep(30);
+      const fileName = String(args?.fileName ?? "export.txt").replace(/[\\/:*?"<>|]/g, "_");
+      const content = String(args?.content ?? "");
+      if (typeof document !== "undefined") {
+        try {
+          const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement("a");
+          anchor.href = url;
+          anchor.download = fileName;
+          document.body.appendChild(anchor);
+          anchor.click();
+          anchor.remove();
+          window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+        } catch {
+          // Sin descarga disponible: devolvemos la ruta simulada igualmente.
+        }
+      }
+      const result: ExportResult = { path: `Descargas (navegador)/${fileName}` };
+      return result as T;
+    }
     default:
       throw new Error(`Comando desconocido: ${command}`);
   }
