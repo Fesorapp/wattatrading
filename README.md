@@ -1,9 +1,11 @@
 # WATATRADING
 
 [![Licencia: AGPL-3.0](https://img.shields.io/badge/licencia-AGPL--3.0-blue.svg)](LICENSE.txt)
-[![CI](https://github.com/angelofesor-droid/wattatrading/actions/workflows/ci.yml/badge.svg)](https://github.com/angelofesor-droid/wattatrading/actions/workflows/ci.yml)
 ![Versión](https://img.shields.io/badge/versi%C3%B3n-0.1.0-informational)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%2F11-0078D6)
+<!-- Insignia dinámica del CI: se activa cuando el repositorio sea público
+[![CI](https://github.com/angelofesor-droid/wattatrading/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/angelofesor-droid/wattatrading/actions/workflows/ci.yml)
+-->
 
 Terminal de trading de escritorio para Windows: gráfico de velas, visor de análisis estilo TradingView, cartera con P&L en tiempo real, órdenes a mercado y límite, lista de seguimiento y resumen de patrimonio. Escritorio nativo con **Tauri 2** (WebView2) y backend de datos en **Rust**, sin Electron ni servidor externo.
 
