@@ -40,7 +40,7 @@ body:
     id: version
     attributes:
       label: Versión y entorno
-      placeholder: "Wattatrading 0.1.0 · Windows 11"
+      placeholder: "Wattatrading 0.2.0 · Windows 11"
     validations:
       required: true
 

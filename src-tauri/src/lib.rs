@@ -1,5 +1,6 @@
 mod cache;
 mod exchanges;
+mod extras;
 mod fred;
 pub mod bridge;
 pub mod market;
@@ -170,7 +171,16 @@ pub fn run() {
             save_state,
             app_info,
             bridge_ready,
-            bridge_reply
+            bridge_reply,
+            extras::fetch_fundamentals,
+            extras::fetch_financials,
+            extras::fetch_news,
+            extras::fetch_calendar,
+            extras::fetch_options,
+            extras::fetch_screener,
+            extras::fetch_market_movers,
+            extras::send_webhook,
+            extras::save_export
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

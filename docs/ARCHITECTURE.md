@@ -94,7 +94,7 @@ flowchart LR
 | `market.rs` | Comandos Tauri: `fetch_chart`, `fetch_quotes`, `fetch_sparks`, `search_symbols`, `fetch_fred`, `load_state`, `save_state`, `app_info`; `MarketService` enruta por exchange según el prefijo del símbolo (Yahoo sin prefijo; `BINANCE:`, `BINANCE_FUTURES:`, `COINBASE:`, `BYBIT:`, `BYBIT_FUTURES:`), pagina/remuestrea velas, agrupa cotizaciones y combina la búsqueda de Yahoo con los catálogos de exchanges. Pruebas unitarias. `MarketService` también lo usa `mcp.rs` en modo sin app. |
 | `exchanges.rs` | Catálogo de exchanges públicos y todo lo específico de cada uno: metadatos, parseo de símbolos con prefijo (`parse_symbol`), categorías/tipos, catálogo popular por categoría y exchange, URLs y parseo de instrumentos, velas, tickers y búsqueda puntuada de Binance Spot/Futuros, Coinbase y Bybit Spot/Futuros, además de conversión de intervalos, resampling y planificación de páginas. Pruebas unitarias. |
 | `upstream.rs` | Cliente HTTP (cabeceras de navegador, reintentos, cookies y crumb de Yahoo). |
-| `cache.rs` | Caché en memoria con caducidad para respuestas de mercado. |
+| `cache.rs` | Caché en memoria con caducidad para respuestas de mercado, acotada a 16 MiB estimados y 400 entradas (expulsa las más antiguas y omite cuerpos mayores de 8 MiB). |
 | `storage.rs` | Lectura/escritura atómica de `userdata.json` y respaldos diarios. |
 | `fred.rs` | Cliente de la API de FRED. |
 | `models.rs` | Estructuras serde de respuestas y estado. |

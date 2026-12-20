@@ -8,7 +8,7 @@ use crate::cache::TtlCache;
 use crate::exchanges::{self, Exchange};
 use crate::fred::parse_fred_csv;
 use crate::models::{
-    ChartResponse, Candle, FredPoint, Quote, SearchResult, SparkSeries,
+    ChartEvent, ChartResponse, Candle, FredPoint, Quote, SearchResult, SparkSeries,
 };
 use crate::upstream::{encode_component, Yahoo, TOOL_UA, YAHOO_BASE};
 use serde_json::Value;
@@ -200,7 +200,7 @@ impl MarketService {
         }
         let sym = raw;
         let url = format!(
-            "{YAHOO_BASE}v8/finance/chart/{}?range={}&interval={}&includePrePost={}&events=div,split",
+            "{YAHOO_BASE}v8/finance/chart/{}?range={}&interval={}&includePrePost={}&events=div,split&includeAdjustedClose=true",
             encode_component(&sym),
             range,
             interval,
@@ -522,7 +522,8 @@ impl MarketService {
                 fifty_two_week_low: None,
                 market_cap: None,
                 fallback: true,
-            });
+                ..Default::default()
+        });
         }
         Ok(out)
     }
@@ -970,6 +971,14 @@ fn chart_from_candles(
         candles,
         cache: "miss".to_string(),
         age: 0,
+        events: None,
+        adj_close: None,
+        fifty_day_average: None,
+        two_hundred_day_average: None,
+        pre_market_high: None,
+        pre_market_low: None,
+        post_market_high: None,
+        post_market_low: None,
     })
 }
 
@@ -1034,7 +1043,7 @@ pub fn parse_chart(body: &Value, symbol: &str) -> Result<ChartResponse, String> 
         .and_then(|q| q.get("volume"))
         .and_then(|v| v.as_array());
 
-    let mut candles: Vec<Candle> = Vec::new();
+    let mut rows: Vec<(Candle, usize)> = Vec::new();
     for (i, ts) in timestamps.iter().enumerate() {
         let Some(time) = ts.as_i64() else {
             continue;
@@ -1048,19 +1057,40 @@ pub fn parse_chart(body: &Value, symbol: &str) -> Result<ChartResponse, String> 
         let high = arr_at(highs, i).unwrap_or(close.max(open));
         let low = arr_at(lows, i).unwrap_or(close.min(open));
         let volume = arr_at(volumes, i).unwrap_or(0.0);
-        candles.push(Candle {
-            time,
-            open,
-            high,
-            low,
-            close,
-            volume: if volume.is_finite() { volume } else { 0.0 },
-        });
+        rows.push((
+            Candle {
+                time,
+                open,
+                high,
+                low,
+                close,
+                volume: if volume.is_finite() { volume } else { 0.0 },
+            },
+            i,
+        ));
     }
-    if candles.is_empty() {
+    if rows.is_empty() {
         return Err(format!("Sin velas disponibles para {symbol}"));
     }
-    candles.sort_by_key(|c| c.time);
+    rows.sort_by_key(|(c, _)| c.time);
+
+    // Cierres ajustados alineados con las velas (mismo índice de timestamp).
+    let adj_close = result
+        .pointer("/indicators/adjclose/0/adjclose")
+        .and_then(|v| v.as_array())
+        .filter(|a| !a.is_empty())
+        .map(|arr| {
+            rows.iter()
+                .map(|(_, i)| {
+                    arr.get(*i)
+                        .and_then(|v| v.as_f64())
+                        .filter(|v| v.is_finite())
+                })
+                .collect::<Vec<Option<f64>>>()
+        });
+
+    let events = parse_chart_events(result);
+    let candles: Vec<Candle> = rows.into_iter().map(|(c, _)| c).collect();
 
     let name = str_from(&meta, "longName").or_else(|| str_from(&meta, "shortName"));
     Ok(ChartResponse {
@@ -1081,7 +1111,104 @@ pub fn parse_chart(body: &Value, symbol: &str) -> Result<ChartResponse, String> 
         candles,
         cache: "miss".to_string(),
         age: 0,
+        events,
+        adj_close,
+        fifty_day_average: num_from(&meta, "fiftyDayAverage"),
+        two_hundred_day_average: num_from(&meta, "twoHundredDayAverage"),
+        pre_market_high: num_from(&meta, "preMarketHigh"),
+        pre_market_low: num_from(&meta, "preMarketLow"),
+        post_market_high: num_from(&meta, "postMarketHigh"),
+        post_market_low: num_from(&meta, "postMarketLow"),
     })
+}
+
+fn fmt_plain(value: f64) -> String {
+    let rounded = (value * 1_000_000.0).round() / 1_000_000.0;
+    format!("{rounded}")
+}
+
+fn parse_chart_events(result: &Value) -> Option<Vec<ChartEvent>> {
+    let mut events: Vec<ChartEvent> = Vec::new();
+    if let Some(divs) = result.pointer("/events/dividends").and_then(|v| v.as_object()) {
+        for (key, item) in divs {
+            let time = key
+                .parse::<i64>()
+                .ok()
+                .or_else(|| item.get("date").and_then(|v| v.as_i64()))
+                .unwrap_or(0);
+            if time == 0 {
+                continue;
+            }
+            let Some(amount) = item
+                .get("amount")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite())
+            else {
+                continue;
+            };
+            events.push(ChartEvent {
+                time,
+                kind: "dividend".to_string(),
+                label: format!("Dividendo {}", fmt_plain(amount)),
+                value: Some(amount),
+            });
+        }
+    }
+    if let Some(splits) = result.pointer("/events/splits").and_then(|v| v.as_object()) {
+        for (key, item) in splits {
+            let time = key
+                .parse::<i64>()
+                .ok()
+                .or_else(|| item.get("date").and_then(|v| v.as_i64()))
+                .unwrap_or(0);
+            if time == 0 {
+                continue;
+            }
+            let numerator = item
+                .get("numerator")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite());
+            let denominator = item
+                .get("denominator")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite());
+            let (num, den) = match (numerator, denominator) {
+                (Some(n), Some(d)) if d != 0.0 => (n, d),
+                _ => {
+                    let Some(ratio) = item.get("splitRatio").and_then(|v| v.as_str()) else {
+                        continue;
+                    };
+                    let mut parts = ratio.split(|c| c == ':' || c == '/');
+                    let n = parts.next().and_then(|s| s.trim().parse::<f64>().ok());
+                    let d = parts.next().and_then(|s| s.trim().parse::<f64>().ok());
+                    match (n, d) {
+                        (Some(n), Some(d)) if d != 0.0 => (n, d),
+                        _ => continue,
+                    }
+                }
+            };
+            events.push(ChartEvent {
+                time,
+                kind: "split".to_string(),
+                label: format!("Split {}×{}", fmt_plain(num), fmt_plain(den)),
+                value: Some(num / den),
+            });
+        }
+    }
+    if events.is_empty() {
+        None
+    } else {
+        events.sort_by_key(|e| e.time);
+        Some(events)
+    }
+}
+
+fn secs_or_ms_to_ms(value: f64) -> Option<i64> {
+    if !value.is_finite() || value <= 0.0 {
+        return None;
+    }
+    let n = value as i64;
+    Some(if n < 100_000_000_000 { n * 1000 } else { n })
 }
 
 pub fn parse_quotes(body: &Value, requested: &[String]) -> Vec<Quote> {
@@ -1128,6 +1255,21 @@ pub fn parse_quotes(body: &Value, requested: &[String]) -> Vec<Quote> {
             fifty_two_week_low: num_from(item, "fiftyTwoWeekLow"),
             market_cap: num_from(item, "marketCap"),
             fallback: false,
+            pre_market_price: num_from(item, "preMarketPrice"),
+            pre_market_change: num_from(item, "preMarketChange"),
+            pre_market_change_percent: num_from(item, "preMarketChangePercent"),
+            post_market_price: num_from(item, "postMarketPrice"),
+            post_market_change: num_from(item, "postMarketChange"),
+            post_market_change_percent: num_from(item, "postMarketChangePercent"),
+            regular_market_time: num_from(item, "regularMarketTime").and_then(secs_or_ms_to_ms),
+            trailing_pe: num_from(item, "trailingPE"),
+            dividend_yield: num_from(item, "dividendYield"),
+            average_daily_volume: num_from(item, "averageDailyVolume"),
+            bid: num_from(item, "bid"),
+            ask: num_from(item, "ask"),
+            earnings_timestamp: num_from(item, "earningsTimestamp")
+                .or_else(|| num_from(item, "earningsTimestampStart"))
+                .and_then(secs_or_ms_to_ms),
         });
     }
     // Conserva el orden pedido.
@@ -1307,6 +1449,63 @@ mod tests {
         assert_eq!(chart.candles.len(), 2);
         assert_eq!(chart.candles[1].close, 103.0);
         assert_eq!(chart.candles[1].volume, 2000.0);
+    }
+
+    #[test]
+    fn parses_chart_events_and_adjusted_close() {
+        let body = json!({
+            "chart": {
+                "result": [{
+                    "meta": {
+                        "longName": "Apple Inc.",
+                        "regularMarketPrice": 231.5,
+                        "fiftyDayAverage": 220.4,
+                        "twoHundredDayAverage": 200.1,
+                        "preMarketHigh": 233.0,
+                        "postMarketLow": 230.2
+                    },
+                    "timestamp": [1700000000, 1700086400, 1700172800],
+                    "indicators": {
+                        "quote": [{
+                            "open": [100.0, 101.0, 102.0],
+                            "high": [101.0, 102.0, 103.0],
+                            "low": [99.0, 100.0, 101.0],
+                            "close": [100.5, 101.5, 102.5],
+                            "volume": [1000, 2000, 3000]
+                        }],
+                        "adjclose": [{ "adjclose": [99.8, null, 101.9] }]
+                    },
+                    "events": {
+                        "dividends": {
+                            "1696118400": { "amount": 0.25, "date": 1696118400 }
+                        },
+                        "splits": {
+                            "1700000000": { "date": 1700000000, "numerator": 4, "denominator": 2, "splitRatio": "4:2" }
+                        }
+                    }
+                }],
+                "error": null
+            }
+        });
+        let chart = parse_chart(&body, "AAPL").unwrap();
+        assert_eq!(chart.adj_close.as_ref().unwrap(), &vec![Some(99.8), None, Some(101.9)]);
+        let events = chart.events.as_ref().unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].kind, "dividend");
+        assert_eq!(events[0].label, "Dividendo 0.25");
+        assert_eq!(events[0].value, Some(0.25));
+        assert_eq!(events[0].time, 1696118400);
+        assert_eq!(events[1].kind, "split");
+        assert_eq!(events[1].label, "Split 4×2");
+        assert_eq!(events[1].value, Some(2.0));
+        assert_eq!(chart.fifty_day_average, Some(220.4));
+        assert_eq!(chart.two_hundred_day_average, Some(200.1));
+        assert_eq!(chart.pre_market_high, Some(233.0));
+        assert_eq!(chart.post_market_low, Some(230.2));
+        // El JSON camelCase expone "type" y omite los opcionales ausentes.
+        let value = serde_json::to_value(&chart).unwrap();
+        assert_eq!(value["events"][0]["type"], "dividend");
+        assert!(value.get("preMarketLow").is_none());
     }
 
     #[test]

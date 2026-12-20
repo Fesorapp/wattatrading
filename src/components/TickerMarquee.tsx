@@ -22,11 +22,15 @@ export function TickerMarquee({
   quotes,
   ready,
   onSelect,
+  symbols,
 }: {
   quotes: Record<string, Quote>;
   ready: boolean;
   onSelect: (symbol: string) => void;
+  /** Símbolos de la cinta; por defecto, los índices y activos principales. */
+  symbols?: string[];
 }) {
+  const strip = symbols && symbols.length > 0 ? symbols : TICKER_SYMBOLS;
   return (
     <div
       className="marquee-mask relative flex h-[34px] shrink-0 items-center overflow-hidden border-b border-line/70 bg-[#0B0D12]/60"
@@ -46,7 +50,7 @@ export function TickerMarquee({
               className="flex shrink-0 items-center"
               aria-hidden={copy === 1 ? true : undefined}
             >
-              {TICKER_SYMBOLS.map((symbol) => {
+              {strip.map((symbol) => {
                 const quote = quotes[symbol];
                 if (!quote) return null;
                 const pct = quote.changePercent ?? 0;

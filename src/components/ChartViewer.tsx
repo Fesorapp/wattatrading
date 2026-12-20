@@ -5,6 +5,10 @@ import {
   ArrowDownRight,
   ArrowLeft,
   ArrowUpRight,
+  BarChart3,
+  Bell,
+  Calculator,
+  CandlestickChart,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -12,16 +16,22 @@ import {
   CodeXml,
   Copy,
   Crosshair,
+  Database,
   Eraser,
   Eye,
   EyeOff,
+  ImageDown,
   Info,
   Layers,
   Loader2,
+  Lock,
+  LockOpen,
+  Magnet,
   MessageSquare,
   Minus,
   MousePointer2,
   Pencil,
+  Pin,
   Plus,
   Redo2,
   RefreshCw,
@@ -33,16 +43,23 @@ import {
   SlidersHorizontal,
   Square,
   Target,
+  Timer,
   Trash2,
   TrendingUp,
   Undo2,
   X,
 } from "lucide-react";
+import { AlertEditorDialog } from "@/components/AlertEditorDialog";
+import { MAX_ALERTS } from "@/lib/alerts";
+import { DataExplorer } from "@/components/DataExplorer";
+import { PositionSizeDialog } from "@/components/PositionSizeDialog";
 import {
   PriceChart,
   type ChartHoverInfo,
   type ChartWorkspace,
   type DrawingTool,
+  type PriceChartHandle,
+  type VisibleBarRange,
 } from "@/components/PriceChart";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -106,12 +123,18 @@ import {
 import { useScriptResults, type ScriptView } from "@/lib/wrun/useScriptResults";
 import { uid } from "@/lib/trading";
 import type {
+  Candle,
+  ChartDisplaySettings,
   ChartResponse,
+  ChartTimezoneMode,
+  ChartType,
   Drawing,
   DrawingKind,
   IndicatorConfig,
   IndicatorKind,
+  IndicatorTemplate,
   IntervalKey,
+  PriceScaleMode,
   Quote,
   RangeKey,
   ScriptConfig,
@@ -121,7 +144,48 @@ import { cn } from "@/lib/utils";
 import type { Time } from "lightweight-charts";
 
 const NO_DRAWINGS: Drawing[] = [];
-const MAX_UNDO = 24;
+const MAX_UNDO = 50;
+const MAX_INDICATOR_TEMPLATES = 30;
+
+/** Apila una instantánea de dibujos respetando el límite de deshacer. */
+function pushSnapshot(stack: Drawing[][], snapshot: Drawing[]): Drawing[][] {
+  const next = [...stack, snapshot];
+  return next.length > MAX_UNDO ? next.slice(next.length - MAX_UNDO) : next;
+}
+const CHART_TYPE_OPTIONS: Array<{ id: ChartType; label: string }> = [
+  { id: "candles", label: "Velas" },
+  { id: "hollow", label: "Velas huecas" },
+  { id: "heikin_ashi", label: "Heikin Ashi" },
+  { id: "bars", label: "Barras OHLC" },
+  { id: "hlc", label: "Barras HLC" },
+  { id: "line", label: "Línea" },
+  { id: "line_markers", label: "Línea con puntos" },
+  { id: "step", label: "Escalera" },
+  { id: "area", label: "Área" },
+  { id: "baseline", label: "Línea base" },
+  { id: "columns", label: "Columnas" },
+];
+const SCALE_MODE_OPTIONS: Array<{ id: PriceScaleMode; label: string }> = [
+  { id: "auto", label: "Auto" },
+  { id: "log", label: "Log" },
+  { id: "percent", label: "%" },
+  { id: "indexed", label: "100" },
+];
+const TIMEZONE_OPTIONS: Array<{ id: ChartTimezoneMode; label: string }> = [
+  { id: "exchange", label: "Bolsa" },
+  { id: "local", label: "Local" },
+  { id: "utc", label: "UTC" },
+];
+const DISPLAY_TOGGLES: Array<{ key: keyof ChartDisplaySettings; label: string }> = [
+  { key: "showVolume", label: "Volumen" },
+  { key: "showGrid", label: "Cuadrícula" },
+  { key: "showEvents", label: "Eventos D / S / R / N" },
+  { key: "extendedHours", label: "Horario extendido" },
+  { key: "totalReturn", label: "Retorno total (TR)" },
+  { key: "autoLevels", label: "Niveles automáticos" },
+  { key: "invertScale", label: "Invertir escala" },
+  { key: "showCountdown", label: "Cuenta atrás" },
+];
 const ICON_BUTTON =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-30";
 
@@ -414,6 +478,8 @@ export interface ChartViewerProps {
   onClose: () => void;
   /** Petición del puente MCP para abrir el diálogo de indicadores o scripts. */
   dialogRequest?: BridgeDialogRequest | null;
+  /** Abre el centro de análisis lateral de la app. */
+  onOpenResearch?: () => void;
 }
 
 export function ChartViewer({
@@ -434,6 +500,7 @@ export function ChartViewer({
   onRefresh,
   onClose,
   dialogRequest,
+  onOpenResearch,
 }: ChartViewerProps) {
   const [tool, setTool] = React.useState<DrawingTool>("cursor");
   const [openGroup, setOpenGroup] = React.useState<{ id: string; top: number } | null>(null);
@@ -443,6 +510,11 @@ export function ChartViewer({
   const [metricsOpen, setMetricsOpen] = React.useState(true);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [dialogTab, setDialogTab] = React.useState<"indicators" | "scripts">("indicators");
+  const [objectsOpen, setObjectsOpen] = React.useState(false);
+  const [objectsTop, setObjectsTop] = React.useState(6);
+  const [clearArmed, setClearArmed] = React.useState(false);
+  const [templateName, setTemplateName] = React.useState("");
+  const [templateNotice, setTemplateNotice] = React.useState<string | null>(null);
   const [hover, setHover] = React.useState<ChartHoverInfo | null>(null);
   const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
   const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
@@ -461,6 +533,47 @@ export function ChartViewer({
   const [copiedScript, setCopiedScript] = React.useState(false);
   const [testerOpen, setTesterOpen] = React.useState(true);
   const [testerScriptId, setTesterScriptId] = React.useState<string | null>(null);
+  const [displayMenuOpen, setDisplayMenuOpen] = React.useState(false);
+  const [dataOpen, setDataOpen] = React.useState(false);
+  const [alertOpen, setAlertOpen] = React.useState(false);
+  const [alertNotice, setAlertNotice] = React.useState<string | null>(null);
+  const [posSizeOpen, setPosSizeOpen] = React.useState(false);
+  const [visibleRange, setVisibleRange] = React.useState<VisibleBarRange | null>(null);
+  const [, bumpClock] = React.useState(0);
+  const chartHandleRef = React.useRef<PriceChartHandle | null>(null);
+
+  // Cuenta atrás del cierre de la vela actual (reloj de 1 s solo si está activada).
+  React.useEffect(() => {
+    if (!settings.chartDisplay.showCountdown) return;
+    const timer = window.setInterval(() => bumpClock((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [settings.chartDisplay.showCountdown]);
+
+  // Atajos Alt+I (indicadores y scripts) y Alt+P (tamaño de posición).
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!event.altKey || event.ctrlKey || event.metaKey) return;
+      const key = event.key.toLowerCase();
+      if (key !== "i" && key !== "p") return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      event.preventDefault();
+      if (key === "i") {
+        setDialogTab("indicators");
+        setDialogOpen(true);
+      } else {
+        setPosSizeOpen(true);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const drawingsKey = `${symbol}|${interval}`;
   const intraday = INTERVAL_SECONDS[interval] < 86_400;
@@ -468,6 +581,18 @@ export function ChartViewer({
   const bars = React.useMemo<ChartBar[]>(
     () => (data ? prepareBars(data.candles, intraday) : []),
     [data, intraday],
+  );
+  const candleBars = React.useMemo<Candle[]>(
+    () =>
+      bars.map((bar) => ({
+        time: bar.time as Candle["time"],
+        open: bar.open,
+        high: bar.high,
+        low: bar.low,
+        close: bar.close,
+        volume: bar.volume,
+      })),
+    [bars],
   );
   const metrics = React.useMemo(() => computeMetrics(bars, interval), [bars, interval]);
 
@@ -597,9 +722,20 @@ export function ChartViewer({
     [drawingsKey, onUpdateSettings],
   );
 
+  const commitDrawings = React.useCallback(
+    (updater: (current: Drawing[]) => Drawing[]) => {
+      const current = drawingsRef.current;
+      const next = updater(current);
+      setUndoStack((stack) => pushSnapshot(stack, current));
+      setRedoStack([]);
+      applyDrawings(next);
+    },
+    [applyDrawings],
+  );
+
   const handleCreateDrawing = React.useCallback(
     (drawing: Drawing) => {
-      setUndoStack((stack) => [...stack.slice(-MAX_UNDO), drawingsRef.current]);
+      setUndoStack((stack) => pushSnapshot(stack, drawingsRef.current));
       setRedoStack([]);
       onUpdateSettings((current) => {
         const existing = current.chartDrawings[drawingsKey] ?? [];
@@ -616,7 +752,7 @@ export function ChartViewer({
 
   const handleEraseDrawing = React.useCallback(
     (id: string) => {
-      setUndoStack((stack) => [...stack.slice(-MAX_UNDO), drawingsRef.current]);
+      setUndoStack((stack) => pushSnapshot(stack, drawingsRef.current));
       setRedoStack([]);
       onUpdateSettings((current) => {
         const existing = current.chartDrawings[drawingsKey] ?? [];
@@ -634,7 +770,7 @@ export function ChartViewer({
     if (undoStack.length === 0) return;
     const previous = undoStack[undoStack.length - 1];
     setUndoStack(undoStack.slice(0, -1));
-    setRedoStack((stack) => [...stack.slice(-MAX_UNDO), drawingsRef.current]);
+    setRedoStack((stack) => pushSnapshot(stack, drawingsRef.current));
     applyDrawings(previous);
   }, [undoStack, applyDrawings]);
 
@@ -642,22 +778,91 @@ export function ChartViewer({
     if (redoStack.length === 0) return;
     const next = redoStack[redoStack.length - 1];
     setRedoStack(redoStack.slice(0, -1));
-    setUndoStack((stack) => [...stack.slice(-MAX_UNDO), drawingsRef.current]);
+    setUndoStack((stack) => pushSnapshot(stack, drawingsRef.current));
     applyDrawings(next);
   }, [redoStack, applyDrawings]);
 
   const handleClearDrawings = React.useCallback(() => {
     if (drawingsRef.current.length === 0) return;
-    setUndoStack((stack) => [...stack.slice(-MAX_UNDO), drawingsRef.current]);
+    setUndoStack((stack) => pushSnapshot(stack, drawingsRef.current));
     setRedoStack([]);
     applyDrawings([]);
   }, [applyDrawings]);
+
+  const handleToggleDrawingHidden = React.useCallback(
+    (id: string) => {
+      commitDrawings((list) =>
+        list.map((drawing) =>
+          drawing.id === id ? { ...drawing, hidden: !drawing.hidden } : drawing,
+        ),
+      );
+    },
+    [commitDrawings],
+  );
+
+  const handleToggleDrawingLocked = React.useCallback(
+    (id: string) => {
+      commitDrawings((list) =>
+        list.map((drawing) =>
+          drawing.id === id ? { ...drawing, locked: !drawing.locked } : drawing,
+        ),
+      );
+    },
+    [commitDrawings],
+  );
+
+  const handleDuplicateDrawing = React.useCallback(
+    (drawing: Drawing) => {
+      const clone: Drawing = {
+        ...drawing,
+        id: uid("drw"),
+        points: drawing.points.map((point) => ({
+          time: typeof point.time === "object" ? { ...point.time } : point.time,
+          price: point.price,
+        })),
+        locked: false,
+        hidden: false,
+      };
+      commitDrawings((list) => [...list, clone]);
+    },
+    [commitDrawings],
+  );
+
+  const handleRemoveDrawing = React.useCallback(
+    (id: string) => {
+      commitDrawings((list) => list.filter((drawing) => drawing.id !== id));
+    },
+    [commitDrawings],
+  );
+
+  const stayInModeRef = React.useRef(settings.drawingTools.stayInMode);
+  React.useEffect(() => {
+    stayInModeRef.current = settings.drawingTools.stayInMode;
+  }, [settings.drawingTools.stayInMode]);
+  const handleDrawingComplete = React.useCallback(() => {
+    if (stayInModeRef.current) return;
+    setTool("cursor");
+  }, []);
+
+  const toggleMagnet = React.useCallback(() => {
+    onUpdateSettings((current) => ({
+      drawingTools: { ...current.drawingTools, magnet: !current.drawingTools.magnet },
+    }));
+  }, [onUpdateSettings]);
+
+  const toggleStayInMode = React.useCallback(() => {
+    onUpdateSettings((current) => ({
+      drawingTools: { ...current.drawingTools, stayInMode: !current.drawingTools.stayInMode },
+    }));
+  }, [onUpdateSettings]);
 
   React.useEffect(() => {
     setTool("cursor");
     setUndoStack([]);
     setRedoStack([]);
     setHover(null);
+    setObjectsOpen(false);
+    setClearArmed(false);
   }, [drawingsKey]);
 
   React.useEffect(() => {
@@ -679,6 +884,8 @@ export function ChartViewer({
       }
       if (event.key === "Escape") {
         setOpenGroup(null);
+        setObjectsOpen(false);
+        setClearArmed(false);
         setTool("cursor");
         return;
       }
@@ -721,6 +928,62 @@ export function ChartViewer({
         indicators: current.indicators.map((item) =>
           item.id === id ? { ...item, enabled: !item.enabled } : item,
         ),
+      }));
+    },
+    [onUpdateSettings],
+  );
+
+  const saveIndicatorTemplate = React.useCallback(() => {
+    if (settings.indicators.length === 0) {
+      setTemplateNotice("Añade al menos un indicador activo antes de guardar una plantilla.");
+      return;
+    }
+    if (settings.indicatorTemplates.length >= MAX_INDICATOR_TEMPLATES) {
+      setTemplateNotice(
+        `Límite de ${MAX_INDICATOR_TEMPLATES} plantillas alcanzado. Elimina alguna antes de guardar otra.`,
+      );
+      return;
+    }
+    const trimmed = templateName.trim();
+    const template: IndicatorTemplate = {
+      id: uid("tpl"),
+      name: trimmed || `Plantilla ${settings.indicatorTemplates.length + 1}`,
+      indicators: settings.indicators.map((item) => ({
+        ...item,
+        params: { ...item.params },
+      })),
+      createdAt: Date.now(),
+    };
+    onUpdateSettings((current) => {
+      if (
+        current.indicators.length === 0 ||
+        current.indicatorTemplates.length >= MAX_INDICATOR_TEMPLATES
+      ) {
+        return {};
+      }
+      return { indicatorTemplates: [...current.indicatorTemplates, template] };
+    });
+    setTemplateName("");
+    setTemplateNotice(null);
+  }, [onUpdateSettings, settings.indicatorTemplates.length, settings.indicators, templateName]);
+
+  const applyIndicatorTemplate = React.useCallback(
+    (template: IndicatorTemplate) => {
+      const next = template.indicators.map((item) => ({
+        ...item,
+        id: uid("ind"),
+        params: { ...item.params },
+      }));
+      onUpdateSettings(() => ({ indicators: next }));
+      setTemplateNotice(null);
+    },
+    [onUpdateSettings],
+  );
+
+  const deleteIndicatorTemplate = React.useCallback(
+    (id: string) => {
+      onUpdateSettings((current) => ({
+        indicatorTemplates: current.indicatorTemplates.filter((item) => item.id !== id),
       }));
     },
     [onUpdateSettings],
@@ -1066,6 +1329,61 @@ export function ChartViewer({
     if (ok) window.setTimeout(() => setCopiedScript(false), 1800);
   };
 
+  React.useEffect(() => {
+    if (!displayMenuOpen) return;
+    const onDown = (event: MouseEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest("[data-display-menu]")) return;
+      setDisplayMenuOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setDisplayMenuOpen(false);
+    };
+    window.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [displayMenuOpen]);
+
+  const display = settings.chartDisplay;
+  const lastBarForClock = bars.length > 0 ? bars[bars.length - 1] : undefined;
+  const intervalSecs = INTERVAL_SECONDS[interval];
+  const secsLeft =
+    lastBarForClock &&
+    typeof lastBarForClock.time === "number" &&
+    Number.isFinite(intervalSecs)
+      ? Math.max(0, Math.ceil(lastBarForClock.time + intervalSecs - Date.now() / 1000))
+      : null;
+  const countdownText =
+    secsLeft == null
+      ? null
+      : `${String(Math.floor(secsLeft / 60)).padStart(2, "0")}:${String(secsLeft % 60).padStart(2, "0")}`;
+  const updateDisplay = React.useCallback(
+    (patch: Partial<ChartDisplaySettings>) => {
+      onUpdateSettings((current) => ({ chartDisplay: { ...current.chartDisplay, ...patch } }));
+    },
+    [onUpdateSettings],
+  );
+  const appearanceKey = `${settings.appearance.theme}|${settings.appearance.colorScheme}|${settings.appearance.glow ? "glow" : "flat"}|${settings.appearance.density}|${settings.appearance.radius}`;
+  const handleChartHandle = React.useCallback((handle: PriceChartHandle | null) => {
+    chartHandleRef.current = handle;
+  }, []);
+  const handleVisibleRange = React.useCallback((range: VisibleBarRange | null) => {
+    setVisibleRange(range);
+  }, []);
+  const downloadChartImage = () => {
+    const url = chartHandleRef.current?.screenshot();
+    if (!url) return;
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${prettySymbol(symbol).replace(/[^A-Za-z0-9_-]+/g, "_")}_${interval}.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
   const price = quote?.price ?? data?.regularMarketPrice ?? null;
   const previousClose = quote?.previousClose ?? data?.previousClose ?? null;
   const change =
@@ -1111,6 +1429,8 @@ export function ChartViewer({
 
   const selectTool = (next: DrawingTool) => {
     setOpenGroup(null);
+    setObjectsOpen(false);
+    setClearArmed(false);
     setTool((current) => (current === next && next !== "cursor" ? "cursor" : next));
   };
 
@@ -1230,6 +1550,182 @@ export function ChartViewer({
             <Activity className="h-3.5 w-3.5" />
             Métricas
           </Button>
+          <div className="relative" data-display-menu>
+            <Button
+              variant={displayMenuOpen ? "default" : "outline"}
+              size="sm"
+              onClick={() => setDisplayMenuOpen((open) => !open)}
+              aria-expanded={displayMenuOpen}
+              aria-haspopup="menu"
+              title="Tipo de gráfico, escala y opciones"
+            >
+              <CandlestickChart className="h-3.5 w-3.5" />
+              {CHART_TYPE_OPTIONS.find((item) => item.id === display.chartType)?.label ?? "Velas"}
+              <ChevronDown className="h-3 w-3 opacity-70" />
+            </Button>
+            {displayMenuOpen ? (
+              <div
+                role="menu"
+                aria-label="Opciones del gráfico"
+                className="absolute right-0 top-full z-40 mt-1.5 max-h-[70vh] w-[304px] overflow-y-auto rounded-[12px] border border-line bg-panel p-2.5 shadow-[var(--shadow-panel)]"
+              >
+                <p className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                  Tipo de gráfico
+                </p>
+                <div className="grid grid-cols-2 gap-1">
+                  {CHART_TYPE_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={display.chartType === option.id}
+                      onClick={() => updateDisplay({ chartType: option.id })}
+                      className={cn(
+                        "rounded-[8px] px-2 py-1.5 text-left text-[11.5px] transition-colors",
+                        display.chartType === option.id
+                          ? "bg-brand/15 text-brand"
+                          : "text-fg/85 hover:bg-white/[0.06] hover:text-fg",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="px-1 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                  Escala de precios
+                </p>
+                <div className="flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-0.5">
+                  {SCALE_MODE_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={display.scaleMode === option.id}
+                      onClick={() => updateDisplay({ scaleMode: option.id })}
+                      className={cn(
+                        "num flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors",
+                        display.scaleMode === option.id
+                          ? "bg-white/[0.09] text-fg"
+                          : "text-muted hover:text-fg",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                <p className="px-1 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                  Zona horaria
+                </p>
+                <div className="flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-0.5">
+                  {TIMEZONE_OPTIONS.map((option) => (
+                    <button
+                      key={option.id}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={display.timezone === option.id}
+                      onClick={() => updateDisplay({ timezone: option.id })}
+                      className={cn(
+                        "flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors",
+                        display.timezone === option.id
+                          ? "bg-white/[0.09] text-fg"
+                          : "text-muted hover:text-fg",
+                      )}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="mt-2.5 border-t border-line pt-2">
+                  {DISPLAY_TOGGLES.map((item) => {
+                    const active = Boolean(display[item.key]);
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={active}
+                        onClick={() =>
+                          updateDisplay({ [item.key]: !active } as Partial<ChartDisplaySettings>)
+                        }
+                        className="flex w-full items-center justify-between gap-2 rounded-[8px] px-1.5 py-1.5 text-left text-[11.5px] text-fg/85 transition-colors hover:bg-white/[0.06] hover:text-fg"
+                      >
+                        <span>{item.label}</span>
+                        <span
+                          className={cn(
+                            "inline-flex h-4 w-4 items-center justify-center rounded-[5px] border transition-colors",
+                            active
+                              ? "border-brand/60 bg-brand/20 text-brand"
+                              : "border-line bg-panel-2 text-transparent",
+                          )}
+                        >
+                          <Check className="h-3 w-3" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+          {display.showCountdown && countdownText ? (
+            <span
+              className="num inline-flex h-7 items-center gap-1.5 rounded-[8px] border border-line bg-white/[0.03] px-2 text-[10.5px] text-muted"
+              title="Tiempo hasta el cierre de la vela actual"
+            >
+              <Timer className="h-3 w-3" aria-hidden="true" />
+              {countdownText}
+            </span>
+          ) : null}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setDataOpen(true)}
+            title="Explorador de datos y exportación"
+          >
+            <Database className="h-3.5 w-3.5" />
+            Datos
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setAlertNotice(null);
+              setAlertOpen(true);
+            }}
+            title="Crear alerta sobre este activo"
+          >
+            <Bell className="h-3.5 w-3.5" />
+            Alerta
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => setPosSizeOpen(true)}
+            title="Calculadora de tamaño de posición (Alt+P)"
+            aria-label="Abrir calculadora de tamaño de posición"
+          >
+            <Calculator className="h-3.5 w-3.5" />
+          </Button>
+          {onOpenResearch ? (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={onOpenResearch}
+              title="Centro de análisis: detalles, rendimiento, finanzas, noticias, opciones, notas…"
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+              Análisis
+            </Button>
+          ) : null}
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={downloadChartImage}
+            title="Guardar imagen del gráfico (PNG)"
+            aria-label="Guardar imagen del gráfico en PNG"
+          >
+            <ImageDown className="h-3.5 w-3.5" />
+          </Button>
         </div>
       </header>
 
@@ -1258,6 +1754,8 @@ export function ChartViewer({
                     const top = sectionRect
                       ? Math.max(6, Math.min(button.top - sectionRect.top, sectionRect.height - 200))
                       : 6;
+                    setObjectsOpen(false);
+                    setClearArmed(false);
                     setOpenGroup((current) =>
                       current?.id === group.id ? null : { id: group.id, top },
                     );
@@ -1275,6 +1773,43 @@ export function ChartViewer({
               label={ERASER_TOOL.label}
             >
               {ERASER_TOOL.icon}
+            </ToolButton>
+            <div className="my-0.5 h-px w-6 bg-line" />
+            <ToolButton
+              active={settings.drawingTools.magnet}
+              onClick={toggleMagnet}
+              label="Imán · ajustar los puntos al OHLC de la vela"
+            >
+              <Magnet className="h-4 w-4" />
+            </ToolButton>
+            <ToolButton
+              active={settings.drawingTools.stayInMode}
+              onClick={toggleStayInMode}
+              label="Mantener herramienta · no volver al cursor tras dibujar"
+            >
+              <Pin className="h-4 w-4" />
+            </ToolButton>
+            <ToolButton
+              active={objectsOpen}
+              onClick={(event) => {
+                if (objectsOpen) {
+                  setObjectsOpen(false);
+                  setClearArmed(false);
+                  return;
+                }
+                const button = event.currentTarget.getBoundingClientRect();
+                const sectionRect = event.currentTarget.closest("section")?.getBoundingClientRect();
+                const top = sectionRect
+                  ? Math.max(6, Math.min(button.top - sectionRect.top, sectionRect.height - 320))
+                  : 6;
+                setObjectsTop(top);
+                setClearArmed(false);
+                setOpenGroup(null);
+                setObjectsOpen(true);
+              }}
+              label="Objetos del gráfico"
+            >
+              <Layers className="h-4 w-4" />
             </ToolButton>
             <div className="my-0.5 h-px w-6 bg-line" />
             <ToolButton
@@ -1349,6 +1884,148 @@ export function ChartViewer({
             })()
           ) : null}
 
+          {objectsOpen ? (
+            <>
+              <div
+                className="absolute inset-0 z-20"
+                onClick={() => {
+                  setObjectsOpen(false);
+                  setClearArmed(false);
+                }}
+                aria-hidden="true"
+              />
+              <div
+                className="absolute left-[46px] z-30 flex w-[320px] flex-col overflow-hidden rounded-[12px] border border-line bg-panel p-1.5 shadow-[var(--shadow-panel)]"
+                style={{
+                  top: objectsTop,
+                  maxHeight: `calc(100% - ${objectsTop + 6}px)`,
+                }}
+              >
+                <div className="flex shrink-0 items-center justify-between gap-2 px-2 pb-1.5 pt-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                    {drawings.length} {drawings.length === 1 ? "objeto" : "objetos"}
+                  </p>
+                  {drawings.length > 0 ? (
+                    clearArmed ? (
+                      <span className="flex items-center gap-1">
+                        <span className="text-[10.5px] text-muted">¿Seguro?</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            handleClearDrawings();
+                            setClearArmed(false);
+                          }}
+                          title="Confirmar y borrar todos los objetos"
+                          className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-down transition-colors hover:bg-down/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                        >
+                          Sí, borrar
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setClearArmed(false)}
+                          title="Cancelar"
+                          className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                        >
+                          Cancelar
+                        </button>
+                      </span>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setClearArmed(true)}
+                        title="Borrar todos los objetos del gráfico"
+                        className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-muted transition-colors hover:bg-down/10 hover:text-down focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                      >
+                        Borrar todos
+                      </button>
+                    )
+                  ) : null}
+                </div>
+                <div className="min-h-0 flex-1 overflow-y-auto">
+                  {drawings.length === 0 ? (
+                    <p className="rounded-[10px] border border-dashed border-line px-3 py-4 text-center text-[11px] text-muted">
+                      Sin objetos en este gráfico.
+                    </p>
+                  ) : (
+                    drawings.map((drawing) => (
+                      <div
+                        key={drawing.id}
+                        className={cn(
+                          "flex items-center gap-1 rounded-[8px] px-1.5 py-1 transition-colors hover:bg-white/[0.04]",
+                          drawing.hidden && "opacity-60",
+                        )}
+                      >
+                        <span
+                          className="h-2 w-2 shrink-0 rounded-full"
+                          style={{ backgroundColor: drawing.color }}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <p
+                            className={cn(
+                              "truncate text-[11.5px] font-medium",
+                              drawing.hidden ? "text-muted line-through" : "text-fg",
+                            )}
+                          >
+                            {TOOL_BY_ID[drawing.kind]?.label ?? drawing.kind}
+                          </p>
+                          {drawing.text ? (
+                            <p className="truncate text-[10.5px] text-dim" title={drawing.text}>
+                              {drawing.text}
+                            </p>
+                          ) : null}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleDrawingHidden(drawing.id)}
+                          title={drawing.hidden ? "Mostrar objeto" : "Ocultar objeto"}
+                          aria-label={drawing.hidden ? "Mostrar objeto" : "Ocultar objeto"}
+                          className={ICON_BUTTON}
+                        >
+                          {drawing.hidden ? (
+                            <EyeOff className="h-3.5 w-3.5" />
+                          ) : (
+                            <Eye className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleToggleDrawingLocked(drawing.id)}
+                          title={drawing.locked ? "Desbloquear objeto" : "Bloquear objeto"}
+                          aria-label={drawing.locked ? "Desbloquear objeto" : "Bloquear objeto"}
+                          className={ICON_BUTTON}
+                        >
+                          {drawing.locked ? (
+                            <Lock className="h-3.5 w-3.5" />
+                          ) : (
+                            <LockOpen className="h-3.5 w-3.5" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDuplicateDrawing(drawing)}
+                          title="Duplicar objeto"
+                          aria-label="Duplicar objeto"
+                          className={ICON_BUTTON}
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveDrawing(drawing.id)}
+                          title="Eliminar objeto"
+                          aria-label="Eliminar objeto"
+                          className={ICON_BUTTON}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            </>
+          ) : null}
+
           <div className="relative min-h-0 min-w-0 flex-1">
             {error ? (
               <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
@@ -1374,6 +2051,12 @@ export function ChartViewer({
                 live={live}
                 viewKey={`${symbol}|${rangeKey}|${interval}`}
                 workspace={workspace}
+                display={display}
+                appearanceKey={appearanceKey}
+                onVisibleRangeChange={handleVisibleRange}
+                onChartHandle={handleChartHandle}
+                magnet={settings.drawingTools.magnet}
+                onDrawingComplete={handleDrawingComplete}
               />
             ) : (
               <div className="flex h-full items-center justify-center gap-2 text-[12px] text-muted">
@@ -1873,6 +2556,89 @@ export function ChartViewer({
                       </div>
                     </section>
                   ) : null}
+
+                  <section>
+                    <h4 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                      Plantillas
+                    </h4>
+                    <div className="mb-2 flex flex-wrap items-center gap-1.5">
+                      <Input
+                        value={templateName}
+                        maxLength={60}
+                        placeholder="Nombre de la plantilla"
+                        aria-label="Nombre de la plantilla"
+                        onChange={(event) => {
+                          setTemplateName(event.target.value);
+                          setTemplateNotice(null);
+                        }}
+                        className="h-8 min-w-0 flex-1 text-[12px]"
+                      />
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={saveIndicatorTemplate}
+                        disabled={settings.indicators.length === 0}
+                        title={
+                          settings.indicators.length === 0
+                            ? "Añade al menos un indicador activo para guardar una plantilla"
+                            : "Guardar los indicadores activos como plantilla"
+                        }
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        Guardar plantilla
+                      </Button>
+                    </div>
+                    {templateNotice ? (
+                      <p className="mb-2 rounded-[10px] border border-down/25 bg-down/10 px-3 py-2 text-[11px] leading-relaxed text-down">
+                        {templateNotice}
+                      </p>
+                    ) : null}
+                    {settings.indicatorTemplates.length === 0 ? (
+                      <p className="rounded-[10px] border border-dashed border-line px-3 py-3 text-[11px] leading-relaxed text-muted">
+                        Guarda tus indicadores activos como plantilla para reutilizarlos en otros
+                        gráficos.
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5">
+                        {settings.indicatorTemplates.map((template) => (
+                          <div
+                            key={template.id}
+                            className="flex items-center gap-2 rounded-[10px] border border-line bg-panel-2/60 px-3 py-2"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-[12px] font-medium text-fg">
+                                {template.name}
+                              </p>
+                              <p className="text-[10.5px] text-dim">
+                                {template.indicators.length}{" "}
+                                {template.indicators.length === 1 ? "indicador" : "indicadores"}
+                              </p>
+                            </div>
+                            <Button
+                              variant="default"
+                              size="sm"
+                              onClick={() => applyIndicatorTemplate(template)}
+                              title="Reemplazar los indicadores activos por esta plantilla"
+                            >
+                              Aplicar
+                            </Button>
+                            <button
+                              type="button"
+                              onClick={() => deleteIndicatorTemplate(template.id)}
+                              title="Eliminar plantilla"
+                              aria-label="Eliminar plantilla"
+                              className={ICON_BUTTON}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <p className="mt-1.5 text-[10.5px] text-dim">
+                      {settings.indicatorTemplates.length} de {MAX_INDICATOR_TEMPLATES} plantillas
+                    </p>
+                  </section>
 
                   <section>
                     <h4 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
@@ -2415,6 +3181,67 @@ export function ChartViewer({
           </Tabs>
         </DialogContent>
       </Dialog>
+      <AlertEditorDialog
+        open={alertOpen}
+        onOpenChange={setAlertOpen}
+        symbol={symbol}
+        name={name}
+        price={price}
+        drawings={drawings}
+        channels={settings.alertChannels}
+        initialLevel={price}
+        onSave={(rule) => {
+          if (settings.alerts.length >= MAX_ALERTS) {
+            setAlertNotice(
+              `Has alcanzado el límite de ${MAX_ALERTS} alertas. Elimina alguna en el panel «Alertas».`,
+            );
+            setAlertOpen(false);
+            return;
+          }
+          onUpdateSettings((current) => ({ alerts: [...current.alerts, rule] }));
+          setAlertOpen(false);
+        }}
+      />
+      <PositionSizeDialog
+        open={posSizeOpen}
+        onOpenChange={setPosSizeOpen}
+        symbol={symbol}
+        price={price}
+        bars={candleBars}
+        formatPrice={(value) => formatQuotePrice(symbol, value)}
+      />
+      {alertNotice ? (
+        <div
+          role="status"
+          className="fixed bottom-4 left-1/2 z-[60] flex -translate-x-1/2 items-center gap-2.5 rounded-[10px] border border-line bg-panel px-3.5 py-2 text-[11.5px] text-fg shadow-xl"
+        >
+          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-down" aria-hidden="true" />
+          <span>{alertNotice}</span>
+          <button
+            type="button"
+            onClick={() => setAlertNotice(null)}
+            aria-label="Cerrar aviso"
+            className="text-muted transition-colors hover:text-fg"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
+      <DataExplorer
+        open={dataOpen}
+        onOpenChange={setDataOpen}
+        symbol={symbol}
+        name={name}
+        interval={interval}
+        rangeKey={rangeKey}
+        bars={
+          intraday && legendLiveBar && bars.length > 0
+            ? [...bars.slice(0, -1), legendLiveBar]
+            : bars
+        }
+        formatPrice={(value) => formatQuotePrice(symbol, value)}
+        visibleRange={visibleRange}
+      />
     </div>
   );
 }

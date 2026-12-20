@@ -1,6 +1,28 @@
 import * as React from "react";
-import { ListPlus, Plus, Search, X } from "lucide-react";
+import {
+  LayoutGrid,
+  List as ListIcon,
+  ListPlus,
+  Plus,
+  Save,
+  Search,
+  SlidersHorizontal,
+  Table2,
+  Trash2,
+  X,
+} from "lucide-react";
+import { ScreenerPanel } from "@/components/ScreenerPanel";
 import { SparkAreaChart } from "@/components/tremor/SparkChart";
+import { WatchHeatmapView } from "@/components/WatchHeatmapView";
+import { WatchTableView } from "@/components/WatchTableView";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -29,8 +51,27 @@ import {
   type ExchangeId,
 } from "@/lib/catalog";
 import { formatQuotePrice, formatSignedPercent, toneClass } from "@/lib/format";
-import { SECTIONS } from "@/lib/market";
-import type { Quote, SearchResult, WatchItem } from "@/lib/types";
+import { SECTIONS, sectionForSymbol } from "@/lib/market";
+import {
+  filterScreenerRows,
+  parseTvList,
+  screenerToCsv,
+  watchlistToTvText,
+} from "@/lib/screener";
+import type {
+  HeatmapPeriod,
+  HeatmapWeight,
+  Quote,
+  SavedScreen,
+  ScreenFilter,
+  ScreenerRow,
+  SearchResult,
+  ToastTone,
+  WatchFlag,
+  WatchItem,
+  WatchList,
+  WatchlistView,
+} from "@/lib/types";
 import { cn } from "@/lib/utils";
 
 export interface WatchSidebarProps {
@@ -43,8 +84,36 @@ export interface WatchSidebarProps {
   onRemove: (symbol: string) => void;
   onAdd: (item: { symbol: string; name: string }) => void;
   onOpenPalette: () => void;
+  view?: WatchlistView;
+  onViewChange?: (view: WatchlistView) => void;
+  heatmapPeriod?: HeatmapPeriod;
+  onHeatmapPeriodChange?: (period: HeatmapPeriod) => void;
+  heatmapWeight?: HeatmapWeight;
+  onHeatmapWeightChange?: (weight: HeatmapWeight) => void;
+  flags?: Record<string, WatchFlag | undefined>;
+  onToggleFlag?: (symbol: string) => void;
+  onUpdateItem?: (symbol: string, patch: Partial<WatchItem>) => void;
+  onReplaceWatchlist?: (items: WatchItem[]) => void;
+  savedScreens?: SavedScreen[];
+  onSavedScreensChange?: (screens: SavedScreen[]) => void;
+  lists?: WatchList[];
+  activeListId?: string | null;
+  onSaveList?: (name: string) => void;
+  onSwitchList?: (id: string | null) => void;
+  onDeleteList?: (id: string) => void;
+  pushToast?: (tone: ToastTone, title: string, description?: string) => void;
 }
 
+const VIEW_OPTIONS: Array<{
+  id: WatchlistView;
+  label: string;
+  title: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "list", label: "Lista", title: "Lista con minigráficas", icon: ListIcon },
+  { id: "table", label: "Tabla", title: "Tabla con rendimiento, RSI y fundamentales", icon: Table2 },
+  { id: "heatmap", label: "Mapa", title: "Mapa de calor por rendimiento", icon: LayoutGrid },
+];
 const SECTION_ORDER: string[] = [...SECTIONS];
 
 /** Color del punto por categoría (solo estética local de la lista). */
@@ -68,7 +137,47 @@ export function WatchSidebar({
   onRemove,
   onAdd,
   onOpenPalette,
+  view: viewProp,
+  onViewChange,
+  heatmapPeriod: heatmapPeriodProp,
+  onHeatmapPeriodChange,
+  heatmapWeight: heatmapWeightProp,
+  onHeatmapWeightChange,
+  flags,
+  onToggleFlag,
+  onUpdateItem,
+  onReplaceWatchlist,
+  savedScreens: savedScreensProp,
+  onSavedScreensChange,
+  lists: listsProp,
+  activeListId = null,
+  onSaveList,
+  onSwitchList,
+  onDeleteList,
+  pushToast,
 }: WatchSidebarProps) {
+  const [localView, setLocalView] = React.useState<WatchlistView>("list");
+  const view = viewProp ?? localView;
+  const setView = onViewChange ?? setLocalView;
+  const [localPeriod, setLocalPeriod] = React.useState<HeatmapPeriod>("1D");
+  const period = heatmapPeriodProp ?? localPeriod;
+  const setPeriod = onHeatmapPeriodChange ?? setLocalPeriod;
+  const [localWeight, setLocalWeight] = React.useState<HeatmapWeight>("cap");
+  const weight = heatmapWeightProp ?? localWeight;
+  const setWeight = onHeatmapWeightChange ?? setLocalWeight;
+  const [localScreens, setLocalScreens] = React.useState<SavedScreen[]>([]);
+  const screens = savedScreensProp ?? localScreens;
+  const setScreens = onSavedScreensChange ?? setLocalScreens;
+  const [screenerOpen, setScreenerOpen] = React.useState(false);
+  const [presetId, setPresetId] = React.useState<string>("all");
+  const [screenQuery, setScreenQuery] = React.useState("");
+  const [screenFilters, setScreenFilters] = React.useState<ScreenFilter[]>([]);
+  const [rows, setRows] = React.useState<ScreenerRow[]>([]);
+  const [rowsLoading, setRowsLoading] = React.useState(false);
+  const [rowsError, setRowsError] = React.useState<string | null>(null);
+  const [rowsNonce, setRowsNonce] = React.useState(0);
+  const [listDialogOpen, setListDialogOpen] = React.useState(false);
+  const [listName, setListName] = React.useState("");
   const [query, setQuery] = React.useState("");
   const [category, setCategory] = React.useState<AssetCategory>("todas");
   const [exchange, setExchange] = React.useState<ExchangeId>("todos");
@@ -159,6 +268,176 @@ export function WatchSidebar({
       items: map.get(section) ?? [],
     })).filter((group) => group.items.length > 0);
   }, [watchlist]);
+
+  // Datos del cribador: se piden al backend cuando hacen falta (tabla, mapa o panel de filtros abierto).
+  const needsScreener = view !== "list" || screenerOpen;
+  const watchSymbolsKey = watchlist.map((item) => item.symbol).join(",");
+  React.useEffect(() => {
+    if (!needsScreener) return;
+    const symbols = watchSymbolsKey.split(",").filter(Boolean);
+    if (symbols.length === 0) {
+      setRows([]);
+      setRowsLoading(false);
+      setRowsError(null);
+      return;
+    }
+    let cancelled = false;
+    setRowsLoading(true);
+    setRowsError(null);
+    const chunks: string[][] = [];
+    for (let index = 0; index < symbols.length; index += 50) {
+      chunks.push(symbols.slice(index, index + 50));
+    }
+    Promise.all(chunks.map((chunk) => api.fetchScreener(chunk)))
+      .then((lists) => {
+        if (cancelled) return;
+        setRows(lists.flat().filter(Boolean));
+        setRowsLoading(false);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        setRowsError(error instanceof Error ? error.message : String(error));
+        setRowsLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [needsScreener, watchSymbolsKey, rowsNonce]);
+
+  // Si el backend no responde, la tabla y el mapa siguen funcionando con las cotizaciones disponibles.
+  const effectiveRows = React.useMemo<ScreenerRow[]>(() => {
+    const base: ScreenerRow[] =
+      rows.length > 0
+        ? rows
+        : watchlist.map((item) => {
+            const quote = quotes[item.symbol];
+            return {
+              symbol: item.symbol,
+              name: quote?.name ?? item.name,
+              price: quote?.price ?? null,
+              changePct: quote?.changePercent ?? null,
+              perf1w: null,
+              perf1m: null,
+              perfYtd: null,
+              perf1y: null,
+              rsi14: null,
+              sma50: null,
+              sma200: null,
+              dist50: null,
+              dist200: null,
+              off52High: null,
+              pe: quote?.trailingPE ?? null,
+              dividendYield: quote?.dividendYield ?? null,
+              marketCap: null,
+              avgVolume: quote?.averageDailyVolume ?? null,
+              relVolume: null,
+              nextEarnings: quote?.earningsTimestamp ?? null,
+            };
+          });
+    return base.map((row) => {
+      const quote = quotes[row.symbol];
+      if (!quote) return row;
+      const price =
+        typeof quote.price === "number" && Number.isFinite(quote.price)
+          ? quote.price
+          : row.price;
+      const changePct =
+        typeof quote.changePercent === "number" && Number.isFinite(quote.changePercent)
+          ? quote.changePercent
+          : row.changePct;
+      return price === row.price && changePct === row.changePct
+        ? row
+        : { ...row, price, changePct };
+    });
+  }, [rows, watchlist, quotes]);
+
+  const filteredRows = React.useMemo(
+    () =>
+      filterScreenerRows(effectiveRows, {
+        query: screenQuery,
+        presetId,
+        filters: screenFilters,
+      }),
+    [effectiveRows, screenQuery, presetId, screenFilters],
+  );
+
+  const handleExportCsv = async () => {
+    try {
+      const result = await api.saveExport(
+        "lista_seguimiento.csv",
+        screenerToCsv(filteredRows),
+      );
+      pushToast?.("success", "Tabla exportada", result.path);
+    } catch (error) {
+      pushToast?.(
+        "error",
+        "No se pudo exportar la tabla",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
+
+  const handleExportList = async () => {
+    try {
+      const result = await api.saveExport("lista_seguimiento.txt", watchlistToTvText(watchlist));
+      pushToast?.("success", "Lista exportada", result.path);
+    } catch (error) {
+      pushToast?.(
+        "error",
+        "No se pudo exportar la lista",
+        error instanceof Error ? error.message : String(error),
+      );
+    }
+  };
+
+  const handleImportList = (text: string, mode: "replace" | "add") => {
+    const parsed = parseTvList(text);
+    if (parsed.length === 0) {
+      pushToast?.("error", "No se encontraron símbolos", "Revisa el texto pegado.");
+      return;
+    }
+    const base = mode === "replace" && onReplaceWatchlist ? [] : watchlist.map((item) => ({ ...item }));
+    const seen = new Set(base.map((item) => item.symbol.toUpperCase()));
+    let added = 0;
+    for (const entry of parsed) {
+      const sym = entry.symbol.toUpperCase();
+      if (seen.has(sym)) continue;
+      seen.add(sym);
+      base.push({
+        symbol: sym,
+        name: entry.name || prettySymbol(sym),
+        section: sectionForSymbol(sym),
+      });
+      added += 1;
+    }
+    if (onReplaceWatchlist) {
+      onReplaceWatchlist(base);
+    } else if (mode === "replace") {
+      for (const item of watchlist) onRemove(item.symbol);
+      for (const entry of parsed) onAdd({ symbol: entry.symbol, name: entry.name });
+    } else {
+      for (const entry of parsed) onAdd({ symbol: entry.symbol, name: entry.name });
+    }
+    pushToast?.(
+      "success",
+      mode === "replace" && onReplaceWatchlist ? "Lista reemplazada" : "Símbolos añadidos",
+      `${added} nuevos · ${base.length} en total`,
+    );
+  };
+
+  const handleSaveScreen = (name: string) => {
+    const clean = name.trim() || `Pantalla ${screens.length + 1}`;
+    const screen: SavedScreen = {
+      id: `scr_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      name: clean,
+      query: screenQuery,
+      preset: presetId,
+      filters: screenFilters.map((filter) => ({ ...filter })),
+      createdAt: Date.now(),
+    };
+    setScreens([...screens, screen]);
+    pushToast?.("success", `Pantalla «${clean}» guardada`);
+  };
 
   const renderRow = (item: WatchItem) => {
     const quote = quotes[item.symbol];
@@ -261,28 +540,157 @@ export function WatchSidebar({
   const showAddSection = searching || remoteMatches.length > 0;
   const activeFilters = filtersActive || trimmed.length > 0;
 
+  const handleToggleFlag = (target: string) => {
+    if (onToggleFlag) {
+      onToggleFlag(target);
+      return;
+    }
+    if (!onUpdateItem) return;
+    const item = watchlist.find((entry) => entry.symbol === target);
+    if (!item) return;
+    const order = [undefined, "red", "amber", "green", "blue"] as const;
+    const index = order.indexOf(item.flag as (typeof order)[number]);
+    onUpdateItem(target, { flag: order[(index + 1) % order.length] });
+  };
+
+  const wide = view !== "list" || screenerOpen;
   return (
-    <aside className="panel flex w-[268px] shrink-0 flex-col overflow-hidden">
-      <div className="flex items-center justify-between px-3 pb-2 pt-3">
-        <div className="flex items-center gap-2">
-          <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted">
-            Lista de seguimiento
+    <aside
+      className={cn(
+        "panel flex shrink-0 flex-col overflow-hidden",
+        wide ? "w-[468px]" : "w-[268px]",
+      )}
+    >
+      <div className="flex items-center justify-between gap-2 px-3 pb-1.5 pt-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <h2 className="truncate text-[10.5px] font-semibold uppercase tracking-[0.12em] text-muted">
+            {view === "table"
+              ? "Tabla de seguimiento"
+              : view === "heatmap"
+                ? "Mapa de calor"
+                : "Lista de seguimiento"}
           </h2>
           <span className="num rounded-full border border-line bg-white/[0.03] px-1.5 py-px text-[9.5px] text-dim">
             {watchlist.length}
           </span>
         </div>
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          aria-label="Buscar y añadir activos"
-          title="Buscar activos (Ctrl K)"
-          className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
-        >
-          <Plus className="h-3.5 w-3.5" />
-        </button>
+        <div className="flex items-center gap-1">
+          {onSaveList ? (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setListName("");
+                    setListDialogOpen(true);
+                  }}
+                  aria-label="Guardar lista actual con nombre"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                </button>
+              </TooltipTrigger>
+              <TooltipContent>Guardar lista con nombre</TooltipContent>
+            </Tooltip>
+          ) : null}
+          <button
+            type="button"
+            onClick={onOpenPalette}
+            aria-label="Buscar y añadir activos"
+            title="Buscar activos (Ctrl K)"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+          >
+            <Plus className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
+      <div className="flex items-center gap-1.5 px-3 pb-1.5">
+        <div
+          className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5"
+          role="group"
+          aria-label="Vista de la lista"
+        >
+          {VIEW_OPTIONS.map((option) => {
+            const Icon = option.icon;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                onClick={() => setView(option.id)}
+                aria-pressed={view === option.id}
+                title={option.title}
+                className={cn(
+                  "inline-flex h-7 items-center gap-1 rounded-[8px] px-1.5 text-[10.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                  view === option.id
+                    ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                    : "text-muted hover:text-fg",
+                )}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {option.label}
+              </button>
+            );
+          })}
+        </div>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <button
+              type="button"
+              onClick={() => setScreenerOpen((open) => !open)}
+              aria-pressed={screenerOpen}
+              aria-label="Mostrar u ocultar el cribador"
+              className={cn(
+                "ml-auto inline-flex h-7 items-center gap-1.5 rounded-[9px] border px-2 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                screenerOpen
+                  ? "border-brand/40 bg-brand/12 text-brand"
+                  : "border-line bg-panel-2 text-muted hover:text-fg",
+              )}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              {wide ? (view === "list" ? "Cribar" : "Filtros") : null}
+            </button>
+          </TooltipTrigger>
+          <TooltipContent>Presets, filtros numéricos y pantallas guardadas</TooltipContent>
+        </Tooltip>
+      </div>
+
+      {(listsProp?.length ?? 0) > 0 || activeListId ? (
+        <div className="flex items-center gap-1.5 px-3 pb-1.5">
+          <Select
+            value={activeListId ?? "__main__"}
+            onValueChange={(value) => onSwitchList?.(value === "__main__" ? null : value)}
+          >
+            <SelectTrigger
+              aria-label="Lista de seguimiento activa"
+              className="h-7 min-w-0 flex-1 rounded-[8px] bg-panel-2 px-2 text-[11px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0"
+            >
+              <SelectValue placeholder="Lista" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="__main__">Lista principal</SelectItem>
+              {(listsProp ?? []).map((list) => (
+                <SelectItem key={list.id} value={list.id}>
+                  {list.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {activeListId && onDeleteList ? (
+            <button
+              type="button"
+              onClick={() => onDeleteList(activeListId)}
+              aria-label="Eliminar lista guardada"
+              title="Eliminar lista guardada"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {view === "list" ? (
       <div className="px-3 pb-2">
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-dim" />
@@ -356,9 +764,89 @@ export function WatchSidebar({
           </Select>
         </div>
       </div>
+      ) : null}
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
-        {!searchActive ? (
+      <div
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto pb-3",
+          view === "list" ? "px-2" : "px-3",
+        )}
+      >
+        {screenerOpen ? (
+          <div className="pb-1">
+            <ScreenerPanel
+              rows={effectiveRows}
+              shownCount={filteredRows.length}
+              presetId={presetId}
+              onPresetChange={setPresetId}
+              query={screenQuery}
+              onQueryChange={setScreenQuery}
+              filters={screenFilters}
+              onFiltersChange={setScreenFilters}
+              savedScreens={screens}
+              onSaveScreen={handleSaveScreen}
+              onApplyScreen={(screen) => {
+                setPresetId(screen.preset ?? "all");
+                setScreenQuery(screen.query ?? "");
+                setScreenFilters(Array.isArray(screen.filters) ? screen.filters : []);
+                pushToast?.("info", `Pantalla «${screen.name}» aplicada`);
+              }}
+              onDeleteScreen={(id) => setScreens(screens.filter((screen) => screen.id !== id))}
+              onExportCsv={() => {
+                void handleExportCsv();
+              }}
+              onImportList={handleImportList}
+              onExportList={() => {
+                void handleExportList();
+              }}
+              watchlistCount={watchlist.length}
+              loading={rowsLoading}
+              error={rowsError}
+              onRetry={() => setRowsNonce((nonce) => nonce + 1)}
+              pushToast={pushToast}
+            />
+            <div className="my-2 border-b border-line" />
+          </div>
+        ) : null}
+
+        {view === "table" ? (
+          <WatchTableView
+            rows={filteredRows}
+            quotes={quotes}
+            selectedSymbol={selectedSymbol}
+            onSelect={onSelect}
+            onRemove={onRemove}
+            onToggleFlag={handleToggleFlag}
+            flags={flags}
+            onExportCsv={() => {
+              void handleExportCsv();
+            }}
+            loading={rowsLoading}
+            emptyHint={
+              filteredRows.length === 0 && watchlist.length > 0
+                ? "Ningún activo cumple los filtros actuales."
+                : "Añade activos a tu lista para ver la tabla."
+            }
+          />
+        ) : view === "heatmap" ? (
+          <WatchHeatmapView
+            rows={filteredRows}
+            quotes={quotes}
+            selectedSymbol={selectedSymbol}
+            onSelect={onSelect}
+            period={period}
+            weight={weight}
+            onPeriodChange={setPeriod}
+            onWeightChange={setWeight}
+            flags={flags}
+            loading={rowsLoading}
+            emptyHint={
+              filteredRows.length === 0 && watchlist.length > 0
+                ? "Ningún activo cumple los filtros actuales."
+                : "Añade activos a tu lista para ver el mapa de calor."
+            }
+          />
+        ) : !searchActive ? (
           grouped.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-1.5 px-4 py-12 text-center">
               <ListPlus className="h-5 w-5 text-dim" />
@@ -506,6 +994,50 @@ export function WatchSidebar({
           </>
         )}
       </div>
+      {onSaveList ? (
+        <Dialog open={listDialogOpen} onOpenChange={setListDialogOpen}>
+          <DialogContent className="max-w-sm">
+            <DialogHeader>
+              <DialogTitle>Guardar lista con nombre</DialogTitle>
+              <DialogDescription>
+                Se guarda una copia de tus {watchlist.length} activos. Podrás volver a cargarla
+                desde el selector de listas.
+              </DialogDescription>
+            </DialogHeader>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                onSaveList(listName);
+                setListDialogOpen(false);
+              }}
+              className="mt-2 flex flex-col gap-3"
+            >
+              <Input
+                value={listName}
+                onChange={(event) => setListName(event.target.value)}
+                placeholder={`Lista ${(listsProp?.length ?? 0) + 1}`}
+                aria-label="Nombre de la lista"
+                maxLength={60}
+                autoFocus
+              />
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setListDialogOpen(false)}
+                >
+                  Cancelar
+                </Button>
+                <Button type="submit" variant="default" size="sm">
+                  <Save className="h-3.5 w-3.5" />
+                  Guardar lista
+                </Button>
+              </div>
+            </form>
+          </DialogContent>
+        </Dialog>
+      ) : null}
     </aside>
   );
 }

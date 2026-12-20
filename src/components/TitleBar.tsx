@@ -1,5 +1,18 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { Check, Minus, Search, Square, X } from "lucide-react";
+import {
+  BarChart3,
+  Bell,
+  Check,
+  DatabaseBackup,
+  Keyboard,
+  LayoutGrid,
+  Minus,
+  Search,
+  Square,
+  X,
+} from "lucide-react";
+import { AppearanceMenu } from "@/components/AppearanceMenu";
+import type { AppearanceSettings } from "@/lib/types";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { WattMark } from "@/components/WattMark";
@@ -29,11 +42,27 @@ export function TitleBar({
   savedAt,
   onOpenPalette,
   desktop,
+  appearance,
+  onAppearanceChange,
+  onOpenShortcuts,
+  alertCount = 0,
+  onOpenAlerts,
+  onOpenResearch,
+  onOpenMultiChart,
+  onOpenBackup,
 }: {
   feed: FeedStatus;
   savedAt: number | null;
   onOpenPalette: () => void;
   desktop: boolean;
+  appearance?: AppearanceSettings;
+  onAppearanceChange?: (next: AppearanceSettings) => void;
+  onOpenShortcuts?: () => void;
+  alertCount?: number;
+  onOpenAlerts?: () => void;
+  onOpenResearch?: () => void;
+  onOpenMultiChart?: () => void;
+  onOpenBackup?: () => void;
 }) {
   const win = desktop ? getCurrentWindow() : null;
   const isMac =
@@ -77,6 +106,71 @@ export function TitleBar({
       </button>
 
       <div className="flex h-full items-center">
+        <div className="mr-1.5 flex items-center gap-1">
+          {appearance && onAppearanceChange ? (
+            <AppearanceMenu appearance={appearance} onChange={onAppearanceChange} />
+          ) : null}
+          {onOpenMultiChart ? (
+            <button
+              type="button"
+              onClick={onOpenMultiChart}
+              title="Multi-gráfico"
+              aria-label="Abrir multi-gráfico"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {onOpenResearch ? (
+            <button
+              type="button"
+              onClick={onOpenResearch}
+              title="Centro de análisis: detalles, rendimiento, noticias, opciones, notas…"
+              aria-label="Abrir centro de análisis"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            >
+              <BarChart3 className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {onOpenAlerts ? (
+            <button
+              type="button"
+              onClick={onOpenAlerts}
+              title={alertCount > 0 ? `${alertCount} alertas activas` : "Alertas"}
+              aria-label={alertCount > 0 ? `Abrir alertas, ${alertCount} activas` : "Abrir alertas"}
+              className="relative inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              {alertCount > 0 ? (
+                <span className="num absolute -right-0.5 -top-0.5 min-w-[14px] rounded-full bg-brand/90 px-1 text-[9px] font-semibold leading-[14px] text-[#061016]">
+                  {alertCount > 99 ? "99+" : alertCount}
+                </span>
+              ) : null}
+            </button>
+          ) : null}
+          {onOpenBackup ? (
+            <button
+              type="button"
+              onClick={onOpenBackup}
+              title="Respaldo y datos"
+              aria-label="Abrir respaldo y datos"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            >
+              <DatabaseBackup className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {onOpenShortcuts ? (
+            <button
+              type="button"
+              onClick={onOpenShortcuts}
+              title="Atajos de teclado (?)"
+              aria-label="Ver atajos de teclado"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+        </div>
         <div
           className="mr-2 flex items-center gap-1.5"
           title={feed.detail}

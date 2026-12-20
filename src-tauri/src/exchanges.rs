@@ -700,6 +700,7 @@ pub fn parse_binance_tickers(body: &Value, exchange: Exchange) -> Vec<Quote> {
             fifty_two_week_low: None,
             market_cap: None,
             fallback: false,
+            ..Default::default()
         });
     }
     out
@@ -847,6 +848,7 @@ pub fn parse_coinbase_ticker(body: &Value, exchange: Exchange, raw: &str) -> Opt
         fifty_two_week_low: None,
         market_cap: None,
         fallback: false,
+        ..Default::default()
     })
 }
 
@@ -1018,6 +1020,7 @@ pub fn parse_bybit_ticker(body: &Value, exchange: Exchange, raw: &str) -> Option
         fifty_two_week_low: None,
         market_cap: None,
         fallback: false,
+        ..Default::default()
     })
 }
 

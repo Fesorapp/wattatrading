@@ -639,6 +639,8 @@ export interface ThesisEntry {
   why: string;
   target: string;
   exit: string;
+  /** Notas libres del formulario de tesis (opcional). */
+  notes?: string;
   updatedAt: number;
 }
 
@@ -712,6 +714,8 @@ export interface ChartLayout {
   syncCrosshair: boolean;
   syncTime: boolean;
   multiTimeframe?: boolean;
+  /** Formato del diseño; desde 2 la sincronización de crosshair es configurable. */
+  version?: number;
   updatedAt: number;
 }
 

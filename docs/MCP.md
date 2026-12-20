@@ -33,7 +33,7 @@ Al arrancar la ventana, el backend Rust (`src-tauri/src/bridge.rs`):
 2. Genera un token aleatorio (48 caracteres hexadecimales) y escribe `bridge.json` en `%APPDATA%\com.wattatrading.desktop\`:
 
    ```json
-   { "port": 50592, "token": "…", "pid": 66312, "startedAt": 1797728500, "version": "0.1.0" }
+   { "port": 50592, "token": "…", "pid": 66312, "startedAt": 1797728500, "version": "0.2.0" }
    ```
 
 3. Acepta solo `POST /rpc` con cabecera `Authorization: Bearer <token>` (comparación en tiempo constante) y cuerpo `{ "method": "…", "params": { … } }`.

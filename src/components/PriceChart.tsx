@@ -1,6 +1,5 @@
 import * as React from "react";
 import {
-  CandlestickSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
@@ -8,17 +7,37 @@ import {
   LineStyle,
   createChart,
   createSeriesMarkers,
-  type CandlestickData,
   type HistogramData,
   type IChartApi,
   type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
   type SeriesMarker,
+  type SeriesType,
+  type TickMarkType,
   type Time,
 } from "lightweight-charts";
 import { CandlestickChart, Loader2 } from "lucide-react";
-import { prepareBars, timeKey, timeLabel, type ChartBar } from "@/lib/chartTime";
+import { prepareBars, timeKey, type ChartBar } from "@/lib/chartTime";
+import {
+  addMainSeries,
+  applyMainSeriesTheme,
+  buildDisplayBars,
+  buildEventMarkers,
+  buildVolumeData,
+  computeAutoLevels,
+  computeHeikinAshi,
+  DEFAULT_CHART_THEME,
+  formatChartTime,
+  formatTickMark,
+  readChartTheme,
+  resolveTimeFormatConfig,
+  setMainSeriesData,
+  toLwScaleMode,
+  withAlpha,
+  type ChartTheme,
+  type TimeFormatConfig,
+} from "@/lib/chartView";
 import {
   drawingPointCount,
   isAnnotationKind,
@@ -31,9 +50,11 @@ import { computeIndicator, type LineSpec, type SeriesValues } from "@/lib/indica
 import type { ScriptView } from "@/lib/wrun/useScriptResults";
 import { applyLiveTick, type LiveBar, type LiveTick } from "@/lib/live";
 import { INTERVAL_SECONDS } from "@/lib/market";
-import { uid } from "@/lib/trading";
+import { DEFAULT_CHART_DISPLAY, uid } from "@/lib/trading";
 import type {
+  ChartDisplaySettings,
   ChartResponse,
+  ChartType,
   Drawing,
   DrawingKind,
   DrawingPoint,
@@ -42,9 +63,6 @@ import type {
   ScriptConfig,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const UP = "#22C55E";
-const DOWN = "#EF4444";
 
 export type DrawingTool = "cursor" | DrawingKind | "eraser";
 
@@ -67,6 +85,69 @@ export interface ChartHoverInfo {
     format: "price" | "plain";
     digits?: number;
   }>;
+}
+
+export interface VisibleBarRange {
+  /** Índice de la primera vela visible (inclusivo). */
+  from: number;
+  /** Índice de la última vela visible (inclusivo). */
+  to: number;
+}
+
+/** Punto de crosshair compartido entre paneles del multi-gráfico. */
+export interface CrosshairSyncPoint {
+  /** Instante de la vela en segundos epoch (comparable entre intervalos). */
+  time: number;
+  /** Precio de referencia de la vela (su cierre). */
+  price: number;
+}
+
+export interface PriceChartHandle {
+  /** Captura el gráfico como dataURL PNG; null si no se pudo. */
+  screenshot(): string | null;
+  /** Rango de índices de velas visibles, acotado a las velas cargadas. */
+  getVisibleBarRange(): VisibleBarRange | null;
+  /**
+   * Coloca el crosshair sobre la vela más cercana al instante dado (segundos
+   * epoch). Si `price` es visible en este gráfico se usa tal cual; si no, se
+   * usa el cierre de la vela.
+   */
+  setExternalCrosshair(time: number, price?: number | null): void;
+  /** Oculta el crosshair colocado desde fuera sin reenviar el evento. */
+  clearExternalCrosshair(): void;
+}
+
+/**
+ * Índice de la vela más cercana a un instante, prefiriendo el mismo día UTC
+ * para que diario y intradía se alineen aunque sus horas de origen difieran.
+ */
+function findSyncBarIndex(bars: ChartBar[], targetSeconds: number): number | null {
+  if (bars.length === 0) return null;
+  let lo = 0;
+  let hi = bars.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (bars[mid].raw < targetSeconds) lo = mid + 1;
+    else hi = mid;
+  }
+  const candidates: number[] = [];
+  if (lo >= 0 && lo < bars.length) candidates.push(lo);
+  if (lo > 0) candidates.push(lo - 1);
+  const targetDay = Math.floor(targetSeconds / 86_400);
+  const sameDay = candidates.filter(
+    (index) => Math.floor(bars[index].raw / 86_400) === targetDay,
+  );
+  const pool = sameDay.length > 0 ? sameDay : candidates;
+  let best = pool[0];
+  let bestDistance = Math.abs(bars[best].raw - targetSeconds);
+  for (let i = 1; i < pool.length; i += 1) {
+    const distance = Math.abs(bars[pool[i]].raw - targetSeconds);
+    if (distance < bestDistance) {
+      best = pool[i];
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 export type ScriptResultView = ScriptView;
@@ -96,10 +177,89 @@ export interface PriceChartProps {
   viewKey?: string;
   /** Capa opcional del visor: herramientas de dibujo, indicadores, scripts y leyenda al pasar el cursor. */
   workspace?: ChartWorkspace | null;
+  /** Ajustes de visualización del gráfico (tipo, escala, visibilidad, eventos…). */
+  display?: ChartDisplaySettings;
+  /** Clave que cambia cuando cambian tema/esquema/brillo para recalcular los colores. */
+  appearanceKey?: string;
+  onVisibleRangeChange?: (range: VisibleBarRange | null) => void;
+  onChartHandle?: (handle: PriceChartHandle | null) => void;
   onExpandRequest?: () => void;
-}
+  /** Imán: ajusta los puntos nuevos al OHLC de la vela más cercana. */
+  magnet?: boolean;
+  /** Se invoca cuando un dibujo termina de crearse (útil para «mantener herramienta»). */
+  onDrawingComplete?: () => void;
+  /** Avisa del crosshair movido por el usuario para sincronizarlo con otros paneles. */
+  onCrosshairSync?: (point: CrosshairSyncPoint | null) => void;
+};
 
 type IndicatorSeries = ISeriesApi<"Line"> | ISeriesApi<"Histogram">;
+
+type MarkerSlot = {
+  series: ISeriesApi<SeriesType>;
+  plugin: ISeriesMarkersPluginApi<Time>;
+};
+
+function syncMarkerSlot(
+  slotRef: { current: MarkerSlot | null },
+  series: ISeriesApi<SeriesType>,
+  markers: SeriesMarker<Time>[],
+): void {
+  const slot = slotRef.current;
+  if (slot && slot.series === series) {
+    slot.plugin.setMarkers(markers);
+    return;
+  }
+  if (markers.length === 0) {
+    slotRef.current = null;
+    return;
+  }
+  try {
+    slotRef.current = { series, plugin: createSeriesMarkers(series, markers) };
+  } catch {
+    slotRef.current = null;
+  }
+}
+
+function precisionFor(data: ChartResponse): number {
+  const lastClose =
+    data.candles[data.candles.length - 1]?.close ??
+    data.regularMarketPrice ??
+    100;
+  return Math.min(
+    6,
+    Math.max(2, priceDigits(data.symbol, data.regularMarketPrice ?? lastClose)),
+  );
+}
+
+function scaleBar(bar: ChartBar, factor: number): ChartBar {
+  if (!Number.isFinite(factor) || factor <= 0 || factor === 1) return bar;
+  return {
+    ...bar,
+    open: bar.open * factor,
+    high: bar.high * factor,
+    low: bar.low * factor,
+    close: bar.close * factor,
+  };
+}
+
+/** Ajusta un precio al valor OHLC más cercano de la vela; conserva el original si no hay barra válida. */
+function snapPriceToBar(price: number, bar: ChartBar | undefined): number {
+  if (!bar) return price;
+  const candidates = [bar.open, bar.high, bar.low, bar.close].filter((value) =>
+    Number.isFinite(value),
+  );
+  if (candidates.length === 0) return price;
+  let best = price;
+  let bestDistance = Infinity;
+  for (const candidate of candidates) {
+    const distance = Math.abs(candidate - price);
+    if (distance < bestDistance) {
+      bestDistance = distance;
+      best = candidate;
+    }
+  }
+  return Number.isFinite(best) ? best : price;
+}
 
 export function PriceChart({
   data,
@@ -108,17 +268,28 @@ export function PriceChart({
   live = null,
   viewKey = "",
   workspace = null,
+  display = DEFAULT_CHART_DISPLAY,
+  appearanceKey = "",
+  onVisibleRangeChange,
+  onChartHandle,
   onExpandRequest,
+  magnet = false,
+  onDrawingComplete,
+  onCrosshairSync,
 }: PriceChartProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const chartRef = React.useRef<IChartApi | null>(null);
-  const candleRef = React.useRef<ISeriesApi<"Candlestick"> | null>(null);
+  const mainSeriesRef = React.useRef<ISeriesApi<SeriesType> | null>(null);
+  const mainTypeRef = React.useRef<ChartType>("candles");
   const volumeRef = React.useRef<ISeriesApi<"Histogram"> | null>(null);
   const linesRef = React.useRef<IPriceLine[]>([]);
   const lastBarRef = React.useRef<LiveBar | null>(null);
   const previousVolumeRef = React.useRef<number | null>(null);
   const viewKeyRef = React.useRef<string | null>(null);
   const barsRef = React.useRef<ChartBar[]>([]);
+  const displayBarsRef = React.useRef<ChartBar[]>([]);
+  const factorsRef = React.useRef<Map<number, number>>(new Map());
+  const lastFactorRef = React.useRef(1);
   const barIndexRef = React.useRef<Map<string, number>>(new Map());
   const hoverValuesRef = React.useRef<
     Array<{
@@ -130,13 +301,35 @@ export function PriceChart({
     }>
   >([]);
   const indicatorSeriesRef = React.useRef<IndicatorSeries[]>([]);
-  const markersRef = React.useRef<{
-    chart: IChartApi;
-    series: ISeriesApi<"Candlestick">;
-    plugin: ISeriesMarkersPluginApi<Time>;
-  } | null>(null);
+  const strategyMarkersRef = React.useRef<SeriesMarker<Time>[]>([]);
+  const eventMarkersRef = React.useRef<SeriesMarker<Time>[]>([]);
+  const markersRef = React.useRef<MarkerSlot | null>(null);
+  const eventsPluginRef = React.useRef<MarkerSlot | null>(null);
   const primitiveRef = React.useRef<DrawingsPrimitive | null>(null);
   const draftRef = React.useRef<DraftState | null>(null);
+  const themeRef = React.useRef<ChartTheme>(DEFAULT_CHART_THEME);
+  const dataRef = React.useRef<ChartResponse>(data);
+  dataRef.current = data;
+  const displayRef = React.useRef<ChartDisplaySettings>(display);
+  displayRef.current = display;
+  const formatConfigRef = React.useRef<TimeFormatConfig>({
+    timeZone: undefined,
+    intraday: false,
+  });
+  const lastRangeKeyRef = React.useRef("");
+  const visibleRangeRafRef = React.useRef(0);
+  const onVisibleRangeChangeRef = React.useRef(onVisibleRangeChange);
+  onVisibleRangeChangeRef.current = onVisibleRangeChange;
+  const onChartHandleRef = React.useRef(onChartHandle);
+  onChartHandleRef.current = onChartHandle;
+  const onCrosshairSyncRef = React.useRef(onCrosshairSync);
+  React.useEffect(() => {
+    onCrosshairSyncRef.current = onCrosshairSync;
+  });
+  const applyingExternalRef = React.useRef(false);
+  const lastExternalKeyRef = React.useRef<string | null>(null);
+  const suppressNextClearRef = React.useRef(false);
+  const clearSuppressRafRef = React.useRef(0);
 
   const drawingsRef = React.useRef<Drawing[]>([]);
   drawingsRef.current = workspace?.drawings ?? [];
@@ -152,8 +345,18 @@ export function PriceChart({
   formatPriceRef.current = workspace?.formatPrice ?? formatPriceRef.current;
   const drawingLabelRef = React.useRef("");
   drawingLabelRef.current = workspace?.drawingLabel ?? "";
+  const magnetRef = React.useRef(magnet);
+  const onDrawingCompleteRef = React.useRef<(() => void) | undefined>(undefined);
+  React.useEffect(() => {
+    magnetRef.current = magnet;
+  }, [magnet]);
+  React.useEffect(() => {
+    onDrawingCompleteRef.current = onDrawingComplete;
+  }, [onDrawingComplete]);
 
   const intraday = INTERVAL_SECONDS[interval] < 86_400;
+  const intradayRef = React.useRef(intraday);
+  intradayRef.current = intraday;
   const activeTool = workspace?.tool ?? "cursor";
   const activeIndicators = workspace?.indicators;
   const activeScripts = workspace?.scripts;
@@ -173,62 +376,344 @@ export function PriceChart({
     });
   };
 
-  const timeFormatterRef = React.useRef<(time: Time) => string>((time) =>
-    timeLabel(time),
-  );
-  timeFormatterRef.current = (time) => timeLabel(time);
+  const computeVisibleBarRange = (): VisibleBarRange | null => {
+    const chart = chartRef.current;
+    const length = barsRef.current.length;
+    if (!chart || length === 0) return null;
+    const range = chart.timeScale().getVisibleLogicalRange();
+    if (!range) return null;
+    if (range.to < 0 || range.from > length - 1) return null;
+    const from = Math.max(0, Math.min(length - 1, Math.ceil(range.from)));
+    const to = Math.max(0, Math.min(length - 1, Math.floor(range.to)));
+    if (to < from) return null;
+    return { from, to };
+  };
+
+  const emitVisibleRange = (force = false): void => {
+    const range = computeVisibleBarRange();
+    const key = range ? `${range.from}:${range.to}` : "null";
+    if (!force && key === lastRangeKeyRef.current) return;
+    lastRangeKeyRef.current = key;
+    onVisibleRangeChangeRef.current?.(range);
+  };
+
+  const clearExternalCrosshair = (): void => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    lastExternalKeyRef.current = null;
+    applyingExternalRef.current = true;
+    suppressNextClearRef.current = true;
+    try {
+      chart.clearCrosshairPosition();
+    } catch {
+      // el gráfico pudo reiniciarse
+    } finally {
+      applyingExternalRef.current = false;
+    }
+    if (clearSuppressRafRef.current) cancelAnimationFrame(clearSuppressRafRef.current);
+    clearSuppressRafRef.current = requestAnimationFrame(() => {
+      clearSuppressRafRef.current = 0;
+      suppressNextClearRef.current = false;
+    });
+  };
+
+  const applyExternalCrosshair = (time: number, price?: number | null): void => {
+    const chart = chartRef.current;
+    const series = mainSeriesRef.current;
+    if (!chart || !series || !Number.isFinite(time)) return;
+    const bars = barsRef.current;
+    // Un panel con menos histórico (p. ej. 5D frente a 1A) no debe saltar a su
+    // primera vela cuando la fecha sincronizada es anterior a sus datos.
+    if (bars.length === 0 || time < bars[0].raw) {
+      clearExternalCrosshair();
+      return;
+    }
+    const index = findSyncBarIndex(bars, time);
+    if (index == null) {
+      clearExternalCrosshair();
+      return;
+    }
+    const visible = chart.timeScale().getVisibleLogicalRange();
+    if (visible && (index < visible.from - 0.5 || index > visible.to + 0.5)) {
+      clearExternalCrosshair();
+      return;
+    }
+    const bar = barsRef.current[index];
+    let crosshairPrice = bar.close;
+    if (price != null && Number.isFinite(price)) {
+      const y = series.priceToCoordinate(price);
+      const height = containerRef.current?.clientHeight ?? 0;
+      if (y != null && y >= 0 && y <= height) crosshairPrice = price;
+    }
+    lastExternalKeyRef.current = timeKey(bar.time);
+    suppressNextClearRef.current = false;
+    applyingExternalRef.current = true;
+    try {
+      chart.setCrosshairPosition(crosshairPrice, bar.time, series);
+    } catch {
+      lastExternalKeyRef.current = null;
+    } finally {
+      applyingExternalRef.current = false;
+    }
+  };
+
+  const createDrawingsPrimitive = (): DrawingsPrimitive =>
+    new DrawingsPrimitive({
+      drawings: () => drawingsRef.current,
+      draft: () => draftRef.current,
+      formatPrice: (price) => formatPriceRef.current(price),
+      bars: () => barsRef.current,
+    });
+
+  const syncMarkers = (): void => {
+    const series = mainSeriesRef.current;
+    if (!series) return;
+    syncMarkerSlot(markersRef, series, strategyMarkersRef.current);
+    syncMarkerSlot(eventsPluginRef, series, eventMarkersRef.current);
+  };
+
+  const refreshEventMarkers = (): void => {
+    const dataNow = dataRef.current;
+    const shown = displayRef.current.showEvents;
+    eventMarkersRef.current = shown
+      ? buildEventMarkers(
+          dataNow.events,
+          barsRef.current,
+          intradayRef.current,
+          themeRef.current,
+        )
+      : [];
+    syncMarkers();
+  };
+
+  const rebuildPriceLines = (): void => {
+    const series = mainSeriesRef.current;
+    if (!series) return;
+    for (const line of linesRef.current) {
+      try {
+        series.removePriceLine(line);
+      } catch {
+        // la serie pudo reiniciarse
+      }
+    }
+    linesRef.current = [];
+    const bars = barsRef.current;
+    if (bars.length === 0) return;
+    const dataNow = dataRef.current;
+    const displayNow = displayRef.current;
+    const theme = themeRef.current;
+    const addLine = (
+      price: number | null | undefined,
+      color: string,
+      style: LineStyle,
+      title = "",
+    ): void => {
+      if (price == null || !Number.isFinite(price) || price <= 0) return;
+      try {
+        linesRef.current.push(
+          series.createPriceLine({
+            price,
+            color,
+            lineWidth: 1,
+            lineStyle: style,
+            axisLabelVisible: false,
+            title,
+          }),
+        );
+      } catch {
+        // la serie pudo reiniciarse
+      }
+    };
+    addLine(dataNow.previousClose, withAlpha(theme.muted, 0.58), LineStyle.Dashed);
+    addLine(dataNow.dayHigh, withAlpha(theme.muted, 0.34), LineStyle.Dotted);
+    addLine(dataNow.dayLow, withAlpha(theme.muted, 0.34), LineStyle.Dotted);
+    addLine(dataNow.fiftyTwoWeekHigh, withAlpha(theme.dim, 0.7), LineStyle.Dashed);
+    addLine(dataNow.fiftyTwoWeekLow, withAlpha(theme.dim, 0.7), LineStyle.Dashed);
+    addLine(dataNow.fiftyDayAverage, withAlpha(theme.brand, 0.4), LineStyle.Dotted, "MA50");
+    addLine(dataNow.twoHundredDayAverage, withAlpha(theme.brand, 0.32), LineStyle.Dotted, "MA200");
+    addLine(dataNow.preMarketHigh, withAlpha(theme.warn, 0.45), LineStyle.Dotted);
+    addLine(dataNow.preMarketLow, withAlpha(theme.warn, 0.45), LineStyle.Dotted);
+    addLine(dataNow.postMarketHigh, withAlpha(theme.warn, 0.4), LineStyle.Dotted);
+    addLine(dataNow.postMarketLow, withAlpha(theme.warn, 0.4), LineStyle.Dotted);
+    if (displayNow.autoLevels) {
+      for (const level of computeAutoLevels(bars)) {
+        addLine(
+          level.price,
+          withAlpha(level.side === "support" ? theme.up : theme.down, 0.42),
+          LineStyle.Dotted,
+          level.label,
+        );
+      }
+    }
+  };
+
+  const installMainSeries = (
+    chart: IChartApi,
+    chartType: ChartType,
+    theme: ChartTheme,
+    precision: number,
+  ): ISeriesApi<SeriesType> => {
+    const previous = mainSeriesRef.current;
+    const previousPrimitive = primitiveRef.current;
+    const next = addMainSeries(chart, chartType, theme, precision);
+    if (previousPrimitive) {
+      try {
+        previous?.detachPrimitive(previousPrimitive);
+      } catch {
+        // la serie anterior pudo eliminarse
+      }
+    }
+    mainSeriesRef.current = next;
+    mainTypeRef.current = chartType;
+    linesRef.current = [];
+    // Los plugins de marcadores pertenecían a la serie anterior: se recrean al sincronizar.
+    markersRef.current = null;
+    eventsPluginRef.current = null;
+    const primitive = createDrawingsPrimitive();
+    next.attachPrimitive(primitive);
+    primitiveRef.current = primitive;
+    if (previous && previous !== next) {
+      try {
+        chart.removeSeries(previous);
+      } catch {
+        // ya no existe
+      }
+    }
+    return next;
+  };
+
+  const applyTheme = (): void => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const theme = themeRef.current;
+    const displayNow = displayRef.current;
+    chart.applyOptions({
+      layout: {
+        textColor: theme.dim,
+        panes: {
+          separatorColor: theme.line,
+          separatorHoverColor: theme.lineStrong,
+        },
+      },
+      grid: {
+        vertLines: {
+          visible: displayNow.showGrid,
+          color: withAlpha(theme.fg, 0.035),
+        },
+        horzLines: {
+          visible: displayNow.showGrid,
+          color: withAlpha(theme.fg, 0.045),
+        },
+      },
+      rightPriceScale: { borderColor: theme.line },
+      timeScale: { borderColor: theme.line },
+      crosshair: {
+        vertLine: {
+          color: withAlpha(theme.fg, 0.18),
+          labelBackgroundColor: theme.panel3,
+        },
+        horzLine: {
+          color: withAlpha(theme.fg, 0.18),
+          labelBackgroundColor: theme.panel3,
+        },
+      },
+    });
+    for (const pane of chart.panes()) {
+      try {
+        pane.priceScale("right").applyOptions({ borderColor: theme.line });
+      } catch {
+        // el panel pudo eliminarse
+      }
+    }
+    const series = mainSeriesRef.current;
+    if (series) {
+      applyMainSeriesTheme(series, mainTypeRef.current, theme);
+      if (mainTypeRef.current === "columns") {
+        const logicalRange = chart.timeScale().getVisibleLogicalRange();
+        setMainSeriesData(series, "columns", displayBarsRef.current, dataRef.current, theme);
+        if (logicalRange) chart.timeScale().setVisibleLogicalRange(logicalRange);
+      }
+    }
+    const volumeSeries = volumeRef.current;
+    if (volumeSeries) {
+      volumeSeries.setData(buildVolumeData(barsRef.current, theme));
+    }
+    rebuildPriceLines();
+    refreshEventMarkers();
+    primitiveRef.current?.requestUpdate();
+  };
 
   React.useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
 
+    const theme = readChartTheme();
+    themeRef.current = theme;
+    const initialDisplay = displayRef.current;
+    formatConfigRef.current = resolveTimeFormatConfig(
+      initialDisplay.timezone,
+      dataRef.current.timezone ?? null,
+      intradayRef.current,
+    );
+    const initialPrecision = precisionFor(dataRef.current);
+
     const chart = createChart(container, {
       autoSize: true,
       layout: {
         background: { type: ColorType.Solid, color: "transparent" },
-        textColor: "#5B6376",
+        textColor: theme.dim,
         fontSize: 10,
         fontFamily:
           "'Inter Variable', Inter, system-ui, -apple-system, sans-serif",
         attributionLogo: false,
         panes: {
-          separatorColor: "rgba(255,255,255,0.07)",
-          separatorHoverColor: "rgba(255,255,255,0.12)",
+          separatorColor: theme.line,
+          separatorHoverColor: theme.lineStrong,
           enableResize: true,
         },
       },
       grid: {
-        vertLines: { color: "rgba(255,255,255,0.035)" },
-        horzLines: { color: "rgba(255,255,255,0.045)" },
+        vertLines: {
+          visible: initialDisplay.showGrid,
+          color: withAlpha(theme.fg, 0.035),
+        },
+        horzLines: {
+          visible: initialDisplay.showGrid,
+          color: withAlpha(theme.fg, 0.045),
+        },
       },
       rightPriceScale: {
-        borderColor: "rgba(255,255,255,0.07)",
+        borderColor: theme.line,
         entireTextOnly: true,
         minimumWidth: 70,
+        mode: toLwScaleMode(initialDisplay.scaleMode),
+        invertScale: initialDisplay.invertScale,
       },
       timeScale: {
-        borderColor: "rgba(255,255,255,0.07)",
+        borderColor: theme.line,
         timeVisible: false,
         secondsVisible: false,
         rightOffset: 6,
         barSpacing: 6,
         minBarSpacing: 0.8,
         lockVisibleTimeRangeOnResize: true,
+        tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
+          formatTickMark(time, tickMarkType, formatConfigRef.current),
       },
       crosshair: {
         mode: CrosshairMode.Normal,
         vertLine: {
-          color: "rgba(255,255,255,0.18)",
+          color: withAlpha(theme.fg, 0.18),
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#1D212B",
+          labelBackgroundColor: theme.panel3,
           labelVisible: true,
         },
         horzLine: {
-          color: "rgba(255,255,255,0.18)",
+          color: withAlpha(theme.fg, 0.18),
           width: 1,
           style: LineStyle.Dashed,
-          labelBackgroundColor: "#1D212B",
+          labelBackgroundColor: theme.panel3,
           labelVisible: true,
         },
       },
@@ -241,46 +726,83 @@ export function PriceChart({
       localization: {
         locale: "es-ES",
         priceFormatter: (price: number) => priceFormatterRef.current(price),
-        timeFormatter: (time: Time) => timeFormatterRef.current(time),
+        timeFormatter: (time: Time) =>
+          formatChartTime(time, formatConfigRef.current),
       },
     });
 
-    const candleSeries = chart.addSeries(CandlestickSeries, {
-      upColor: UP,
-      downColor: DOWN,
-      borderVisible: false,
-      wickVisible: true,
-      wickUpColor: UP,
-      wickDownColor: DOWN,
-      priceFormat: { type: "price", precision: 2, minMove: 0.01 },
-      priceLineVisible: true,
-      priceLineColor: "rgba(237,240,245,0.35)",
-      priceLineWidth: 1,
-      priceLineStyle: LineStyle.Dotted,
-      lastValueVisible: true,
-    });
+    const mainSeries = addMainSeries(
+      chart,
+      initialDisplay.chartType,
+      theme,
+      initialPrecision,
+    );
+    mainSeriesRef.current = mainSeries;
+    mainTypeRef.current = initialDisplay.chartType;
 
     const volumeSeries = chart.addSeries(HistogramSeries, {
       priceFormat: { type: "volume" },
       priceScaleId: "volume",
       lastValueVisible: false,
       priceLineVisible: false,
+      visible: initialDisplay.showVolume,
     });
     chart.priceScale("volume").applyOptions({
       scaleMargins: { top: 0.82, bottom: 0 },
       visible: false,
     });
 
-    const primitive = new DrawingsPrimitive({
-      drawings: () => drawingsRef.current,
-      draft: () => draftRef.current,
-      formatPrice: (price) => formatPriceRef.current(price),
-      bars: () => barsRef.current,
-    });
-    candleSeries.attachPrimitive(primitive);
+    const primitive = createDrawingsPrimitive();
+    mainSeries.attachPrimitive(primitive);
     primitiveRef.current = primitive;
 
+    const onUserPointer = (): void => {
+      lastExternalKeyRef.current = null;
+      suppressNextClearRef.current = false;
+    };
+    container.addEventListener("pointermove", onUserPointer, { passive: true });
+
     chart.subscribeCrosshairMove((param) => {
+      const hasBar = Boolean(param.time && param.point);
+      const key = hasBar && param.time ? timeKey(param.time) : null;
+      const isExternalEcho =
+        applyingExternalRef.current ||
+        (key != null && key === lastExternalKeyRef.current) ||
+        (key == null && suppressNextClearRef.current);
+      if (key == null && suppressNextClearRef.current) {
+        suppressNextClearRef.current = false;
+      }
+      if (key != null && !applyingExternalRef.current) {
+        if (lastExternalKeyRef.current != null && key !== lastExternalKeyRef.current) {
+          lastExternalKeyRef.current = null;
+        }
+      }
+      if (!isExternalEcho) {
+        const sync = onCrosshairSyncRef.current;
+        if (sync) {
+          if (key == null) {
+            sync(null);
+          } else {
+            const syncIndex = barIndexRef.current.get(key);
+            const syncBar = syncIndex != null ? barsRef.current[syncIndex] : undefined;
+            if (syncBar) {
+              const seriesNow = mainSeriesRef.current;
+              const pointerPrice = seriesNow
+                ? seriesNow.coordinateToPrice(param.point?.y ?? 0)
+                : null;
+              sync({
+                time: syncBar.raw,
+                price:
+                  pointerPrice != null && Number.isFinite(pointerPrice)
+                    ? pointerPrice
+                    : syncBar.close,
+              });
+            } else {
+              sync(null);
+            }
+          }
+        }
+      }
       const callback = onHoverRef.current;
       if (!callback) return;
       if (!param.time || !param.point) {
@@ -314,46 +836,118 @@ export function PriceChart({
     });
 
     chartRef.current = chart;
-    candleRef.current = candleSeries;
     volumeRef.current = volumeSeries;
 
+    const onLogicalRangeChange = (): void => {
+      if (visibleRangeRafRef.current) return;
+      visibleRangeRafRef.current = requestAnimationFrame(() => {
+        visibleRangeRafRef.current = 0;
+        emitVisibleRange();
+      });
+    };
+    chart.timeScale().subscribeVisibleLogicalRangeChange(onLogicalRangeChange);
+
+    const handle: PriceChartHandle = {
+      screenshot: () => {
+        const chartNow = chartRef.current;
+        if (!chartNow) return null;
+        try {
+          return chartNow.takeScreenshot(false, false).toDataURL("image/png");
+        } catch {
+          return null;
+        }
+      },
+      getVisibleBarRange: () => computeVisibleBarRange(),
+      setExternalCrosshair: (time: number, price?: number | null) =>
+        applyExternalCrosshair(time, price),
+      clearExternalCrosshair: () => clearExternalCrosshair(),
+    };
+    onChartHandleRef.current?.(handle);
+
     return () => {
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(onLogicalRangeChange);
+      container.removeEventListener("pointermove", onUserPointer);
+      if (visibleRangeRafRef.current) {
+        cancelAnimationFrame(visibleRangeRafRef.current);
+        visibleRangeRafRef.current = 0;
+      }
+      if (clearSuppressRafRef.current) {
+        cancelAnimationFrame(clearSuppressRafRef.current);
+        clearSuppressRafRef.current = 0;
+      }
+      applyingExternalRef.current = false;
+      lastExternalKeyRef.current = null;
+      suppressNextClearRef.current = false;
+      onChartHandleRef.current?.(null);
       chartRef.current = null;
-      candleRef.current = null;
+      mainSeriesRef.current = null;
+      mainTypeRef.current = "candles";
       volumeRef.current = null;
       linesRef.current = [];
       lastBarRef.current = null;
       previousVolumeRef.current = null;
       viewKeyRef.current = null;
       barsRef.current = [];
+      displayBarsRef.current = [];
+      factorsRef.current = new Map();
+      lastFactorRef.current = 1;
       barIndexRef.current.clear();
       hoverValuesRef.current = [];
       indicatorSeriesRef.current = [];
+      strategyMarkersRef.current = [];
+      eventMarkersRef.current = [];
+      markersRef.current = null;
+      eventsPluginRef.current = null;
       primitiveRef.current = null;
       draftRef.current = null;
+      lastRangeKeyRef.current = "";
       chart.remove();
     };
-  }, []);
+    // El tipo de serie y el tipo de tiempo se fijan al crear el gráfico:
+    // cambiarlos (p. ej. 1m → 1d) lo reconstruye limpio y evita mezclar
+    // timestamps numéricos con fechas de texto en la misma serie.
+  }, [display.chartType, intraday]);
 
+  // Tema: vuelve a leer los tokens CSS y re-aplica los colores sin recrear el gráfico.
+  React.useEffect(() => {
+    themeRef.current = readChartTheme();
+    applyTheme();
+  }, [appearanceKey]);
+
+  // Datos + tipo de serie principal. Cambiar de tipo sustituye solo la serie principal.
   React.useEffect(() => {
     const chart = chartRef.current;
-    const candleSeries = candleRef.current;
     const volumeSeries = volumeRef.current;
-    if (!chart || !candleSeries || !volumeSeries) return;
+    if (!chart || !volumeSeries) return;
+    const theme = themeRef.current;
 
     // Un refresco silencioso conserva el zoom y el desplazamiento; un cambio de vista vuelve a encajar.
     const sameView = viewKeyRef.current === viewKey;
-    const scrollPosition = sameView ? chart.timeScale().scrollPosition() : null;
+    const previousRange = sameView ? chart.timeScale().getVisibleLogicalRange() : null;
+    const previousScroll = sameView ? chart.timeScale().scrollPosition() : null;
 
-    const lastClose =
-      data.candles[data.candles.length - 1]?.close ??
-      data.regularMarketPrice ??
-      100;
-    const precision = Math.min(
-      6,
-      Math.max(2, priceDigits(data.symbol, data.regularMarketPrice ?? lastClose)),
-    );
-    candleSeries.applyOptions({
+    const precision = precisionFor(data);
+    const bars = prepareBars(data.candles, intraday);
+    barsRef.current = bars;
+    const barIndex = new Map<string, number>();
+    bars.forEach((bar, index) => barIndex.set(timeKey(bar.time), index));
+    barIndexRef.current = barIndex;
+
+    const { bars: displayBars, factors } = buildDisplayBars(bars, data, display);
+    displayBarsRef.current = displayBars;
+    factorsRef.current = factors;
+    let fallbackFactor = 1;
+    for (const bar of bars) {
+      const factor = factors.get(bar.raw);
+      if (factor != null && Number.isFinite(factor) && factor > 0) fallbackFactor = factor;
+    }
+    lastFactorRef.current = fallbackFactor;
+
+    let series = mainSeriesRef.current;
+    if (!series || mainTypeRef.current !== display.chartType) {
+      series = installMainSeries(chart, display.chartType, theme, precision);
+    }
+    series.applyOptions({
       priceFormat: {
         type: "price",
         precision,
@@ -361,44 +955,9 @@ export function PriceChart({
       },
     });
 
-    const bars = prepareBars(data.candles, intraday);
-    barsRef.current = bars;
-    const barIndex = new Map<string, number>();
-    bars.forEach((bar, index) => barIndex.set(timeKey(bar.time), index));
-    barIndexRef.current = barIndex;
-
-    const candleData: CandlestickData[] = bars.map((bar) => ({
-      time: bar.time,
-      open: bar.open,
-      high: bar.high,
-      low: bar.low,
-      close: bar.close,
-    }));
-    const volumeData: HistogramData[] = [];
-    for (const bar of bars) {
-      if (bar.volume > 0) {
-        volumeData.push({
-          time: bar.time,
-          value: bar.volume,
-          color:
-            bar.close >= bar.open
-              ? "rgba(34,197,94,0.30)"
-              : "rgba(239,68,68,0.30)",
-        });
-      }
-    }
-
-    for (const line of linesRef.current) {
-      try {
-        candleSeries.removePriceLine(line);
-      } catch {
-        // la serie pudo reiniciarse
-      }
-    }
-    linesRef.current = [];
-
-    candleSeries.setData(candleData);
-    volumeSeries.setData(volumeData);
+    setMainSeriesData(series, display.chartType, displayBars, data, theme);
+    volumeSeries.applyOptions({ visible: display.showVolume });
+    volumeSeries.setData(buildVolumeData(bars, theme));
 
     if (bars.length > 0) {
       const last = bars[bars.length - 1];
@@ -416,22 +975,8 @@ export function PriceChart({
     }
     previousVolumeRef.current = null;
 
-    if (
-      data.previousClose != null &&
-      Number.isFinite(data.previousClose) &&
-      candleData.length > 0
-    ) {
-      linesRef.current.push(
-        candleSeries.createPriceLine({
-          price: data.previousClose,
-          color: "rgba(138,147,168,0.5)",
-          lineWidth: 1,
-          lineStyle: LineStyle.Dashed,
-          axisLabelVisible: false,
-          title: "",
-        }),
-      );
-    }
+    rebuildPriceLines();
+    refreshEventMarkers();
 
     chart.applyOptions({
       timeScale: {
@@ -440,16 +985,87 @@ export function PriceChart({
       },
     });
 
-    if (candleData.length > 0) {
-      if (sameView && scrollPosition != null) {
-        chart.timeScale().scrollToPosition(scrollPosition, false);
+    if (displayBars.length > 0) {
+      if (sameView && previousRange) {
+        chart.timeScale().setVisibleLogicalRange(previousRange);
+      } else if (sameView && previousScroll != null) {
+        chart.timeScale().scrollToPosition(previousScroll, false);
       } else {
         chart.timeScale().fitContent();
       }
     }
     primitiveRef.current?.requestUpdate();
     viewKeyRef.current = viewKey;
-  }, [data, intraday, interval, viewKey]);
+
+    lastRangeKeyRef.current = "";
+    emitVisibleRange();
+    const raf = requestAnimationFrame(() => emitVisibleRange());
+    return () => cancelAnimationFrame(raf);
+  }, [data, intraday, interval, viewKey, display.chartType, display.totalReturn]);
+
+  // Escala de precio: modo (normal/log/porcentaje/indexado) e invertida, sin recrear el gráfico.
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    chart.priceScale("right").applyOptions({
+      mode: toLwScaleMode(display.scaleMode),
+      invertScale: display.invertScale,
+    });
+  }, [display.scaleMode, display.invertScale, display.chartType]);
+
+  // Visibilidad de volumen y rejilla.
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const theme = themeRef.current;
+    chart.applyOptions({
+      grid: {
+        vertLines: {
+          visible: display.showGrid,
+          color: withAlpha(theme.fg, 0.035),
+        },
+        horzLines: {
+          visible: display.showGrid,
+          color: withAlpha(theme.fg, 0.045),
+        },
+      },
+    });
+    volumeRef.current?.applyOptions({ visible: display.showVolume });
+  }, [display.showGrid, display.showVolume, display.chartType]);
+
+  // Marcadores de eventos (dividendos, splits, resultados, noticias).
+  React.useEffect(() => {
+    refreshEventMarkers();
+  }, [display.showEvents]);
+
+  // Niveles automáticos de soporte/resistencia.
+  React.useEffect(() => {
+    rebuildPriceLines();
+  }, [display.autoLevels]);
+
+  // Zona horaria del eje y del crosshair.
+  React.useEffect(() => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const config = resolveTimeFormatConfig(
+      display.timezone,
+      data.timezone ?? null,
+      intraday,
+    );
+    formatConfigRef.current = config;
+    chart.applyOptions({
+      localization: {
+        timeFormatter: (time: Time) =>
+          formatChartTime(time, formatConfigRef.current),
+      },
+      timeScale: {
+        timeVisible: intraday,
+        secondsVisible: false,
+        tickMarkFormatter: (time: Time, tickMarkType: TickMarkType) =>
+          formatTickMark(time, tickMarkType, formatConfigRef.current),
+      },
+    });
+  }, [display.timezone, data.timezone, intraday, display.chartType]);
 
   // Indicadores y scripts del visor: series superpuestas y paneles separados (RSI, MACD).
   React.useEffect(() => {
@@ -467,6 +1083,9 @@ export function PriceChart({
       chart.removePane(chart.panes().length - 1);
     }
     hoverValuesRef.current = [];
+    const theme = themeRef.current;
+    strategyMarkersRef.current = [];
+    syncMarkers();
     if (!activeIndicators && !activeScripts) return;
 
     const bars = barsRef.current;
@@ -506,10 +1125,10 @@ export function PriceChart({
         const points: HistogramData[] = [];
         spec.values.forEach((value, index) => {
           if (value == null || !Number.isFinite(value) || !bars[index]) return;
-          const volumeColor =
-            bars[index].close >= bars[index].open
-              ? "rgba(34,197,94,0.38)"
-              : "rgba(239,68,68,0.38)";
+          const volumeColor = withAlpha(
+            bars[index].close >= bars[index].open ? theme.up : theme.down,
+            0.38,
+          );
           points.push({
             time: bars[index].time,
             value,
@@ -517,12 +1136,16 @@ export function PriceChart({
               spec.key === "volume"
                 ? volumeColor
                 : value >= 0
-                  ? "rgba(34,197,94,0.55)"
-                  : "rgba(239,68,68,0.55)",
+                  ? withAlpha(theme.up, 0.55)
+                  : withAlpha(theme.down, 0.55),
           });
         });
         series.setData(points);
-        const zeroLines = spec.priceLines ?? (spec.title === "Histograma" ? [{ price: 0, color: "rgba(255,255,255,0.14)" }] : []);
+        const zeroLines =
+          spec.priceLines ??
+          (spec.title === "Histograma"
+            ? [{ price: 0, color: withAlpha(theme.fg, 0.14) }]
+            : []);
         for (const line of zeroLines) {
           series.createPriceLine({
             price: line.price,
@@ -642,33 +1265,28 @@ export function PriceChart({
       .map(([index, entry]) => ({
         time: bars[index].time,
         position: entry.buy ? "belowBar" : "aboveBar",
-        color: entry.buy ? UP : DOWN,
+        color: entry.buy ? theme.up : theme.down,
         shape: entry.buy ? "arrowUp" : "arrowDown",
         text: entry.text.join("/"),
       }));
-    const candle = candleRef.current;
-    if (candle) {
-      if (markers.length === 0) {
-        if (markersRef.current) markersRef.current.plugin.setMarkers([]);
-      } else {
-        const existing = markersRef.current;
-        if (existing && existing.chart === chart && existing.series === candle) {
-          existing.plugin.setMarkers(markers);
-        } else {
-          markersRef.current = {
-            chart,
-            series: candle,
-            plugin: createSeriesMarkers(candle, markers),
-          };
-        }
-      }
-    }
+    strategyMarkersRef.current = markers;
+    syncMarkers();
 
     for (let index = 1; index < chart.panes().length; index += 1) {
       chart.panes()[index].setHeight(118);
+      chart.panes()[index].priceScale("right").applyOptions({ borderColor: theme.line });
     }
     hoverValuesRef.current = hoverEntries;
-  }, [activeIndicators, activeScripts, activeScriptResults, data, interval, intraday]);
+  }, [
+    activeIndicators,
+    activeScripts,
+    activeScriptResults,
+    data,
+    interval,
+    intraday,
+    appearanceKey,
+    display.chartType,
+  ]);
 
   React.useEffect(() => {
     primitiveRef.current?.requestUpdate();
@@ -678,8 +1296,7 @@ export function PriceChart({
   React.useEffect(() => {
     const container = containerRef.current;
     const chart = chartRef.current;
-    const series = candleRef.current;
-    if (!container || !chart || !series) return;
+    if (!container || !chart || !mainSeriesRef.current) return;
     chart.applyOptions({
       handleScroll: activeTool === "cursor",
       handleScale: activeTool === "cursor",
@@ -700,6 +1317,7 @@ export function PriceChart({
     const toPanePoint = (
       clientX: number,
       clientY: number,
+      snap = false,
     ): { point: DrawingPoint; x: number; y: number } | null => {
       const rect = container.getBoundingClientRect();
       const x = clientX - rect.left;
@@ -710,10 +1328,11 @@ export function PriceChart({
       const bars = barsRef.current;
       if (bars.length === 0) return null;
       const logical = chart.timeScale().coordinateToLogical(x);
-      const price = series.coordinateToPrice(y);
+      const price = mainSeriesRef.current?.coordinateToPrice(y) ?? null;
       if (logical == null || price == null || !Number.isFinite(price)) return null;
       const index = Math.max(0, Math.min(bars.length - 1, Math.round(logical)));
-      return { point: { time: bars[index].time, price }, x, y };
+      const snapTarget = snap && magnetRef.current ? snapPriceToBar(price, bars[index]) : price;
+      return { point: { time: bars[index].time, price: snapTarget }, x, y };
     };
 
     const finishDraft = (
@@ -729,6 +1348,7 @@ export function PriceChart({
         color,
         ...(label && isAnnotationKind(kind) ? { text: label.slice(0, 120) } : {}),
       });
+      onDrawingCompleteRef.current?.();
     };
 
     const samePoint = (x: DrawingPoint, y: DrawingPoint) =>
@@ -741,7 +1361,7 @@ export function PriceChart({
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
-      const hit = toPanePoint(event.clientX, event.clientY);
+      const hit = toPanePoint(event.clientX, event.clientY, activeTool !== "eraser");
       if (!hit) return;
       event.preventDefault();
       event.stopPropagation();
@@ -789,7 +1409,8 @@ export function PriceChart({
     const onPointerMove = (event: PointerEvent) => {
       const draft = draftRef.current;
       if (!draft || draft.kind !== activeTool) return;
-      const hit = toPanePoint(event.clientX, event.clientY);
+      // El trazo libre guarda puntos del dibujo (se ajustan con el imán); la vista previa no.
+      const hit = toPanePoint(event.clientX, event.clientY, isFreehandKind(activeTool));
       if (!hit) return;
       if (isFreehandKind(activeTool)) {
         if (event.buttons !== 1) return;
@@ -842,13 +1463,13 @@ export function PriceChart({
       draftRef.current = null;
       primitiveRef.current?.requestUpdate();
     };
-  }, [activeTool]);
+  }, [activeTool, display.chartType]);
 
   // Cotización en vivo: mueve la última vela y abre una nueva al cambiar de periodo.
   React.useEffect(() => {
-    const candleSeries = candleRef.current;
+    const series = mainSeriesRef.current;
     const volumeSeries = volumeRef.current;
-    if (!candleSeries || !volumeSeries || !live) return;
+    if (!series || !volumeSeries || !live) return;
 
     let volumeDelta = 0;
     if (typeof live.volume === "number" && Number.isFinite(live.volume)) {
@@ -868,31 +1489,14 @@ export function PriceChart({
 
     const bar = update.bar;
     const time = bar.time as Time;
-    try {
-      candleSeries.update({
-        time,
-        open: bar.open,
-        high: bar.high,
-        low: bar.low,
-        close: bar.close,
-      });
-      volumeSeries.update({
-        time,
-        value: bar.volume,
-        color:
-          bar.close >= bar.open
-            ? "rgba(34,197,94,0.30)"
-            : "rgba(239,68,68,0.30)",
-      });
-    } catch {
-      // Si la serie aún no admite este tiempo (p. ej. cambio de intervalo en curso), se reintenta al siguiente tick.
-      return;
-    }
-    lastBarRef.current = bar;
     const bars = barsRef.current;
     const key = timeKey(time);
     const existingIndex = barIndexRef.current.get(key);
-    const liveBar: ChartBar = {
+    const displayNow = displayRef.current;
+    const chartType = mainTypeRef.current;
+    const theme = themeRef.current;
+
+    const rawLive: ChartBar = {
       time,
       raw: bar.raw,
       open: bar.open,
@@ -901,11 +1505,72 @@ export function PriceChart({
       close: bar.close,
       volume: bar.volume,
     };
+    const factor = displayNow.totalReturn
+      ? (factorsRef.current.get(bar.raw) ?? lastFactorRef.current)
+      : 1;
+    const scaled = scaleBar(rawLive, factor);
+    let displayBar = scaled;
+    const displayBars = displayBarsRef.current;
+    if (chartType === "heikin_ashi") {
+      const prev =
+        existingIndex != null
+          ? displayBars[existingIndex - 1]
+          : displayBars[displayBars.length - 1];
+      const haBars = prev
+        ? computeHeikinAshi([prev, scaled])
+        : computeHeikinAshi([scaled]);
+      displayBar = haBars[haBars.length - 1];
+    }
+
+    try {
+      switch (chartType) {
+        case "candles":
+        case "hollow":
+        case "heikin_ashi":
+        case "bars":
+        case "hlc":
+          series.update({
+            time,
+            open: displayBar.open,
+            high: displayBar.high,
+            low: displayBar.low,
+            close: displayBar.close,
+          });
+          break;
+        case "columns":
+          series.update({
+            time,
+            value: displayBar.close,
+            color:
+              displayBar.close >= displayBar.open
+                ? withAlpha(theme.up, 0.72)
+                : withAlpha(theme.down, 0.72),
+          });
+          break;
+        default:
+          series.update({ time, value: displayBar.close });
+          break;
+      }
+      volumeSeries.update({
+        time,
+        value: bar.volume,
+        color: withAlpha(bar.close >= bar.open ? theme.up : theme.down, 0.3),
+      });
+    } catch {
+      // Si la serie aún no admite este tiempo (p. ej. cambio de intervalo en curso), se reintenta al siguiente tick.
+      return;
+    }
+    lastBarRef.current = bar;
+    // Sin retorno total ni Heikin Ashi, displayBars comparte referencia con bars:
+    // en ese caso displayBar ya es rawLive y no hay que escribir dos veces.
+    const sharedBars = displayBars === bars;
     if (existingIndex != null) {
-      bars[existingIndex] = liveBar;
+      bars[existingIndex] = rawLive;
+      if (!sharedBars) displayBars[existingIndex] = displayBar;
     } else {
-      bars.push(liveBar);
+      bars.push(rawLive);
       barIndexRef.current.set(key, bars.length - 1);
+      if (!sharedBars) displayBars.push(displayBar);
     }
   }, [live, interval]);
 

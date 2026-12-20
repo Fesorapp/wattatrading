@@ -36,8 +36,12 @@ export function timeLabel(time: Time): string {
 export function timeKey(time: Time): string {
   if (typeof time === "number") return `n:${time}`;
   if (typeof time === "string") return `s:${time}`;
+  // lightweight-charts devuelve BusinessDay en callbacks aunque el dato sea texto:
+  // se normaliza a la misma clave "YYYY-MM-DD" que usan las velas diarias.
   const { year, month, day } = time as { year: number; month: number; day: number };
-  return `d:${year}-${month}-${day}`;
+  const mm = String(month).padStart(2, "0");
+  const dd = String(day).padStart(2, "0");
+  return `s:${year}-${mm}-${dd}`;
 }
 
 export interface ChartBar {

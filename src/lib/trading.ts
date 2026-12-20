@@ -223,6 +223,7 @@ function normalizeTheses(raw: unknown): Record<string, ThesisEntry> {
       why: typeof entry.why === "string" ? entry.why : "",
       target: typeof entry.target === "string" ? entry.target : "",
       exit: typeof entry.exit === "string" ? entry.exit : "",
+      ...(typeof entry.notes === "string" && entry.notes ? { notes: entry.notes } : {}),
       updatedAt: typeof entry.updatedAt === "number" ? entry.updatedAt : Date.now(),
     };
   }

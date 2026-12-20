@@ -196,12 +196,19 @@ export function sanitizeDrawings(value: unknown): Drawing[] {
       typeof item.text === "string" && item.text.trim()
         ? item.text.trim().slice(0, 120)
         : undefined;
+    const width =
+      typeof item.width === "number" && Number.isFinite(item.width)
+        ? Math.min(4, Math.max(1, item.width))
+        : undefined;
     out.push({
       id: typeof item.id === "string" && item.id ? item.id : `drw_${index}`,
       kind: item.kind,
       points: points.slice(0, limit),
       color,
       ...(text ? { text } : {}),
+      ...(width != null ? { width } : {}),
+      ...(item.locked === true ? { locked: true } : {}),
+      ...(item.hidden === true ? { hidden: true } : {}),
     });
   });
   return out;

@@ -7,6 +7,7 @@ import type {
   ISeriesPrimitive,
   PrimitivePaneViewZOrder,
   SeriesAttachedParameter,
+  SeriesType,
   Time,
 } from "lightweight-charts";
 import type { ChartBar } from "@/lib/chartTime";
@@ -297,7 +298,7 @@ function ratioLabel(value: number): string {
 
 export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   private chart: IChartApi | null = null;
-  private series: ISeriesApi<"Candlestick"> | null = null;
+  private series: ISeriesApi<SeriesType> | null = null;
   private requestUpdateFn: (() => void) | null = null;
   private lastAnchoredVwap = 0;
   private readonly state: DrawingPrimitiveState;
@@ -318,7 +319,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
 
   attached(param: SeriesAttachedParameter<Time>): void {
     this.chart = param.chart as IChartApi;
-    this.series = param.series as unknown as ISeriesApi<"Candlestick">;
+    this.series = param.series;
     this.requestUpdateFn = param.requestUpdate;
   }
 
@@ -348,6 +349,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     let bestId: string | null = null;
     let bestDistance = tolerance;
     for (const drawing of this.state.drawings()) {
+      if (drawing.hidden || drawing.locked) continue;
       const distance = this.distanceToDrawing(chart, series, drawing, x, y);
       if (distance != null && distance <= bestDistance) {
         bestDistance = distance;
@@ -400,7 +402,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
 
   private pointXY(
     chart: IChartApi,
-    series: ISeriesApi<"Candlestick">,
+    series: ISeriesApi<SeriesType>,
     point: DrawingPoint,
   ): XY | null {
     const x = this.timeX(chart, point.time);
@@ -411,7 +413,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
 
   private distanceToDrawing(
     chart: IChartApi,
-    series: ISeriesApi<"Candlestick">,
+    series: ISeriesApi<SeriesType>,
     drawing: Drawing,
     px: number,
     py: number,
@@ -704,7 +706,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   /** Ruta del VWAP anclado entre los dos puntos (en píxeles), usada para dibujar y para el borrador. */
   private anchoredVwapPath(
     chart: IChartApi,
-    series: ISeriesApi<"Candlestick">,
+    series: ISeriesApi<SeriesType>,
     drawing: Drawing,
   ): XY[] {
     const bars = this.state.bars?.() ?? [];
@@ -748,6 +750,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       const width = timeWidth > 0 ? Math.min(mediaSize.width, timeWidth) : mediaSize.width;
       const height = mediaSize.height;
       for (const drawing of stored) {
+        if (drawing.hidden) continue;
         this.drawOne(context, chart, series, drawing, width, height, false);
       }
       if (draft) {
@@ -813,7 +816,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
   private drawOne(
     context: CanvasRenderingContext2D,
     chart: IChartApi,
-    series: ISeriesApi<"Candlestick">,
+    series: ISeriesApi<SeriesType>,
     drawing: Drawing,
     width: number,
     height: number,

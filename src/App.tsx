@@ -1,5 +1,6 @@
 import * as React from "react";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import { AlertsPanel } from "@/components/AlertsPanel";
 import { ChartViewer } from "@/components/ChartViewer";
 import { CommandPalette } from "@/components/CommandPalette";
 import { InstrumentHeader } from "@/components/InstrumentHeader";
@@ -8,6 +9,7 @@ import { OrderPanel } from "@/components/OrderPanel";
 import { OrdersList } from "@/components/OrdersList";
 import { PositionsTable } from "@/components/PositionsTable";
 import { PriceChart } from "@/components/PriceChart";
+import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { SummaryCard } from "@/components/SummaryCard";
 import { TickerMarquee } from "@/components/TickerMarquee";
 import { TitleBar, type FeedStatus } from "@/components/TitleBar";
@@ -17,6 +19,13 @@ import { WattMark } from "@/components/WattMark";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import { MAX_ALERT_LOG, useAlerts } from "@/lib/alerts";
+import { ResearchDock } from "@/components/ResearchDock";
+import { LedgerPanel } from "@/components/LedgerPanel";
+import { MultiChartWorkspace } from "@/components/MultiChartWorkspace";
+import { BackupDialog } from "@/components/BackupDialog";
+import { applyAppearanceToDocument } from "@/lib/appearance";
+import { prepareBars } from "@/lib/chartTime";
 import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
 import {
   createBridgeHandler,
@@ -40,6 +49,7 @@ import {
   sectionForSymbol,
 } from "@/lib/market";
 import {
+  DEFAULT_ALERT_CHANNELS,
   appendHistory,
   cancelOrder,
   defaultState,
@@ -51,9 +61,12 @@ import {
   type OrderInput,
 } from "@/lib/trading";
 import type {
+  AlertLogEntry,
+  AlertRule,
   AppInfo,
   AppStateData,
   ChartResponse,
+  Drawing,
   IntervalKey,
   OrderSide,
   Quote,
@@ -62,7 +75,13 @@ import type {
   SparkSeries,
   ToastItem,
   ToastTone,
+  WatchItem,
 } from "@/lib/types";
+import { cn } from "@/lib/utils";
+
+const NO_ALERT_RULES: AlertRule[] = [];
+const NO_DRAWINGS_BY_CHART: Record<string, Drawing[]> = {};
+const NO_DRAWINGS: Drawing[] = [];
 
 function ChartSkeleton({ label }: { label: string }) {
   return (
@@ -116,6 +135,11 @@ export default function App() {
 
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [viewerOpen, setViewerOpen] = React.useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
+  const [researchOpen, setResearchOpen] = React.useState(false);
+  const [multiOpen, setMultiOpen] = React.useState(false);
+  const [backupOpen, setBackupOpen] = React.useState(false);
+  const [rightTab, setRightTab] = React.useState<"orders" | "alerts" | "ledger">("orders");
   const [toasts, setToasts] = React.useState<ToastItem[]>([]);
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
   const [sideRequest, setSideRequest] = React.useState<{
@@ -276,6 +300,7 @@ export default function App() {
 
   // Velas del activo seleccionado.
   const previousSymbolRef = React.useRef<string | null>(null);
+  const extendedHours = state?.settings.chartDisplay.extendedHours ?? false;
   React.useEffect(() => {
     if (!booted) return;
     if (!intervalsForSymbol(symbol).includes(intervalKey)) return;
@@ -290,7 +315,7 @@ export default function App() {
     setChartLoading(true);
     setChartError(null);
     api
-      .fetchChart(symbol, rangeDef(rangeKey).range, intervalKey)
+      .fetchChart(symbol, rangeDef(rangeKey).range, intervalKey, extendedHours)
       .then((response) => {
         if (cancelled) return;
         setChart(response);
@@ -305,7 +330,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [booted, symbol, rangeKey, intervalKey, chartNonce]);
+  }, [booted, symbol, rangeKey, intervalKey, chartNonce, extendedHours]);
 
   // Símbolos que necesitan cotización: cinta, lista, posiciones, órdenes abiertas y el activo en pantalla.
   const symbolsKey = React.useMemo(() => {
@@ -416,9 +441,13 @@ export default function App() {
         }
         if (cancelled) return;
         setSparks((prev) => {
-          const next = { ...prev };
-          for (const series of list) {
-            if (series.closes.length > 1) next[series.symbol] = series.closes;
+          // Conserva solo los símbolos que siguen en la lista para no retener
+          // sparklines de activos ya eliminados.
+          const next: Record<string, number[]> = {};
+          for (const sym of symbols) {
+            const series = list.find((item) => item.symbol === sym);
+            if (series && series.closes.length > 1) next[sym] = series.closes;
+            else if (prev[sym]) next[sym] = prev[sym];
           }
           return next;
         });
@@ -489,6 +518,7 @@ export default function App() {
           symbol,
           rangeDef(rangeKey).range,
           chartInterval,
+          stateRef.current?.settings.chartDisplay.extendedHours ?? false,
         );
         if (cancelled) return;
         setChart(response);
@@ -547,6 +577,192 @@ export default function App() {
   const refreshChart = React.useCallback(() => {
     setChartNonce((nonce) => nonce + 1);
   }, []);
+
+  // Apariencia: tema, esquema de colores, densidad, radio y brillo se aplican al documento.
+  const appearance = state?.settings.appearance;
+  React.useEffect(() => {
+    if (appearance) applyAppearanceToDocument(appearance);
+  }, [appearance]);
+  const appearanceKey = appearance
+    ? `${appearance.theme}|${appearance.colorScheme}|${appearance.glow}|${appearance.density}|${appearance.radius}`
+    : undefined;
+
+  // Alertas: motor compartido con el visor; los avisos externos salen por el backend.
+  const alertRules = state?.settings.alerts ?? NO_ALERT_RULES;
+  const alertChannels = state?.settings.alertChannels ?? DEFAULT_ALERT_CHANNELS;
+  const drawingsByChart = state?.settings.chartDrawings ?? NO_DRAWINGS_BY_CHART;
+  const alertDailyBars = React.useMemo(
+    () => (chart && chartInterval === "1d" ? prepareBars(chart.candles, false) : undefined),
+    [chart, chartInterval],
+  );
+  const handleAlertRulesChange = React.useCallback(
+    (rules: AlertRule[]) => {
+      updateSettings(() => ({ alerts: rules }));
+    },
+    [updateSettings],
+  );
+  const handleAlertLogAppend = React.useCallback(
+    (entry: AlertLogEntry) => {
+      updateSettings((current) => ({
+        alertLog: [entry, ...current.alertLog].slice(0, MAX_ALERT_LOG),
+      }));
+    },
+    [updateSettings],
+  );
+  useAlerts({
+    rules: alertRules,
+    channels: alertChannels,
+    quotes,
+    currentSymbol: symbol,
+    currentInterval: chartInterval,
+    currentBars: alertDailyBars,
+    drawingsByChart,
+    pushToast,
+    onRulesChange: handleAlertRulesChange,
+    onLogAppend: handleAlertLogAppend,
+  });
+
+  // Atajos: ? abre la ayuda de atajos; , y . recorren la lista de seguimiento.
+  React.useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (event.key === "?") {
+        event.preventDefault();
+        setShortcutsOpen((open) => !open);
+        return;
+      }
+      if (event.key === "," || event.key === ".") {
+        const list = stateRef.current?.watchlist ?? [];
+        if (list.length < 2) return;
+        const index = list.findIndex((item) => item.symbol === symbol);
+        const step = event.key === "." ? 1 : -1;
+        const baseIndex = index < 0 ? (step > 0 ? -1 : 0) : index;
+        const nextIndex = ((baseIndex + step) % list.length + list.length) % list.length;
+        const next = list[nextIndex];
+        if (next) {
+          event.preventDefault();
+          selectSymbol(next.symbol);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectSymbol, symbol]);
+
+  const updateWatchItem = React.useCallback(
+    (target: string, patch: Partial<WatchItem>) => {
+      setState((prev) => {
+        if (!prev) return prev;
+        let changed = false;
+        const watchlist = prev.watchlist.map((item) => {
+          if (item.symbol !== target) return item;
+          changed = true;
+          return { ...item, ...patch };
+        });
+        if (!changed) return prev;
+        const next = { ...prev, watchlist };
+        stateRef.current = next;
+        return next;
+      });
+    },
+    [],
+  );
+
+  const replaceWatchlist = React.useCallback((items: WatchItem[]) => {
+    setState((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, watchlist: items };
+      stateRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const saveCurrentWatchList = React.useCallback(
+    (name: string) => {
+      const current = stateRef.current;
+      if (!current) return;
+      const clean = name.trim() || `Lista ${current.settings.watchLists.length + 1}`;
+      const id = uid("list");
+      const count = current.watchlist.length;
+      const items = current.watchlist.map((item) => ({ ...item }));
+      updateSettings((settings) => ({
+        watchLists: [...settings.watchLists, { id, name: clean, items }],
+        activeWatchListId: id,
+      }));
+      pushToast("success", `Lista «${clean}» guardada`, `${count} activos`);
+    },
+    [pushToast, updateSettings],
+  );
+
+  const switchWatchList = React.useCallback(
+    (id: string | null) => {
+      const current = stateRef.current;
+      if (!current) return;
+      if (id === current.settings.activeWatchListId) return;
+      const backupId = "__main__";
+      const previousId = current.settings.activeWatchListId;
+      const target =
+        id == null
+          ? current.settings.watchLists.find((list) => list.id === backupId)
+          : current.settings.watchLists.find((list) => list.id === id);
+      if (id != null && !target) return;
+      const currentItems = current.watchlist.map((item) => ({ ...item }));
+      const nextItems =
+        id == null
+          ? (target?.items ?? current.watchlist).map((item) => ({ ...item }))
+          : (target?.items ?? []).map((item) => ({ ...item }));
+      updateSettings((settings) => {
+        let lists = settings.watchLists.map((list) =>
+          previousId != null && list.id === previousId ? { ...list, items: currentItems } : list,
+        );
+        if (previousId == null) {
+          lists = lists.some((list) => list.id === backupId)
+            ? lists.map((list) =>
+                list.id === backupId ? { ...list, items: currentItems } : list,
+              )
+            : [...lists, { id: backupId, name: "Lista principal", items: currentItems }];
+        }
+        return { watchLists: lists, activeWatchListId: id, watchlist: nextItems };
+      });
+      if (id != null && target) {
+        pushToast("info", `Lista «${target.name}» cargada`, `${target.items.length} activos`);
+      } else {
+        pushToast("info", "Lista principal cargada", `${nextItems.length} activos`);
+      }
+    },
+    [pushToast, updateSettings],
+  );
+
+  const deleteWatchList = React.useCallback(
+    (id: string) => {
+      const current = stateRef.current;
+      if (!current) return;
+      const target = current.settings.watchLists.find((list) => list.id === id);
+      if (!target) return;
+      const backup = current.settings.watchLists.find((list) => list.id === "__main__");
+      const backupItems = (backup?.items ?? current.watchlist).map((item) => ({ ...item }));
+      updateSettings((settings) => {
+        const removingActive = settings.activeWatchListId === id;
+        return {
+          watchLists: settings.watchLists.filter((list) => list.id !== id),
+          activeWatchListId: removingActive ? null : settings.activeWatchListId,
+          ...(removingActive ? { watchlist: backupItems } : {}),
+        };
+      });
+      pushToast("info", `Lista «${target.name}» eliminada`);
+    },
+    [pushToast, updateSettings],
+  );
 
   const addToWatchlist = React.useCallback(
     (item: { symbol: string; name: string }) => {
@@ -809,6 +1025,19 @@ export default function App() {
             savedAt={savedAt}
             onOpenPalette={() => setPaletteOpen(true)}
             desktop={appInfo != null && appInfo.backend !== "demo"}
+            appearance={state.settings.appearance}
+            onAppearanceChange={(next) =>
+              updateSettings(() => ({ appearance: next }))
+            }
+            onOpenShortcuts={() => setShortcutsOpen(true)}
+            onOpenResearch={() => setResearchOpen(true)}
+            onOpenMultiChart={() => setMultiOpen(true)}
+            onOpenBackup={() => setBackupOpen(true)}
+            alertCount={state.settings.alerts.filter((rule) => rule.enabled).length}
+            onOpenAlerts={() => {
+              setViewerOpen(false);
+              setRightTab("alerts");
+            }}
           />
           {viewerOpen ? (
             <ChartViewer
@@ -829,6 +1058,7 @@ export default function App() {
               onRefresh={refreshChart}
               onClose={() => setViewerOpen(false)}
               dialogRequest={dialogRequest}
+              onOpenResearch={() => setResearchOpen(true)}
             />
           ) : (
             <>
@@ -836,6 +1066,7 @@ export default function App() {
             quotes={quotes}
             ready={ready}
             onSelect={selectSymbol}
+            symbols={state.settings.stripSymbols}
           />
 
           <main className="flex min-h-0 flex-1 gap-3 px-3 pb-3 pt-2.5">
@@ -849,6 +1080,43 @@ export default function App() {
               onRemove={removeFromWatchlist}
               onAdd={addToWatchlist}
               onOpenPalette={() => setPaletteOpen(true)}
+              view={state.settings.watchlistView}
+              onViewChange={(watchlistView) =>
+                updateSettings(() => ({ watchlistView }))
+              }
+              heatmapPeriod={state.settings.heatmapPeriod}
+              onHeatmapPeriodChange={(heatmapPeriod) =>
+                updateSettings(() => ({ heatmapPeriod }))
+              }
+              heatmapWeight={state.settings.heatmapWeight}
+              onHeatmapWeightChange={(heatmapWeight) =>
+                updateSettings(() => ({ heatmapWeight }))
+              }
+              flags={Object.fromEntries(
+                state.watchlist
+                  .filter((item) => item.flag != null)
+                  .map((item) => [item.symbol, item.flag]),
+              )}
+              onToggleFlag={(target) => {
+                const item = state.watchlist.find((entry) => entry.symbol === target);
+                if (!item) return;
+                const order = [undefined, "red", "amber", "green", "blue"] as const;
+                const currentIndex = order.indexOf(item.flag as (typeof order)[number]);
+                const nextFlag = order[(currentIndex + 1) % order.length];
+                updateWatchItem(target, { flag: nextFlag });
+              }}
+              onUpdateItem={updateWatchItem}
+              onReplaceWatchlist={replaceWatchlist}
+              savedScreens={state.settings.savedScreens}
+              onSavedScreensChange={(savedScreens) =>
+                updateSettings(() => ({ savedScreens }))
+              }
+              lists={state.settings.watchLists.filter((list) => list.id !== "__main__")}
+              activeListId={state.settings.activeWatchListId}
+              onSaveList={saveCurrentWatchList}
+              onSwitchList={switchWatchList}
+              onDeleteList={deleteWatchList}
+              pushToast={pushToast}
             />
 
             <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
@@ -902,6 +1170,8 @@ export default function App() {
                     loading={chartLoading}
                     live={chartLive}
                     viewKey={chartViewKey}
+                    display={state.settings.chartDisplay}
+                    appearanceKey={appearanceKey}
                     onExpandRequest={() => setViewerOpen(true)}
                   />
                 ) : (
@@ -933,33 +1203,143 @@ export default function App() {
               />
             </section>
 
-            <aside className="flex w-[318px] shrink-0 flex-col gap-3 overflow-y-auto pb-0.5 pr-0.5">
-              <OrderPanel
-                symbol={symbol}
-                name={selectedName}
-                quote={selectedQuote}
-                tradable={tradable}
-                cash={state.cash}
-                held={
-                  state.positions.find((position) => position.symbol === symbol)
-                    ?.quantity ?? 0
-                }
-                ready={ready}
-                sideRequest={sideRequest}
-                onSubmit={handlePlaceOrder}
-              />
-              <SummaryCard
-                equityHistory={state.equityHistory}
-                equity={metrics.equity}
-                startingCash={state.startingCash}
-                totalPnl={metrics.totalPnl}
-                totalPnlPercent={metrics.totalPnlPercent}
-                ready={ready}
-              />
-              <OrdersList
-                orders={state.orders}
-                onCancel={handleCancelOrder}
-              />
+            <aside
+              className={cn(
+                "flex shrink-0 flex-col gap-3 pb-0.5 pr-0.5",
+                rightTab === "ledger" ? "overflow-hidden" : "overflow-y-auto",
+                rightTab === "ledger"
+                  ? "w-[410px]"
+                  : rightTab === "alerts"
+                    ? "w-[372px]"
+                    : "w-[318px]",
+              )}
+            >
+              <div
+                className="flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-0.5"
+                role="tablist"
+                aria-label="Panel derecho"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "orders"}
+                  onClick={() => setRightTab("orders")}
+                  className={cn(
+                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    rightTab === "orders"
+                      ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                      : "text-muted hover:text-fg",
+                  )}
+                >
+                  Órdenes
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "alerts"}
+                  onClick={() => setRightTab("alerts")}
+                  className={cn(
+                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    rightTab === "alerts"
+                      ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                      : "text-muted hover:text-fg",
+                  )}
+                >
+                  Alertas
+                  {state.settings.alerts.length > 0 ? (
+                    <span className="num ml-1.5 rounded-full bg-brand/15 px-1.5 text-[10px] leading-4 text-brand">
+                      {state.settings.alerts.filter((rule) => rule.enabled).length}
+                    </span>
+                  ) : null}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={rightTab === "ledger"}
+                  onClick={() => setRightTab("ledger")}
+                  title="Cartera contable (separada de las órdenes de práctica)"
+                  className={cn(
+                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    rightTab === "ledger"
+                      ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
+                      : "text-muted hover:text-fg",
+                  )}
+                >
+                  Contable
+                </button>
+              </div>
+              {rightTab === "orders" ? (
+                <>
+                  <OrderPanel
+                    symbol={symbol}
+                    name={selectedName}
+                    quote={selectedQuote}
+                    tradable={tradable}
+                    cash={state.cash}
+                    held={
+                      state.positions.find((position) => position.symbol === symbol)
+                        ?.quantity ?? 0
+                    }
+                    ready={ready}
+                    sideRequest={sideRequest}
+                    onSubmit={handlePlaceOrder}
+                  />
+                  <SummaryCard
+                    equityHistory={state.equityHistory}
+                    equity={metrics.equity}
+                    startingCash={state.startingCash}
+                    totalPnl={metrics.totalPnl}
+                    totalPnlPercent={metrics.totalPnlPercent}
+                    ready={ready}
+                  />
+                  <OrdersList
+                    orders={state.orders}
+                    onCancel={handleCancelOrder}
+                  />
+                </>
+              ) : rightTab === "alerts" ? (
+                <AlertsPanel
+                  symbol={symbol}
+                  name={selectedName}
+                  price={selectedQuote?.price ?? meta?.regularMarketPrice ?? null}
+                  alerts={state.settings.alerts}
+                  log={state.settings.alertLog}
+                  channels={state.settings.alertChannels}
+                  drawings={
+                    state.settings.chartDrawings[`${symbol}|${chartInterval}`] ?? NO_DRAWINGS
+                  }
+                  onChangeAlerts={(alerts) => updateSettings(() => ({ alerts }))}
+                  onChangeChannels={(alertChannels) =>
+                    updateSettings(() => ({ alertChannels }))
+                  }
+                  onClearLog={() => updateSettings(() => ({ alertLog: [] }))}
+                  onSelectSymbol={selectSymbol}
+                  onOpenInChart={(alert) => {
+                    selectSymbol(alert.symbol);
+                    setViewerOpen(true);
+                  }}
+                  pushToast={pushToast}
+                />
+              ) : (
+                <LedgerPanel
+                  className="min-h-0 flex-1"
+                  accounts={state.settings.ledgerAccounts}
+                  entries={state.settings.ledgerEntries}
+                  ledgerSettings={state.settings.ledgerSettings}
+                  quotes={quotes}
+                  onChangeAccounts={(ledgerAccounts) =>
+                    updateSettings(() => ({ ledgerAccounts }))
+                  }
+                  onChangeEntries={(ledgerEntries) =>
+                    updateSettings(() => ({ ledgerEntries }))
+                  }
+                  onChangeSettings={(ledgerSettings) =>
+                    updateSettings(() => ({ ledgerSettings }))
+                  }
+                  onSelectSymbol={selectSymbol}
+                  pushToast={pushToast}
+                />
+              )}
             </aside>
           </main>
             </>
@@ -983,6 +1363,51 @@ export default function App() {
         />
 
         <Toasts items={toasts} onDismiss={dismissToast} />
+        <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+        <MultiChartWorkspace
+          open={multiOpen}
+          onOpenChange={setMultiOpen}
+          symbol={symbol}
+          name={selectedName}
+          intervalKey={chartInterval}
+          rangeKey={rangeKey}
+          settings={state.settings}
+          onUpdateSettings={updateSettings}
+          watchSymbols={state.watchlist.map((item) => item.symbol)}
+          quotes={quotes}
+          onOpenSymbol={(nextSymbol) => {
+            selectSymbol(nextSymbol);
+            setMultiOpen(false);
+          }}
+        />
+        <BackupDialog
+          open={backupOpen}
+          onOpenChange={setBackupOpen}
+          state={state}
+          onImportState={(next) => {
+            const safe = normalizeState(next);
+            setState(safe);
+            stateRef.current = safe;
+          }}
+          pushToast={pushToast}
+        />
+        <ResearchDock
+          open={researchOpen}
+          onOpenChange={setResearchOpen}
+          symbol={symbol}
+          name={selectedName}
+          price={selectedQuote?.price ?? meta?.regularMarketPrice ?? null}
+          formatPrice={(value) => formatQuotePrice(symbol, value)}
+          candles={meta?.candles ?? []}
+          interval={chartInterval}
+          rangeKey={rangeKey}
+          watchSymbols={state.watchlist.map((item) => item.symbol)}
+          notes={state.settings.notes}
+          theses={state.settings.theses}
+          onChangeNotes={(notes) => updateSettings(() => ({ notes }))}
+          onChangeTheses={(theses) => updateSettings(() => ({ theses }))}
+          onSelectSymbol={selectSymbol}
+        />
       </div>
     </TooltipProvider>
   );

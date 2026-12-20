@@ -4,7 +4,55 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
-## [No publicado]
+## [0.2.0] — 2026-12-20
+
+### Añadido — Crosshair sincronizado y optimización de memoria (2026-12-20)
+
+- **Multi-gráfico:**
+  - El **crosshair se sincroniza entre paneles** con el chip «Crosshair» (activado por defecto y guardado en cada diseño con `version: 2`).
+  - La línea vertical comparte el tiempo: cada panel salta a su vela más cercana (prefiere la misma fecha UTC) y se traduce entre intervalos (diario ↔ semanal ↔ 60m ↔ 5m). La línea horizontal comparte el precio exacto del cursor cuando el panel es del mismo símbolo y ese precio es visible; si el símbolo difiere, cada panel usa el cierre de su propia vela.
+  - Si la fecha sincronizada es anterior al histórico del panel o cae fuera de su ventana visible (p. ej. 5D frente a 1A), su crosshair se oculta; al sacar el cursor del gráfico se limpian todos.
+  - **Correcciones asociadas:** cambiar entre intervalo intradiario y diario/semanal reconstruye el gráfico (antes la misma serie mezclaba timestamps numéricos con fechas de texto y quedaba en blanco o sin ejes); cada respuesta guarda la clave de su vista para encajar el contenido al llegar en vez de heredar el zoom de la vista anterior; las peticiones canceladas ya no pisan a las vigentes.
+- **Optimización de memoria:**
+  - Caché TTL del backend Rust (`src-tauri/src/cache.rs`): presupuesto de 16 MiB estimados y 400 entradas con expulsión de las más antiguas; omite respuestas mayores de 8 MiB. Pruebas nuevas `enforces_byte_budget` y `skips_oversized_bodies` (41 pruebas Rust en total).
+  - Caché de velas diarias de alertas (`src/lib/alerts.ts`) limitada a 24 símbolos con expulsión LRU.
+  - Las sparklines de la cinta KPI (`App.tsx`) se reconstruyen solo con los símbolos de la lista activa y descartan los eliminados.
+  - Medición con CDP sobre la app empaquetada: heap JS 25–29 MB; abrir/cerrar la cuadrícula 2×2 devuelve nodos DOM (2.348) y heap (25,9 MB) a la línea base, sin fuga. El consumo base (~500 MB) corresponde al runtime WebView2 de Windows.
+
+### Añadido — Fases 1-3: investigación, alertas, gráfico, análisis y contable (2026-12-20)
+
+- **Investigación y datos** (`src-tauri/src/extras.rs`):
+  - Comandos nuevos `fetch_fundamentals`, `fetch_financials`, `fetch_news`, `fetch_calendar`, `fetch_options`, `fetch_screener` y `fetch_market_movers`, además de `send_webhook` (Telegram y Discord) y `save_export` (nombre saneado y único; guarda en Descargas o, si no existe, en `%APPDATA%\com.wattatrading.desktop\exports`).
+  - Fundamentales, estados financieros, noticias, agenda, cadenas de opciones, cribador, ganadores/perdedores/más activos, webhooks y exportación a archivo desde la interfaz.
+- **Alertas:**
+  - Hasta 200 reglas con condiciones de cruce de precio, cambio diario ±%, cruce de SMA/EMA, cruce de RSI, nuevo máximo/mínimo de 52 semanas, volumen ≥ x× la media, cruce de línea dibujada y recordatorio por fecha.
+  - Recurrencia (una vez, una vez al día o siempre) con enfriamiento, historial de hasta 200 avisos y canales seleccionables: aviso local/toast, notificación de escritorio, sonido, parpadeo del título, Telegram y Discord.
+  - Pestaña propia «Alertas» en el panel derecho, con editor de reglas, historial y configuración de canales (incluye mensaje de prueba).
+- **Gráfico:**
+  - 11 tipos de serie: velas, huecas, Heikin-Ashi, barras OHLC, barras HLC, línea, línea con puntos, escalera, área, línea base y columnas.
+  - Escalas Auto/Log/%/100 e invertida, zona horaria (bolsa/local/UTC), horario extendido (premercado/trascierre), retorno total, niveles automáticos, volumen, cuadrícula, eventos D/S/R/N y cuenta atrás de cierre de vela.
+  - Marcadores de eventos (dividendos, splits, resultados y noticias) y exportación del gráfico a PNG.
+  - Explorador de datos con tabla, estadísticas, gráfico rápido, historial de exportaciones y CSV local (pegar o cargar); exportación a CSV, TSV y JSON.
+- **Apariencia y temas:**
+  - 4 temas (Cyberpunk, Medianoche, Claro y Dorado), 3 esquemas de color (clásico, accesible y monocromo), densidad, radios de esquina y brillo/efectos neón.
+  - Ayuda de atajos actualizada: `Alt+I` (indicadores y scripts) y `Alt+P` (tamaño de posición).
+- **Lista de seguimiento, tabla, mapa de calor y cribador:**
+  - Vistas Lista, Tabla y Mapa de calor; la tabla muestra rendimiento 1S/1M/YTD/1A, RSI, distancias a SMA50/SMA200, P/E, dividendo, capitalización y próximos resultados.
+  - Mapa de calor por periodo y peso (capitalización o igual); cribador con presets, filtros numéricos, búsqueda, pantallas guardadas y exportación CSV.
+  - Listas con nombre: guardar, cambiar y eliminar.
+- **Centro de análisis («Análisis»):**
+  - Detalles/fundamentales y rendimiento y riesgo: rentabilidad total, CAGR, volatilidad, máx. caída con pico/valle/recuperación, Sharpe, Sortino, beta, correlación, captura alcista/bajista, cruce dorado/muerte, gráfico de caída y comparativa con SPY.
+  - Financieros (ingresos, beneficio neto, EPS, flujo de caja libre, YoY, sorpresas de resultados, recomendaciones de analistas y rango de precios objetivo), noticias y agenda (resultados/dividendos).
+  - Comparar hasta 4 activos con normalización y ratio; opciones con hasta 4 vencimientos, straddle ATM, movimiento implícito, IV, volumen/OI, max pain y cadena ±10 strikes.
+  - Notas y tesis por símbolo con diario valorado a precio; macro (curva de tipos 3M/2A/10A, diferencial 10A–2A, Fed Funds, IPC interanual y desempleo) y mercados (mapa de sectores y listas de ganadores, perdedores y más activos).
+- **Calculadora de tamaño de posición** (`Alt+P` o botón en el visor): riesgo en % o USD, largos/cortos, entrada/stop/objetivo, ATR, R:R, win rate de equilibrio y futuros ES/MES/NQ/MNQ/GC/MGC/CL/MCL.
+- **Multi-gráfico:** overlay con 5 diseños (1, 2 columnas, 2 filas, 1+2 y 2×2), sincronización de símbolo/intervalo/rango y crosshair, preset multi-temporalidad y hasta 30 diseños guardados con nombre.
+- **Cartera contable («Contable»)**, separada del panel de órdenes de práctica:
+  - Varias cuentas y movimientos (compra, venta, dividendo, split, depósito, retirada, comisión e interés); FIFO con realizado a corto/largo plazo, posiciones con P&L y peso, efectivo, XIRR, TWR aproximado, evolución y asignación.
+  - Importación CSV/TSV de bróker con detección de columnas y omisión de duplicados.
+- **Gestión de dibujos:** lista de objetos con ocultar, bloquear, duplicar y eliminar; imán al OHLC, permanencia de herramienta, deshacer de 50 pasos y respeto de objetos ocultos/bloqueados. Plantillas de indicadores para guardar, aplicar y eliminar (hasta 30).
+- **Respaldo:** exportar y restaurar toda la configuración y el estado en JSON desde el botón «Respaldo y datos».
+- **Límites conocidos:** arrastrar/mover dibujos ya creados no está implementado; el TWR es aproximado; Telegram/Discord requieren un webhook configurado por el usuario; la importación de cartera es local; los datos de fundamentales, noticias y opciones son de Yahoo según proveedor.
 
 ### Añadido
 
@@ -81,5 +129,6 @@ Primera versión empaquetada de Wattatrading.
 - Proveedor demo para navegador con persistencia en `localStorage`.
 - Licencia AGPL-3.0-only, avisos de terceros y README inicial.
 
-[No publicado]: https://github.com/Fesorapp/wattatrading/compare/v0.1.0...HEAD
+[No publicado]: https://github.com/Fesorapp/wattatrading/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/Fesorapp/wattatrading/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Fesorapp/wattatrading/releases/tag/v0.1.0
