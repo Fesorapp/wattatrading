@@ -1,10 +1,28 @@
 # WATATRADING
 
+[![Licencia: AGPL-3.0](https://img.shields.io/badge/licencia-AGPL--3.0-blue.svg)](LICENSE.txt)
+[![CI](https://github.com/angelofesor-droid/wattatrading/actions/workflows/ci.yml/badge.svg)](https://github.com/angelofesor-droid/wattatrading/actions/workflows/ci.yml)
+![Versión](https://img.shields.io/badge/versi%C3%B3n-0.1.0-informational)
+![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%2F11-0078D6)
+
 Terminal de trading de escritorio para Windows: gráfico de velas, visor de análisis estilo TradingView, cartera con P&L en tiempo real, órdenes a mercado y límite, lista de seguimiento y resumen de patrimonio. Escritorio nativo con **Tauri 2** (WebView2) y backend de datos en **Rust**, sin Electron ni servidor externo.
 
 Es un fork/derivado de [ChartDesk](https://github.com/0xh0ll0w/ChartDesk) con interfaz nueva en React + TypeScript, backend portado a Rust y empaquetado de escritorio con Tauri.
 
 > **Estado:** `v0.1.0` — funcional y empaquetada (instalador NSIS para Windows 64 bits). En desarrollo activo; ver [ROADMAP.md](ROADMAP.md).
+
+## Capturas
+
+Las capturas están tomadas de la interfaz en **modo demo** (mismos componentes que la app de escritorio, con datos sintéticos).
+
+![Terminal de WATATRADING: gráfico de velas de AAPL, lista de seguimiento, cartera, panel de órdenes y evolución del patrimonio](docs/screenshots/terminal.png)
+
+| | |
+| --- | --- |
+| ![Visor ampliado: indicadores EMA, Bollinger, RSI y MACD, línea de tendencia y retroceso de Fibonacci](docs/screenshots/visor-dibujos.png) | ![Testador de estrategias: métricas, curva de capital y lista de operaciones](docs/screenshots/testador.png) |
+| **Visor ampliado.** Indicadores nativos (EMA, Bollinger, RSI, MACD, VWAP) con paneles propios, línea de tendencia y retroceso de Fibonacci entre las 73 herramientas de dibujo. | **Testador.** Estrategia wrun-ts de ruptura Donchian con métricas del bróker, curva de capital, operaciones y marcadores sobre las velas. |
+| ![Explorador de mercados con la búsqueda «bitcoin» agrupada por exchange](docs/screenshots/explorador-mercados.png) | ![Diálogo de scripts: estrategias instaladas y biblioteca de wrun-ts](docs/screenshots/scripts-biblioteca.png) |
+| **Explorador de mercados.** `Ctrl+K` con filtros por categoría y exchange (Yahoo Finance, Binance, Binance Futuros, Coinbase, Bybit y Bybit Futuros). | **Scripts wrun-ts.** Biblioteca de indicadores y estrategias instalables, ajustes por script y resumen de resultados. |
 
 ## Funcionalidad
 
@@ -86,6 +104,7 @@ wattatrading/
 │  └─ lib/                  dominio: mercado, indicadores, scripts, dibujos, cartera
 ├─ src-tauri/               app Tauri y backend Rust (market, upstream, cache, storage, fred, bridge, mcp)
 ├─ docs/                    arquitectura, paridad, referencia de scripts y guía MCP
+│  └─ screenshots/          capturas usadas en el README
 ├─ .github/                 CI y plantillas de issues / pull requests
 ├─ CHANGELOG.md             historial de versiones
 ├─ ROADMAP.md               estado, próximos pasos e ideas
