@@ -81,5 +81,5 @@ Primera versión empaquetada de Wattatrading (fork de ChartDesk).
 - Proveedor demo para navegador con persistencia en `localStorage`.
 - Licencia AGPL-3.0-only, avisos de terceros y README inicial.
 
-[No publicado]: https://github.com/
-[0.1.0]: https://github.com/
+[No publicado]: https://github.com/Fesorapp/wattatrading/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/Fesorapp/wattatrading/releases/tag/v0.1.0
