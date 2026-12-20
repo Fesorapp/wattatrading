@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import type { BridgeDialogRequest } from "@/lib/bridge";
 import { prepareBars, timeKey, timeLabel, type ChartBar } from "@/lib/chartTime";
 import {
   formatCompact,
@@ -237,6 +238,8 @@ export interface ChartViewerProps {
   onInterval: (next: IntervalKey) => void;
   onRefresh: () => void;
   onClose: () => void;
+  /** Petición del puente MCP para abrir el diálogo de indicadores o scripts. */
+  dialogRequest?: BridgeDialogRequest | null;
 }
 
 export function ChartViewer({
@@ -256,6 +259,7 @@ export function ChartViewer({
   onInterval,
   onRefresh,
   onClose,
+  dialogRequest,
 }: ChartViewerProps) {
   const [tool, setTool] = React.useState<DrawingTool>("cursor");
   const [metricsOpen, setMetricsOpen] = React.useState(true);
@@ -652,6 +656,19 @@ export function ChartViewer({
     setDialogTab("scripts");
     setDialogOpen(true);
   };
+
+  // Órdenes del puente MCP (ui.open_panel): abrir el diálogo en la pestaña pedida.
+  React.useEffect(() => {
+    if (!dialogRequest) return;
+    setDialogTab(dialogRequest.tab);
+    setSettingsScriptId(dialogRequest.tab === "scripts" ? dialogRequest.scriptId : null);
+    setScriptDraft(null);
+    setScriptError(null);
+    setScriptWarnings([]);
+    setPineDraft(null);
+    setPineError(null);
+    setDialogOpen(true);
+  }, [dialogRequest]);
 
   const updateScriptParam = (id: string, name: string, value: number | boolean) => {
     onUpdateSettings((current) => ({

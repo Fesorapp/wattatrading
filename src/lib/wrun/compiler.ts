@@ -77,8 +77,10 @@ export function buildWrunModuleSource(source: string): BuiltModuleSource {
   };
 }
 
+const ANSI_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
+
 function stripAnsi(text: string): string {
-  return text.replace(/\u001b\[[0-9;]*m/g, "");
+  return text.replace(ANSI_PATTERN, "");
 }
 
 interface ParsedDiagnostic {

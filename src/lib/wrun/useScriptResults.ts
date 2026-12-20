@@ -47,14 +47,24 @@ export function isScriptPending(source: string): boolean {
   return isWrunSource(source) && !compiledCache.has(source) && !errorCache.has(source);
 }
 
+interface CompiledSnapshot {
+  compiled: ReadonlyMap<string, CompiledWrun>;
+  errors: ReadonlyMap<string, string>;
+}
+
+function snapshotCaches(): CompiledSnapshot {
+  return { compiled: new Map(compiledCache), errors: new Map(errorCache) };
+}
+
 export function useScriptResults(scripts: ScriptConfig[], bars: ChartBar[]): ScriptView[] {
-  const [revision, setRevision] = React.useState(0);
+  const [snapshot, setSnapshot] = React.useState<CompiledSnapshot>(snapshotCaches);
 
   React.useEffect(() => {
     let alive = true;
     for (const script of scripts) {
       const source = script.source;
       if (!isWrunSource(source)) continue;
+      if (snapshot.compiled.has(source) || snapshot.errors.has(source)) continue;
       if (compiledCache.has(source) || errorCache.has(source)) continue;
       // compileWrun deduplica compilaciones en curso: aunque el efecto se haya
       // limpiado y vuelto a montar, este suscriptor avisará al terminar.
@@ -66,13 +76,13 @@ export function useScriptResults(scripts: ScriptConfig[], bars: ChartBar[]): Scr
           errorCache.set(source, error instanceof Error ? error.message : String(error));
         })
         .finally(() => {
-          if (alive) setRevision((value) => value + 1);
+          if (alive) setSnapshot(snapshotCaches());
         });
     }
     return () => {
       alive = false;
     };
-  }, [scripts, revision]);
+  }, [scripts, snapshot]);
 
   return React.useMemo<ScriptView[]>(() => {
     return scripts.map((script, index) => {
@@ -108,9 +118,10 @@ export function useScriptResults(scripts: ScriptConfig[], bars: ChartBar[]): Scr
           };
         }
       }
-      const compiled = compiledCache.get(source) ?? getCompiledWrun(source);
+      const compiled =
+        snapshot.compiled.get(source) ?? compiledCache.get(source) ?? getCompiledWrun(source);
       if (!compiled) {
-        const error = errorCache.get(source) ?? null;
+        const error = snapshot.errors.get(source) ?? errorCache.get(source) ?? null;
         return { script, plots: [], error, pending: !error, meta: null, strategy: null };
       }
       try {
@@ -149,7 +160,7 @@ export function useScriptResults(scripts: ScriptConfig[], bars: ChartBar[]): Scr
         };
       }
     });
-  }, [scripts, bars, revision]);
+  }, [scripts, bars, snapshot]);
 }
 
 export function clearScriptCaches(): void {

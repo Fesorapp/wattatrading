@@ -13,17 +13,21 @@ flowchart LR
     Rust --> Disk[("%APPDATA%\\com.wattatrading.desktop\\<br/>userdata.json + respaldos")]
   end
   UI -. "sin puente Tauri (navegador)" .-> Demo["Proveedor demo<br/>src/lib/demo.ts + localStorage"]
+  Agent["Agente de IA<br/>(cliente MCP)"] <-->|"stdio JSON-RPC"| MCP["wattatrading.exe --mcp<br/>mcp.rs"]
+  MCP -->|"127.0.0.1 + token<br/>POST /rpc"| Bridge["Puente local<br/>bridge.rs"]
+  Bridge -->|"evento Tauri"| UI
 ```
 
 - **Frontend:** React 19 + TypeScript + Vite + Tailwind CSS v4. Componentes de `components/ui` (shadcn/ui sobre Radix), gráficas de `components/tremor` (adaptadas con Recharts) y Lightweight Charts para velas.
 - **Backend:** Rust con comandos Tauri (`market.rs`), clientes HTTP a Yahoo/FRED (`upstream.rs`, `fred.rs`), caché (`cache.rs`) y almacenamiento (`storage.rs`).
+- **Automatización:** el mismo ejecutable arranca en modo `--mcp` un servidor MCP por stdio (`mcp.rs`) que, con la app abierta, manda órdenes a la interfaz a través de un puente local en `127.0.0.1` (`bridge.rs` → evento `wata-bridge-request` → `lib/bridge.ts`).
 - **Sin servidor externo:** todo el estado vive en disco; en el navegador se usa un proveedor demo determinista.
 
 ## Frontend (`src/`)
 
 | Archivo | Responsabilidad |
 | --- | --- |
-| `App.tsx` | Estado raíz (`AppStateData`), carga/guardado con retardo de 650 ms, temporizadores de cotizaciones (5 s) y resincronización (20 s), apertura del visor, toasts y composición del layout. |
+| `App.tsx` | Estado raíz (`AppStateData`), carga/guardado con retardo de 650 ms, temporizadores de cotizaciones (5 s) y resincronización (20 s), apertura del visor, toasts y composición del layout. También registra el puente MCP con `useMcpBridge` (solo en Tauri) y le pasa `dialogRequest` al visor. |
 | `components/PriceChart.tsx` | Motor del gráfico: velas, volumen, escala de tiempo, zoom/desplazamiento, tick en vivo y, opcionalmente, dibujos + indicadores + scripts mediante `workspace`. |
 | `components/ChartViewer.tsx` | Visor ampliado: cabecera, barra de intervalos/rangos, riel de dibujo, leyenda OHLC, panel de métricas y diálogo de indicadores/scripts. |
 | `components/InstrumentHeader.tsx` | Cabecera del activo en la vista principal; botón «Visor». |
@@ -32,6 +36,7 @@ flowchart LR
 | `components/OrderPanel.tsx`, `OrdersList.tsx`, `PositionsTable.tsx` | Órdenes, historial y posiciones. |
 | `components/TitleBar.tsx`, `Toasts.tsx`, `WattMark.tsx` | Ventana sin marco, notificaciones y marca. |
 | `lib/api.ts` | Capa tipada sobre IPC: decide entre backend Rust o demo. |
+| `lib/bridge.ts` | Manejador del puente MCP en la interfaz: `state.get`, `ui.navigate`, `ui.open_panel`, lista de seguimiento, órdenes, catálogo/scripts/ajustes/backtests y conversión Pine, con validación de argumentos; `useMcpBridge` escucha `wata-bridge-request` y responde con `bridge_reply`. |
 | `lib/demo.ts` | Backend simulado para navegador (comandos `fetch_chart`, `fetch_quotes`, … y estado en `localStorage`). |
 | `lib/market.ts` | Rangos, intervalos, etiquetas, `rangeForInterval`, lista de seguimiento por defecto y helpers de símbolos. |
 | `lib/types.ts` | Tipos compartidos de dominio, ajustes y estado. |
@@ -69,7 +74,7 @@ flowchart LR
 
 - **Clave de dibujos:** `${symbol}|${interval}` con el intervalo con el que se cargaron las velas. Cambiar de intervalo cambia de conjunto de dibujos.
 - **Deshacer/rehacer:** pilas de hasta 24 instantáneas de `Drawing[]`; se limpian al cambiar de clave de dibujos. Atajos: `Ctrl/Cmd+Z`, `Ctrl/Cmd+Shift+Z` o `Ctrl+Y`; `Esc` vuelve a la herramienta de cursor.
-- **Indicadores y scripts:** son globales (no por activo) y se guardan en `settings.indicators` y `settings.scripts` (los scripts wrun-ts añaden `catalogId`, `origin`, `params` y `plotStyles`). El diálogo tiene pestañas «Indicadores» (activos con parámetros + catálogo) y «Scripts» (editor wrun-ts o Pine, ajustes por script, lista y biblioteca con buscador/categorías); la validación compila y ejecuta sobre las velas actuales. El **Testador** (`StrategyTesterPanel`) se muestra bajo el gráfico cuando hay una estrategia activa.
+- **Indicadores y scripts:** son globales (no por activo) y se guardan en `settings.indicators` y `settings.scripts` (los scripts wrun-ts añaden `catalogId`, `origin`, `params` y `plotStyles`). El diálogo tiene pestañas «Indicadores» (activos con parámetros + catálogo) y «Scripts» (editor wrun-ts o Pine, ajustes por script, lista y biblioteca con buscador/categorías); la validación compila y ejecuta sobre las velas actuales. El **Testador** (`StrategyTesterPanel`) se muestra bajo el gráfico cuando hay una estrategia activa. La prop `dialogRequest` (objeto `{ id, tab, scriptId }` desde `App`) abre el diálogo en la pestaña pedida cuando lo manda el puente MCP.
 - **Métricas:** `computeMetrics(bars, interval)` calcula resumen del periodo; se muestran en el panel lateral y en la leyenda se ve el OHLC de la vela bajo el cursor (o de la última vela en vivo).
 
 ### Proveedor demo
@@ -81,9 +86,11 @@ flowchart LR
 
 | Módulo | Contenido |
 | --- | --- |
-| `lib.rs` | Arranque de Tauri, plugin de registro, estado compartido `Backend` y registro de comandos. |
-| `main.rs` | Punto de entrada que llama a `wattatrading_lib::run()`. |
-| `market.rs` | Comandos Tauri: `fetch_chart`, `fetch_quotes`, `fetch_sparks`, `search_symbols`, `fetch_fred`, `load_state`, `save_state`, `app_info`; transformación de respuestas de Yahoo y pruebas unitarias. |
+| `lib.rs` | Arranque de Tauri, plugin de registro, estado compartido `Backend` (`market`, `storage`, `bridge`), comandos `bridge_ready`/`bridge_reply` y registro de comandos. |
+| `main.rs` | Punto de entrada: con `--mcp` ejecuta `mcp::run()` sin ventana; si no, `wattatrading_lib::run()`. |
+| `bridge.rs` | Puente local de la app abierta: listener TCP en `127.0.0.1` con puerto efímero, token en `bridge.json`, `POST /rpc` con `Authorization: Bearer`, métodos de mercado directos (`market.chart/quotes/search/fred`) y reenvío a la interfaz por evento `wata-bridge-request` con espera de 120 s. |
+| `mcp.rs` | Servidor MCP por stdio: `initialize`/`ping`/`tools/list`/`tools/call` y recursos (`resources/list`, `resources/read`), 21 herramientas `wata_*`, validación de argumentos, recurso `wata://docs/scripting` (incluye `docs/SCRIPTING.md`), cliente HTTP del puente y respaldo sin app (Yahoo/FRED y lectura de `userdata.json`). Pruebas unitarias del protocolo. |
+| `market.rs` | Comandos Tauri: `fetch_chart`, `fetch_quotes`, `fetch_sparks`, `search_symbols`, `fetch_fred`, `load_state`, `save_state`, `app_info`; transformación de respuestas de Yahoo y pruebas unitarias. `MarketService` también lo usa `mcp.rs` en modo sin app. |
 | `upstream.rs` | Cliente HTTP a Yahoo Finance (cabeceras, reintentos, cookies). |
 | `cache.rs` | Caché en memoria con caducidad para respuestas de mercado. |
 | `storage.rs` | Lectura/escritura atómica de `userdata.json` y respaldos diarios. |
@@ -92,7 +99,13 @@ flowchart LR
 
 - `state_json` se transporta como `serde_json::Value` genérico: añadir campos a `Settings` en TypeScript no requiere cambios en Rust.
 - Ruta de datos: `%APPDATA%\com.wattatrading.desktop\` (`app_info` expone `dataDir` y `stateFile`).
-- Configuración de la ventana en `src-tauri/tauri.conf.json`: sin marco, Mica oscuro, 1440×900, mínimos 1180×720, CSP restrictiva, instalador NSIS.
+- Configuración de la ventana en `src-tauri/tauri.conf.json`: sin marco, Mica oscuro, 1440×900, mínimos 1180×720, CSP restrictiva, instalador NSIS. La CSP debe incluir `'wasm-unsafe-eval'` en `script-src` y `data:` en `connect-src`: sin eso, los scripts wrun-ts no compilan en la app empaquetada (AssemblyScript instancia WebAssembly y carga sus módulos wasm embebidos como URI `data:`).
+
+### Puente local y servidor MCP
+
+- `bridge.json` (en `%APPDATA%\com.wattatrading.desktop\`, o `WATTATRADING_DATA_DIR`/`WATA_BRIDGE_FILE`) contiene `port`, `token`, `pid`, `startedAt` y `version`. Se escribe al arrancar la ventana y se borra al salir limpiamente. El token se compara en tiempo constante.
+- La interfaz anuncia que está lista con `invoke("bridge_ready")` y responde cada orden con `invoke("bridge_reply", { id, ok, result, error })`; los métodos desconocidos o los errores de validación vuelven como `ok: false`.
+- `mcp.rs` habla con el puente por HTTP/1.1 mínimo sobre `TcpListener`/`TcpStream` (sin dependencias nuevas); si `bridge.json` no existe o la conexión falla, las herramientas de mercado consultan `MarketService` en proceso con `tauri::async_runtime::block_on`. Todo el detalle de uso está en [docs/MCP.md](MCP.md).
 
 ## Persistencia
 
@@ -144,6 +157,14 @@ $env:CI = 'false'; npm run app:build               # escritorio + instalador NSI
 ```
 
 El visor y los scripts se pueden probar rápido en `npm run dev` (modo demo). Para probar la app completa, `npm run app:dev` o el `.exe` generado.
+
+Prueba manual del servidor MCP (por stdio, con líneas JSON-RPC):
+
+```powershell
+'{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | & .\src-tauri\target\release\wattatrading.exe --mcp
+```
+
+En PowerShell conviene redirigir la entrada (`cmd /c "wattatrading.exe --mcp < entrada.jsonl > salida.jsonl"`): el ejecutable usa el subsistema de ventanas y PowerShell no le pasa bien la tubería. Con la app abierta, `wata_status` debe responder `"appOpen": true`.
 
 ## Convenciones visuales
 

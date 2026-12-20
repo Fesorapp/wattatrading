@@ -18,6 +18,12 @@ import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import {
+  createBridgeHandler,
+  useMcpBridge,
+  type BridgeDialogRequest,
+  type BridgeView,
+} from "@/lib/bridge";
+import {
   formatMoney,
   formatQuantity,
   formatQuotePrice,
@@ -114,9 +120,20 @@ export default function App() {
     side: OrderSide;
     tick: number;
   } | null>(null);
+  const [dialogRequest, setDialogRequest] =
+    React.useState<BridgeDialogRequest | null>(null);
 
   const stateRef = React.useRef<AppStateData | null>(null);
   const quotesRef = React.useRef<Record<string, Quote>>({});
+  const appInfoRef = React.useRef<AppInfo | null>(null);
+  const liveRef = React.useRef(false);
+  const viewRef = React.useRef<BridgeView>({
+    symbol: "AAPL",
+    range: "6M",
+    interval: "1d",
+    viewerOpen: false,
+  });
+  const dialogTickRef = React.useRef(0);
 
   React.useEffect(() => {
     stateRef.current = state;
@@ -610,6 +627,70 @@ export default function App() {
     [pushToast],
   );
 
+  // Puente MCP: los agentes de IA leen y manejan la app a través de estos refs,
+  // siempre con los mismos setters y el mismo estado que usa la interfaz.
+  React.useEffect(() => {
+    viewRef.current = {
+      symbol,
+      range: rangeKey,
+      interval: intervalKey,
+      viewerOpen,
+    };
+  }, [symbol, rangeKey, intervalKey, viewerOpen]);
+
+  React.useEffect(() => {
+    appInfoRef.current = appInfo;
+  }, [appInfo]);
+
+  React.useEffect(() => {
+    liveRef.current = liveSession;
+  }, [liveSession]);
+
+  const applyBridgeState = React.useCallback((next: AppStateData) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
+
+  const applyBridgeView = React.useCallback(
+    (next: { symbol: string; range: RangeKey; interval: IntervalKey }) => {
+      viewRef.current = { ...viewRef.current, ...next };
+      setSymbol(next.symbol);
+      setRangeKey(next.range);
+      setIntervalKey(next.interval);
+    },
+    [],
+  );
+
+  const openBridgeDialog = React.useCallback(
+    (tab: "indicators" | "scripts", scriptId?: string | null) => {
+      dialogTickRef.current += 1;
+      setDialogRequest({
+        id: dialogTickRef.current,
+        tab,
+        scriptId: scriptId ?? null,
+      });
+    },
+    [],
+  );
+
+  const bridgeHandler = React.useMemo(
+    () =>
+      createBridgeHandler({
+        getState: () => stateRef.current,
+        applyState: applyBridgeState,
+        getQuotes: () => quotesRef.current,
+        getView: () => viewRef.current,
+        applyView: applyBridgeView,
+        setViewerOpen,
+        openDialog: openBridgeDialog,
+        pushToast,
+        getAppInfo: () => appInfoRef.current,
+        isLive: () => liveRef.current,
+      }),
+    [applyBridgeState, applyBridgeView, openBridgeDialog, pushToast],
+  );
+  useMcpBridge(bridgeHandler);
+
   const requestTrade = React.useCallback(
     (target: string, side: OrderSide) => {
       const targetQuote = quotesRef.current[target];
@@ -726,6 +807,7 @@ export default function App() {
               onInterval={changeInterval}
               onRefresh={refreshChart}
               onClose={() => setViewerOpen(false)}
+              dialogRequest={dialogRequest}
             />
           ) : (
             <>

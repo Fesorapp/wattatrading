@@ -1,7 +1,9 @@
 mod cache;
 mod fred;
-mod market;
-mod models;
+pub mod bridge;
+pub mod market;
+pub mod mcp;
+pub mod models;
 mod storage;
 mod upstream;
 
@@ -9,8 +11,9 @@ use std::sync::Arc;
 use tauri::Manager;
 
 pub struct Backend {
-    pub market: market::MarketService,
+    pub market: Arc<market::MarketService>,
     pub storage: storage::Storage,
+    pub bridge: Option<Arc<bridge::Bridge>>,
 }
 
 #[tauri::command]
@@ -84,6 +87,31 @@ fn save_state(
 }
 
 #[tauri::command]
+fn bridge_ready(state: tauri::State<'_, Arc<Backend>>) -> bool {
+    match &state.bridge {
+        Some(bridge) => {
+            bridge.mark_ready();
+            true
+        }
+        None => false,
+    }
+}
+
+#[tauri::command]
+fn bridge_reply(
+    state: tauri::State<'_, Arc<Backend>>,
+    id: u64,
+    ok: bool,
+    result: Option<serde_json::Value>,
+    error: Option<String>,
+) -> bool {
+    match &state.bridge {
+        Some(bridge) => bridge.resolve(id, ok, result.unwrap_or(serde_json::Value::Null), error),
+        None => false,
+    }
+}
+
+#[tauri::command]
 fn app_info(
     app: tauri::AppHandle,
     state: tauri::State<'_, Arc<Backend>>,
@@ -110,11 +138,19 @@ pub fn run() {
                 )?;
             }
             let data_dir = app.path().app_data_dir()?;
-            let storage = storage::Storage::new(data_dir)
+            let storage = storage::Storage::new(data_dir.clone())
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            let market = Arc::new(market::MarketService::new());
+            let bridge = bridge::Bridge::start(
+                app.handle().clone(),
+                data_dir,
+                Arc::clone(&market),
+            )
+            .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             app.manage(Arc::new(Backend {
-                market: market::MarketService::new(),
+                market,
                 storage,
+                bridge: Some(bridge),
             }));
             Ok(())
         })
@@ -126,7 +162,9 @@ pub fn run() {
             fetch_fred,
             load_state,
             save_state,
-            app_info
+            app_info,
+            bridge_ready,
+            bridge_reply
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
