@@ -4,7 +4,7 @@ Guía del sistema de actualizaciones de la app de Windows y del APK de Android: 
 
 ## Estado (2026-12-21)
 
-- **Versión 0.3.0:** primera versión con actualizador. La 0.2.0 no lo traía, así que para pasar de la 0.2.0 a la 0.3.0 hay que instalar una vez a mano. A partir de la 0.3.0 las siguientes llegan solas en Windows y con aviso + instalador en Android.
+- **Versión 0.3.1:** versión actual (la 0.3.0 fue la primera con actualizador; la 0.3.1 endurece la firma y mejora los avisos de error). La 0.2.0 no lo traía, así que para pasar de la 0.2.0 a la 0.3.x hay que instalar una vez a mano. A partir de la 0.3.0 las siguientes llegan solas en Windows y con aviso + instalador en Android.
 - **Canal:** GitHub Releases del repositorio `Fesorapp/wattatrading` (público). Cada release `vX.Y.Z` lleva el instalador de Windows (firmado con minisign para el actualizador), el APK de Android y los dos manifiestos (`latest.json` y `latest-android.json`).
 - **Windows:** actualizador oficial de Tauri (`tauri-plugin-updater` 2.14.1) con firma minisign.
 - **Android:** sin Play Store: la app descarga el APK del release, comprueba su SHA-256 y abre el instalador del sistema.
@@ -39,7 +39,7 @@ Guía del sistema de actualizaciones de la app de Windows y del APK de Android: 
 | Manifiesto Windows | `latest.json` en cada release | `version`, `notes`, `pub_date` y `platforms.windows-x86_64` con `signature` (contenido del `.exe.sig`) y `url` del instalador `.exe`. Endpoint fijo: `https://github.com/Fesorapp/wattatrading/releases/latest/download/latest.json`. |
 | Manifiesto Android | `latest-android.json` en cada release | `version`, `versionCode`, `url` del APK, `notes`, `pubDate`, `sha256` y `size`. Endpoint fijo: `releases/latest/download/latest-android.json`. |
 | Backend Rust | `src-tauri/src/updates.rs` | Comandos `update_check` y `update_install`. En escritorio usa `tauri-plugin-updater` (`UpdaterExt`: `check`, `download_and_install`, `app.restart()`). En Android descarga con `reqwest` por trozos, calcula SHA-256 con `sha2` y llama al plugin Kotlin. |
-| Configuración | `src-tauri/tauri.conf.json` | `bundle.createUpdaterArtifacts: true` y `plugins.updater` con `pubkey` y `endpoints`; `windows.installMode: "passive"`. |
+| Configuración | `src-tauri/tauri.conf.json` | `bundle.createUpdaterArtifacts: true` y `plugins.updater` con `pubkey`, `endpoints`, `requireSignedVersion: true` (la versión firmada debe coincidir con la del manifiesto) y `windows.installMode: "passive"`. |
 | Plugin Kotlin | `src-tauri/gen/android/app/src/main/java/com/wattatrading/desktop/UpdaterPlugin.kt` | Comando `installApk`: si Android 8+ no permite instalar apps desconocidas abre `ACTION_MANAGE_UNKNOWN_APP_SOURCES` y devuelve `permission_required`; si no, abre el instalador con `ACTION_VIEW` + `FileProvider`. |
 | Puente del plugin | `updates::android_installer_plugin()` | Plugin Tauri `wata-updater` que registra `UpdaterPlugin` (`register_android_plugin`) y guarda el `PluginHandle` en el estado. Solo se engancha en Android (`#[cfg(target_os = "android")]`). |
 | Permiso Android | `AndroidManifest.xml` | `android.permission.REQUEST_INSTALL_PACKAGES`. El `FileProvider` (`${applicationId}.fileprovider`) y `res/xml/file_paths.xml` ya existían y cubren `cache-path`. |

@@ -4,6 +4,14 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.3.1] — 2026-12-21
+
+### Cambiado — Actualizador más estricto y avisos más claros (2026-12-21)
+
+- **Windows — firma ligada a la versión:** `plugins.updater.requireSignedVersion: true` en `tauri.conf.json`; el actualizador exige que la versión firmada dentro del instalador (comentario de confianza de minisign) coincida con la del manifiesto `latest.json`, de modo que no se pueda reproducir un paquete antiguo válido.
+- **Mensajes en español:** `src-tauri/src/updates.rs` traduce los fallos más habituales del plugin antes de mostrarlos en el diálogo: «GitHub no devolvió un manifiesto de actualización válido.», «No hay conexión con GitHub para comprobar la actualización.» y «La firma de la actualización no es válida.».
+- **Verificado:** prueba de extremo a extremo del actualizador de Windows (0.3.0 instalada en silencio → aviso «Actualizar» → descarga firmada → instalación pasiva → reapertura sola en 0.3.1) y comprobación de los manifiestos y el APK de Android; detalle en [docs/UPDATES.md](docs/UPDATES.md).
+
 ## [0.3.0] — 2026-12-21
 
 ### Añadido — Actualizaciones automáticas en Windows y Android (2026-12-21)

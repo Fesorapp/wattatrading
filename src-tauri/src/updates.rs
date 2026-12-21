@@ -114,12 +114,34 @@ mod desktop {
     use tauri::{AppHandle, Emitter};
     use tauri_plugin_updater::UpdaterExt;
 
+    /// Traduce los errores más habituales del plugin (en inglés) a un motivo claro.
+    pub(super) fn describe_update_error(raw: &str) -> String {
+        let lower = raw.to_ascii_lowercase();
+        if lower.contains("valid release json") {
+            "GitHub no devolvió un manifiesto de actualización válido.".to_string()
+        } else if lower.contains("dns")
+            || lower.contains("connect")
+            || lower.contains("timed out")
+            || lower.contains("network")
+            || lower.contains("sending request")
+            || lower.contains("tls")
+        {
+            "No hay conexión con GitHub para comprobar la actualización.".to_string()
+        } else if lower.contains("signature") || lower.contains("minisign") {
+            "La firma de la actualización no es válida.".to_string()
+        } else {
+            raw.to_string()
+        }
+    }
+
     pub async fn check(app: &AppHandle) -> Result<UpdateStatus, String> {
         let updater = app.updater().map_err(|e| e.to_string())?;
-        let update = updater
-            .check()
-            .await
-            .map_err(|e| format!("No se pudo comprobar la actualización: {e}"))?;
+        let update = updater.check().await.map_err(|e| {
+            format!(
+                "No se pudo comprobar la actualización: {}",
+                describe_update_error(&e.to_string())
+            )
+        })?;
         Ok(match update {
             Some(update) => UpdateStatus {
                 current_version: update.current_version.clone(),
@@ -145,7 +167,12 @@ mod desktop {
         let update = updater
             .check()
             .await
-            .map_err(|e| format!("No se pudo comprobar la actualización: {e}"))?
+            .map_err(|e| {
+                format!(
+                    "No se pudo comprobar la actualización: {}",
+                    describe_update_error(&e.to_string())
+                )
+            })?
             .ok_or_else(|| "No hay ninguna actualización disponible.".to_string())?;
         let progress_app = app.clone();
         let finish_app = app.clone();
@@ -162,7 +189,12 @@ mod desktop {
                 },
             )
             .await
-            .map_err(|e| format!("No se pudo instalar la actualización: {e}"))?;
+            .map_err(|e| {
+                format!(
+                    "No se pudo instalar la actualización: {}",
+                    describe_update_error(&e.to_string())
+                )
+            })?;
         // En Windows el instalador ya cerró el proceso y reabrirá la app; si la
         // llamada vuelve (otras plataformas), se reinicia para arrancar la nueva.
         app.restart()
@@ -387,5 +419,26 @@ mod tests {
         assert_eq!(manifest.version_code, Some(3010));
         assert_eq!(manifest.size, Some(123));
         assert_eq!(manifest.notes.as_deref(), Some("Correcciones"));
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn errores_del_actualizador_se_traducen() {
+        assert_eq!(
+            desktop::describe_update_error("Could not fetch a valid release JSON from the remote"),
+            "GitHub no devolvió un manifiesto de actualización válido."
+        );
+        assert_eq!(
+            desktop::describe_update_error("error sending request for url (https://github.com/...)"),
+            "No hay conexión con GitHub para comprobar la actualización."
+        );
+        assert_eq!(
+            desktop::describe_update_error("signature verification failed"),
+            "La firma de la actualización no es válida."
+        );
+        assert_eq!(
+            desktop::describe_update_error("otro fallo"),
+            "otro fallo"
+        );
     }
 }
