@@ -37,6 +37,13 @@ export const MSG_WEAK_PASSWORD = "La contraseña debe tener al menos 6 caractere
 export const MSG_INVALID_USERNAME =
   "El nombre de usuario debe tener entre 3 y 24 caracteres y solo puede usar letras, números, puntos, guiones y guiones bajos.";
 export const MSG_PASSWORD_REQUIRED = "Introduce tu contraseña.";
+export const MSG_RESET_CODE_INVALID = "Escribe el código de 6 dígitos que te llegó por correo.";
+export const MSG_RESET_EMAIL_SENT =
+  "Si existe una cuenta con ese correo, te enviamos un código de 6 dígitos. Revisa tu bandeja de entrada y la carpeta de spam.";
+export const MSG_RESET_LINK_EXPIRED =
+  "El QR ha caducado o ya se usó. Genera uno nuevo en el PC.";
+export const MSG_RESET_NOT_PC_QR =
+  "Ese QR no es de un PC con sesión. Si el QR lo muestra un dispositivo sin sesión, abre «Vincular otro dispositivo» en el que ya tiene sesión.";
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const USERNAME_RE = /^[a-zA-Z0-9_.-]{3,24}$/;
@@ -107,4 +114,12 @@ export function formatLinkCode(clean: string): string {
 /** Código contenido en el texto leído de un QR (o `null` si no es un código nuestro). */
 export function parseLinkQrText(raw: string): string | null {
   return normalizeLinkCode(raw.trim());
+}
+
+// -- Recuperación de contraseña ----------------------------------------------
+
+/** Código de recuperación: exactamente 6 dígitos (se ignoran espacios y guiones). */
+export function normalizeResetCode(raw: string): string | null {
+  const clean = raw.replace(/[\s-]/g, "");
+  return /^\d{6}$/.test(clean) ? clean : null;
 }

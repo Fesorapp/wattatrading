@@ -4,7 +4,7 @@ Especificación de la fase 1 de cuentas y sincronización de WATATRADING. La app
 
 Este documento es el contrato entre el backend Rust (`src-tauri/src/`) y el frontend (`src/lib/`, `src/components/`): define la configuración, los comandos IPC, las unidades de sincronización, los endpoints REST y los mensajes de error.
 
-> **Estado (2026-12-21):** implementado y conectado al proyecto Supabase real `pklthrisfnwktiqucpxn` (`src-tauri/supabase.json` lleva su URL y la clave `publishable`; el instalador de Windows y el APK la llevan incrustada). Backend en `src-tauri/src/accounts.rs` (comandos registrados en `lib.rs`), frontend en `src/lib/accounts.ts`, `src/lib/sync.ts`, `src/components/AccountDialog.tsx` y el motor de sincronización de `App.tsx`, botón de cuenta en `TitleBar.tsx`. Probado de extremo a extremo contra un servidor Supabase simulado local y contra el proyecto real (2026-12-21): registro, inicio y cierre de sesión, errores (contraseña incorrecta, correo duplicado, correo no válido), subida inicial de las 34 unidades, fusión con un cambio más reciente de la nube, subida por unidades tras operar, orden hecha sin conexión que se sube al volver a iniciar sesión, renovación de token, persistencia de la sesión entre reinicios, borrado de la copia en la nube y resubida. En el proyecto real **«Confirm email» está desactivado** (`mailer_autoconfirm = true`); ver el aviso sobre el SMTP por defecto en la sección 2. **Vinculación de dispositivos por QR (2026-12-21):** añadida, desplegada y probada contra el proyecto real en ambos sentidos — migración `0003_device_links.sql` aplicada y Edge Function `device-link` desplegada con `verify_jwt = false`; Windows sin sesión muestra el QR y otro dispositivo lo aprueba (inicio de sesión sin contraseña) y Windows con sesión aprueba el QR del otro dispositivo leyéndolo con la cámara (probado con la cámara falsa de WebView2) o escribiendo el código; ver sección 8.
+> **Estado (2026-12-21):** implementado y conectado al proyecto Supabase real `pklthrisfnwktiqucpxn` (`src-tauri/supabase.json` lleva su URL y la clave `publishable`; el instalador de Windows y el APK la llevan incrustada). Backend en `src-tauri/src/accounts.rs` (comandos registrados en `lib.rs`), frontend en `src/lib/accounts.ts`, `src/lib/sync.ts`, `src/components/AccountDialog.tsx` y el motor de sincronización de `App.tsx`, botón de cuenta en `TitleBar.tsx`. Probado de extremo a extremo contra un servidor Supabase simulado local y contra el proyecto real (2026-12-21): registro, inicio y cierre de sesión, errores (contraseña incorrecta, correo duplicado, correo no válido), subida inicial de las 34 unidades, fusión con un cambio más reciente de la nube, subida por unidades tras operar, orden hecha sin conexión que se sube al volver a iniciar sesión, renovación de token, persistencia de la sesión entre reinicios, borrado de la copia en la nube y resubida. En el proyecto real **«Confirm email» está desactivado** (`mailer_autoconfirm = true`); ver el aviso sobre el SMTP por defecto en la sección 2. **Vinculación de dispositivos por QR (2026-12-21):** añadida, desplegada y probada contra el proyecto real en ambos sentidos — migración `0003_device_links.sql` aplicada y Edge Function `device-link` desplegada con `verify_jwt = false`; Windows sin sesión muestra el QR y otro dispositivo lo aprueba (inicio de sesión sin contraseña) y Windows con sesión aprueba el QR del otro dispositivo leyéndolo con la cámara (probado con la cámara falsa de WebView2) o escribiendo el código; ver sección 8. **Inicio por QR desde el PC y recuperación de contraseña (2026-12-21):** además, el dispositivo con sesión muestra el QR («Mostrar QR para entrar en el móvil») y el dispositivo sin sesión lo escanea («Escanear QR del PC») y entra al instante, sin cambios en Supabase; y la cuenta estrena «¿Olvidaste tu contraseña?» (código de 6 dígitos por correo con Supabase Auth) y «Cambiar contraseña» desde la cuenta abierta. La recuperación por correo necesita un SMTP propio (Gmail) y la plantilla «Reset Password» con `{{ .Token }}`; ver sección 2.
 
 | Pieza | Dónde vive | Qué es |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ Este documento es el contrato entre el backend Rust (`src-tauri/src/`) y el fron
 | `account-session.json` | Carpeta de datos de la app | Sesión local (tokens + usuario). **No** va en `userdata.json`. |
 | `userdata.json` | Carpeta de datos de la app | Estado completo (`AppStateData`), como siempre. |
 | Código Rust | `src-tauri/src/accounts.rs`, `lib.rs` | Comandos IPC y llamadas HTTPS a Supabase. |
-| Código frontend | `src/lib/accounts.ts`, `src/lib/sync.ts`, `src/components/AccountDialog.tsx`, `src/components/DeviceLinkQr.tsx`, `src/components/DeviceLinkApprove.tsx`, `src/components/QrSvg.tsx`, `App.tsx`, `TitleBar.tsx` | Pantallas de cuenta, vinculación por QR (QR + escáner + código) y orquestación del last-write-wins. |
+| Código frontend | `src/lib/accounts.ts`, `src/lib/sync.ts`, `src/components/AccountDialog.tsx`, `src/components/DeviceLinkQr.tsx`, `src/components/DeviceLinkApprove.tsx`, `src/components/DeviceLinkShowQr.tsx`, `src/components/DeviceLinkScan.tsx`, `src/components/QrScanner.tsx`, `src/components/QrSvg.tsx`, `src/components/PasswordRecover.tsx`, `src/components/PasswordChange.tsx`, `App.tsx`, `TitleBar.tsx` | Pantallas de cuenta, vinculación por QR en ambos sentidos (QR + escáner + código), recuperación y cambio de contraseña, y orquestación del last-write-wins. |
 
 ---
 
@@ -77,6 +77,19 @@ flowchart LR
    - Si lo **desactivas**, el registro devuelve sesión directamente (`state: "signed_in"`) y se entra sin confirmar. Para pruebas rápidas es lo más cómodo.
    - El enlace de confirmación abre una página de Supabase en el navegador; después el usuario ya puede iniciar sesión en la app. No hace falta configurar deep links en fase 1.
    - **SMTP por defecto:** si dejas «Confirm email» activado sin configurar un SMTP propio, Supabase solo entrega esos correos a miembros del proyecto y limita el envío (2 por hora); los registros de usuarios nuevos responden `429 over_email_send_rate_limit` y la app muestra el aviso genérico. Para abrir el registro al público, desactiva «Confirm email» o configura un SMTP propio en **Authentication → Emails → SMTP Settings**. En el proyecto real actual está desactivado.
+7. **Recuperación de contraseña (SMTP propio + plantilla con código).** La app pide a Supabase el correo de recuperación y espera un **código de 6 dígitos** (`{{ .Token }}`). Supabase solo permite editar la plantilla si hay un SMTP propio; el de por defecto limita a 2 correos/hora y no entrega a cualquiera. Configuración gratuita con Gmail:
+   - En la cuenta de Google: **Seguridad → Verificación en dos pasos** activada y luego **Contraseñas de aplicaciones** → crear una (p. ej. «WATATRADING»); copia las 16 letras sin espacios.
+   - En Supabase: **Authentication → Emails → SMTP Settings → Enable custom SMTP**: Host `smtp.gmail.com`, Port `587`, Username tu dirección completa de Gmail, Password la contraseña de aplicación, Sender email la misma dirección, Sender name `WATATRADING`. Guardar.
+   - En Supabase: **Authentication → Emails → Templates → Reset Password**: escribe un cuerpo que muestre el código, sin depender del enlace (la app no usa deep links). Ejemplo de asunto `WATATRADING · Tu código: {{ .Token }}` y cuerpo:
+
+     ```html
+     <h2>Recuperar tu contraseña</h2>
+     <p>Tu código de verificación es:</p>
+     <p style="font-size: 26px; font-weight: 700; letter-spacing: 6px">{{ .Token }}</p>
+     <p>Caduca en 1 hora y sirve una sola vez. Si no lo pediste, ignora este correo.</p>
+     ```
+
+   - Sin estos dos pasos el flujo de recuperación no puede funcionar (la app envía el correo, pero no con el código). Mientras tanto, la contraseña se puede cambiar desde la cuenta abierta (QR o sesión activa) o desde el panel de Supabase.
 
 ---
 
@@ -172,6 +185,9 @@ Notas para Rust (serde):
 | `account_status` | — | `AccountStatus` | No |
 | `account_sign_up` | `{ email: string, password: string, username: string }` | `AuthOutcome` | No |
 | `account_sign_in` | `{ email: string, password: string }` | `AccountUser` | No |
+| `account_request_password_reset` | `{ email: string }` | `void` (`null`) | No |
+| `account_reset_password` | `{ email: string, code: string, newPassword: string }` | `AccountUser` | No |
+| `account_change_password` | `{ newPassword: string }` | `void` (`null`) | Sí |
 | `account_sign_out` | — | `void` (`null`) | No (no-op si no hay sesión) |
 | `account_delete_cloud_data` | — | `void` (`null`) | Sí |
 | `sync_pull` | — | `SyncRow[]` | Sí |
@@ -214,6 +230,21 @@ await invoke("sync_push", { rows });
 2. `POST /auth/v1/token?grant_type=password` con `{ email, password }`.
 3. Guarda `account-session.json` (`access_token`, `refresh_token`, `expires_at` o `ahora + expires_in`, y la instantánea de `user`).
 4. Devuelve `AccountUser`: `id` y `email` del usuario; `username` = `user.user_metadata.username` si es un string no vacío, si no `null`; `createdAt` = `user.created_at` si existe.
+
+**`account_request_password_reset(email)`**
+1. Valida el correo en cliente y en Rust (`normalize_email`).
+2. `POST /auth/v1/recover` con `{ email }`. Responde bien aunque el correo no exista (protección anti-enumeración); la UI muestra siempre el mismo aviso.
+3. Límite de envío (`429 over_email_send_rate_limit`) → «Demasiados intentos seguidos. Espera unos minutos y vuelve a probar.».
+
+**`account_reset_password(email, code, newPassword)`**
+1. Valida correo, código (exactamente 6 dígitos, se ignoran espacios y guiones) y contraseña nueva (≥ 6 caracteres).
+2. `POST /auth/v1/verify` con `{ type: "recovery", email, token }`. Si el código es incorrecto o caducó (400/401/403 con `invalid`/`expired`/`otp`) → «El código no es válido o ha caducado. Pide uno nuevo.».
+3. Con la sesión de recuperación resultante, `PUT /auth/v1/user` con `{ password: newPassword }` y el Bearer nuevo.
+4. Si todo va bien, persiste `account-session.json` (como un login) y devuelve `AccountUser`.
+
+**`account_change_password(newPassword)`**
+- Requiere sesión. Valida la contraseña nueva (≥ 6). `PUT /auth/v1/user` con `{ password }` y el Bearer de la sesión actual (si da 401 se renueva una vez, como el resto).
+- **No pide la contraseña anterior:** la sesión ya está verificada y así sirve para quien entró por QR y no recuerda la clave vieja. Devuelve `null`.
 
 **`account_sign_out()`**
 - Si hay sesión, llama a `POST /auth/v1/logout` con el Bearer actual como **mejor esfuerzo** (sin refresh ni reintento; ignora errores, códigos y timeouts).
@@ -506,6 +537,8 @@ Rust devuelve siempre un string en español listo para mostrar; nunca el texto c
 | Username inválido | El nombre de usuario debe tener entre 3 y 24 caracteres y solo puede usar letras, números, puntos, guiones y guiones bajos. |
 | Código de vinculación mal formado (validación de cliente) | El código no es válido. Revísalo e inténtalo de nuevo. |
 | Código de vinculación inexistente, caducado o ya usado (`approve`/`poll` responden `expired`) | El código ha caducado o ya se usó. Genera uno nuevo en el otro dispositivo. |
+| Código de recuperación mal formado (validación de cliente: 6 dígitos) o incorrecto/caducado (`verify` recovery 400/401/403) | El código no es válido o ha caducado. Pide uno nuevo. |
+| Límite de envío de correos (`over_email_send_rate_limit`, `over_request_rate_limit`, 429) | Demasiados intentos seguidos. Espera unos minutos y vuelve a probar. |
 | Cualquier otro error (incluidos 5xx) | No se pudo completar la operación con la cuenta. Inténtalo de nuevo. |
 
 ### Validaciones de cliente antes de llamar
@@ -515,7 +548,8 @@ Se aplican en el formulario (frontend) y se repiten en Rust antes de hacer HTTP 
 | Campo | Regla | Mensaje |
 | --- | --- | --- |
 | `email` | Tras `trim()`: formato básico `/^[^\s@]+@[^\s@]+\.[^\s@]+$/` | Introduce un correo electrónico válido. |
-| `password` | Al menos 6 caracteres (sin recortar) | La contraseña debe tener al menos 6 caracteres. |
+| `password` / `newPassword` | Al menos 6 caracteres (sin recortar) | La contraseña debe tener al menos 6 caracteres. |
+| `code` (recuperación) | Tras quitar espacios y guiones: exactamente 6 dígitos ASCII | Escribe el código de 6 dígitos que te llegó por correo. |
 | `username` (solo registro) | Tras `trim()`: `/^[a-zA-Z0-9_.-]{3,24}$/`; después se pasa a minúsculas para enviar (equivale a `/^[a-z0-9_.-]{3,24}$/`) | El nombre de usuario debe tener entre 3 y 24 caracteres y solo puede usar letras, números, puntos, guiones y guiones bajos. |
 
 - Se acepta el username con mayúsculas, pero se envía en minúsculas; el trigger de Supabase también lo normaliza.
@@ -527,7 +561,7 @@ Se aplican en el formulario (frontend) y se repiten en Rust antes de hacer HTTP 
 ## 6. Alcance fase 1 y limitaciones
 
 - **Sin login social:** no hay Google ni Apple (solo correo + contraseña).
-- **Sin recuperar contraseña:** requiere deep links para volver a la app; queda para fase 2. (Mientras tanto, se puede restablecer desde el panel de Supabase.)
+- **Recuperación de contraseña:** código de 6 dígitos por correo con Supabase Auth (sin deep links). Necesita SMTP propio y la plantilla «Reset Password» con `{{ .Token }}` (ver sección 2); sin eso solo se puede cambiar desde la cuenta abierta o desde el panel de Supabase. «Cambiar contraseña» con sesión abierta no pide la contraseña anterior.
 - **Sin compartir indicadores/scripts públicamente:** la biblioteca compartida queda para fase 2.
 - **No se borra la cuenta de Auth desde el cliente:** `account_delete_cloud_data` solo borra las filas de `user_items`; la cuenta y su perfil permanecen. Para eliminar la cuenta por completo hay que hacerlo desde el panel de Supabase (o con una futura Edge Function con `service_role`).
 - **`--mcp` y el puente local no existen en Android:** son solo de escritorio.
@@ -646,6 +680,8 @@ Notas:
 
 Estilo WhatsApp Web: el dispositivo **sin** sesión muestra un QR (y un código de 10 caracteres debajo) y el dispositivo que **ya tiene** sesión lo escanea con la cámara —o escribe el código— y aprueba. El dispositivo nuevo entra sin teclear la contraseña. Funciona en los dos sentidos: Windows → Android y Android → Windows.
 
+**Dirección inversa (recomendada si el PC ya tiene sesión y el móvil no):** el dispositivo **con** sesión abre Cuenta y sincronización → **Mostrar QR para entrar en el móvil**, y el dispositivo **sin** sesión abre **Escanear QR del PC** (o escribe el código) y entra al instante. En esta dirección no hay confirmación aparte en el móvil ni cambios en Supabase: el PC llama a `account_link_start` y aprueba su propio código con su sesión (`account_link_approve`), muestra el QR, y el móvil lo canjea con `account_link_poll`, que devuelve la sesión nueva. La sesión del PC no cambia. El QR caduca a los 120 s y es de un solo uso: quien vea el QR en pantalla durante ese tiempo puede canjearlo, igual que en WhatsApp Web, así que no lo compartas. Si el código escaneado es de un dispositivo sin sesión (flujo anterior), `poll` responde `pending` y la app lo explica.
+
 ### Flujo
 
 1. **Dispositivo nuevo (sin sesión):** Cuenta y sincronización → **Iniciar sesión con QR desde otro dispositivo**. La app llama a `account_link_start` y muestra: QR (el texto del QR es el propio código `XXXXX-XXXXX`), el código en texto, y «Esperando aprobación · caduca en m:ss». Consulta el estado con `account_link_poll` a los 1,2 s y luego cada 1,5 s. Si caduca (120 s) ofrece **Generar otro código**; en cualquier momento se puede volver atrás con la flecha o `Esc`.
@@ -691,3 +727,4 @@ curl -sS -X POST "$SUPABASE_URL/functions/v1/device-link" -H "apikey: $ANON_KEY"
 - **Android:** `AndroidManifest.xml` declara `android.permission.CAMERA` y `uses-feature android.hardware.camera.any required="false"`. En Android el manejador de Tauri devuelve `Default` para que wry pida el permiso nativo de cámara en tiempo de ejecución (su `RustWebChromeClient` concede `RESOURCE_VIDEO_CAPTURE` tras la respuesta del usuario).
 - El escáner usa `navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false })`, dibuja un fotograma cada ~180 ms en un canvas (máx. 640 px de ancho) y lo pasa a `jsQR` (`inversionAttempts: "dontInvert"`). Acepta el código con o sin guiones y con espacios (se normaliza a 10 caracteres del alfabeto) y lo lleva a la confirmación; si el QR no contiene un código válido, lo ignora y sigue escaneando.
 - El QR se genera en el cliente con `qrcode-generator` en un SVG nítido (`QrSvg.tsx`, `role="img"`, `aria-label="Código QR"`), sin imágenes externas.
+- El visor de cámara está extraído en `src/components/QrScanner.tsx` y lo comparten «Vincular otro dispositivo» (`DeviceLinkApprove`) y «Escanear QR del PC» (`DeviceLinkScan`).

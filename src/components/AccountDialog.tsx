@@ -4,11 +4,14 @@ import {
   Check,
   CloudOff,
   Download,
+  KeyRound,
   Loader2,
   LogIn,
   LogOut,
+  MonitorSmartphone,
   QrCode,
   RefreshCw,
+  ScanLine,
   ShieldAlert,
   Smartphone,
   Trash2,
@@ -18,6 +21,10 @@ import {
 import { Button } from "@/components/ui/button";
 import { DeviceLinkApprove } from "@/components/DeviceLinkApprove";
 import { DeviceLinkQr } from "@/components/DeviceLinkQr";
+import { DeviceLinkScan } from "@/components/DeviceLinkScan";
+import { DeviceLinkShowQr } from "@/components/DeviceLinkShowQr";
+import { PasswordChange } from "@/components/PasswordChange";
+import { PasswordRecover } from "@/components/PasswordRecover";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
 import {
@@ -59,7 +66,14 @@ export interface AccountDialogProps {
 }
 
 type AuthMode = "signin" | "signup";
-type DialogView = "home" | "qr" | "link";
+type DialogView =
+  | "home"
+  | "qr"
+  | "link"
+  | "showqr"
+  | "scan"
+  | "recover"
+  | "change-password";
 
 const INPUT_MOBILE = "max-lg:h-10 max-lg:text-[16px]";
 
@@ -142,10 +156,12 @@ export function AccountDialog({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, onOpenChange, busy, signingOut, deleting, resetTransient, view]);
 
-  // Si la sesión desaparece mientras se está en «Vincular», volver al inicio.
+  // Si la sesión desaparece mientras se está en una vista de cuenta, volver al inicio.
   React.useEffect(() => {
     if (!open) return;
-    if (view === "link" && !(status?.configured && status?.signedIn)) setView("home");
+    const needsSession =
+      view === "link" || view === "showqr" || view === "change-password";
+    if (needsSession && !(status?.configured && status?.signedIn)) setView("home");
   }, [open, view, status]);
 
   if (!open) return null;
@@ -244,6 +260,7 @@ export function AccountDialog({
     try {
       await onSignedOut();
       setMode("signin");
+      setView("home");
       setConfirmDelete(false);
       setDeletedNotice(null);
     } catch (err) {
@@ -386,6 +403,10 @@ export function AccountDialog({
           ) : user ? (
             view === "link" ? (
               <DeviceLinkApprove user={user} onClose={() => setView("home")} />
+            ) : view === "showqr" ? (
+              <DeviceLinkShowQr onClose={() => setView("home")} />
+            ) : view === "change-password" ? (
+              <PasswordChange onClose={() => setView("home")} />
             ) : (
             <>
               <div className="flex items-center gap-3 rounded-[10px] border border-line bg-panel-2/60 p-3">
@@ -457,10 +478,38 @@ export function AccountDialog({
                 Vincular otro dispositivo
               </Button>
               <p className="-mt-1 text-[10.5px] leading-relaxed text-dim">
-                En el otro dispositivo (Android o Windows), abre Cuenta y sincronización y elige
-                iniciar sesión con QR. Escanea su QR o escribe su código aquí para que entre sin
-                contraseña.
+                En el otro dispositivo (Android o Windows), abre Cuenta y sincronización → Mostrar
+                QR desde este dispositivo. Escanea su QR o escribe su código aquí para que entre
+                sin contraseña.
               </p>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="max-lg:h-9 w-full"
+                onClick={() => setView("showqr")}
+                disabled={signingOut || deleting}
+              >
+                <MonitorSmartphone className="h-3.5 w-3.5" />
+                Mostrar QR para entrar en el móvil
+              </Button>
+              <p className="-mt-1 text-[10.5px] leading-relaxed text-dim">
+                Muestra el QR en esta pantalla y escanéalo desde el móvil (Cuenta y sincronización
+                → Escanear QR del PC). Entra sin contraseña; tu sesión aquí no cambia.
+              </p>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="max-lg:h-9 w-full"
+                onClick={() => setView("change-password")}
+                disabled={signingOut || deleting}
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Cambiar contraseña
+              </Button>
 
               <div className="mt-1 flex flex-col gap-2 rounded-[10px] border border-down/25 bg-down/[0.05] p-3">
                 <div className="flex items-center gap-2 text-[12px] font-medium text-fg">
@@ -531,6 +580,23 @@ export function AccountDialog({
             )
           ) : view === "qr" ? (
             <DeviceLinkQr
+              onSignedIn={(signedUser) => {
+                setView("home");
+                onSignedIn(signedUser);
+              }}
+              onBack={() => setView("home")}
+            />
+          ) : view === "scan" ? (
+            <DeviceLinkScan
+              onSignedIn={(signedUser) => {
+                setView("home");
+                onSignedIn(signedUser);
+              }}
+              onBack={() => setView("home")}
+            />
+          ) : view === "recover" ? (
+            <PasswordRecover
+              initialEmail={email}
               onSignedIn={(signedUser) => {
                 setView("home");
                 onSignedIn(signedUser);
@@ -672,11 +738,37 @@ export function AccountDialog({
 
               {mode === "signin" ? (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setError(null);
+                      setNotice(null);
+                      setView("recover");
+                    }}
+                    disabled={disabled}
+                    className="self-end text-[11px] font-medium text-brand transition-colors hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:opacity-40"
+                  >
+                    ¿Olvidaste tu contraseña?
+                  </button>
                   <div className="flex items-center gap-2 text-[10.5px] uppercase tracking-[0.14em] text-dim">
                     <span className="h-px flex-1 bg-line" />
                     o
                     <span className="h-px flex-1 bg-line" />
                   </div>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="w-full max-lg:h-10"
+                    onClick={() => setView("scan")}
+                    disabled={disabled}
+                  >
+                    <ScanLine className="h-3.5 w-3.5" />
+                    Escanear QR del PC
+                  </Button>
+                  <p className="-mt-1 text-[10.5px] leading-relaxed text-dim">
+                    Si el PC ya tiene tu sesión, muestra el QR allí (Cuenta y sincronización →
+                    Mostrar QR para entrar en el móvil) y escanéalo aquí.
+                  </p>
                   <Button
                     type="button"
                     variant="outline"
@@ -685,8 +777,12 @@ export function AccountDialog({
                     disabled={disabled}
                   >
                     <QrCode className="h-3.5 w-3.5" />
-                    Iniciar sesión con QR desde otro dispositivo
+                    Mostrar QR desde este dispositivo
                   </Button>
+                  <p className="-mt-1 text-[10.5px] leading-relaxed text-dim">
+                    Este dispositivo muestra el QR; el otro, con la sesión abierta, lo aprueba
+                    desde «Vincular otro dispositivo».
+                  </p>
                 </>
               ) : null}
 

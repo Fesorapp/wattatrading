@@ -27,11 +27,14 @@ pub const ERR_EMAIL_TAKEN: &str = "Ya existe una cuenta con ese correo.";
 pub const ERR_GENERIC: &str = "No se pudo completar la operación con la cuenta. Inténtalo de nuevo.";
 pub const ERR_LINK_INVALID: &str = "El código no es válido. Revísalo e inténtalo de nuevo.";
 pub const ERR_LINK_EXPIRED: &str = "El código ha caducado o ya se usó. Genera uno nuevo en el otro dispositivo.";
+pub const ERR_RESET_CODE_INVALID: &str = "El código no es válido o ha caducado. Pide uno nuevo.";
+pub const ERR_RATE_LIMIT: &str = "Demasiados intentos seguidos. Espera unos minutos y vuelve a probar.";
 const ERR_INVALID_SYNC: &str = "Los datos de sincronización no son válidos.";
 
 const LINK_PATH: &str = "/functions/v1/device-link";
 const LINK_CODE_ALPHABET: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const LINK_CODE_LEN: usize = 10;
+const RESET_CODE_LEN: usize = 6;
 
 const SESSION_FILE: &str = "account-session.json";
 const DEVICE_FILE: &str = "device.json";
@@ -328,6 +331,19 @@ pub fn normalize_link_code(raw: &str) -> Result<String, String> {
     }
 }
 
+/// Código OTP de recuperación: exactamente 6 dígitos (se ignoran espacios y guiones).
+pub fn normalize_reset_code(raw: &str) -> Result<String, String> {
+    let clean: String = raw
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    if clean.chars().count() == RESET_CODE_LEN && clean.chars().all(|c| c.is_ascii_digit()) {
+        Ok(clean)
+    } else {
+        Err(ERR_RESET_CODE_INVALID.into())
+    }
+}
+
 fn valid_iso_instant(value: &str) -> bool {
     OffsetDateTime::parse(value, &Rfc3339).is_ok()
 }
@@ -408,6 +424,14 @@ fn map_error(body: &str, profile_context: bool) -> String {
         || (has("invalid format") && has("email"))
     {
         return ERR_INVALID_EMAIL.into();
+    }
+    if has("over_email_send_rate_limit")
+        || has("over_request_rate_limit")
+        || has("rate_limit")
+        || has("too many requests")
+        || has("email rate limit")
+    {
+        return ERR_RATE_LIMIT.into();
     }
     ERR_GENERIC.into()
 }
@@ -829,6 +853,87 @@ impl Accounts {
         Ok(user)
     }
 
+    /// Pide a Supabase el correo de recuperación (código de 6 dígitos si la
+    /// plantilla «Reset Password» usa `{{ .Token }}`). Responde bien aunque el
+    /// correo no exista, para no revelar qué cuentas hay.
+    pub async fn request_password_reset(&self, email: &str) -> Result<(), String> {
+        if !self.config.is_configured() {
+            return Err(ERR_NOT_CONFIGURED.into());
+        }
+        let email = normalize_email(email)?;
+        let body = json!({ "email": email });
+        let response = self
+            .send(reqwest::Method::POST, "/auth/v1/recover", None, Some(&body), None)
+            .await?;
+        if !response.ok() {
+            return Err(map_error(&response.body, false));
+        }
+        Ok(())
+    }
+
+    /// Canjea el código del correo por una sesión de recuperación y fija la
+    /// contraseña nueva con esa sesión. Al terminar, la sesión queda guardada.
+    pub async fn reset_password(
+        &self,
+        email: &str,
+        code: &str,
+        new_password: &str,
+    ) -> Result<AccountUser, String> {
+        if !self.config.is_configured() {
+            return Err(ERR_NOT_CONFIGURED.into());
+        }
+        let email = normalize_email(email)?;
+        validate_signup_password(new_password)?;
+        let token = normalize_reset_code(code)?;
+        let body = json!({ "type": "recovery", "email": email, "token": token });
+        let response = self
+            .send(reqwest::Method::POST, "/auth/v1/verify", None, Some(&body), None)
+            .await?;
+        if !response.ok() {
+            let hay = error_haystack(&response.body);
+            if response.status == 400 || response.status == 401 || response.status == 403 {
+                if hay.contains("expired") || hay.contains("invalid") || hay.contains("otp") {
+                    return Err(ERR_RESET_CODE_INVALID.into());
+                }
+            }
+            return Err(map_error(&response.body, false));
+        }
+        let payload: TokenPayload = serde_json::from_str(&response.body)
+            .map_err(|_| ERR_GENERIC.to_string())?;
+        let session = build_session(&payload, Some(&email), None)
+            .ok_or_else(|| ERR_GENERIC.to_string())?;
+        let update = self
+            .send(
+                reqwest::Method::PUT,
+                "/auth/v1/user",
+                Some(&session.access_token),
+                Some(&json!({ "password": new_password })),
+                None,
+            )
+            .await?;
+        if !update.ok() {
+            return Err(map_error(&update.body, false));
+        }
+        let user = session.user.clone();
+        self.persist_session(&session)?;
+        Ok(user)
+    }
+
+    /// Cambia la contraseña con la sesión actual (no pide la anterior: la
+    /// sesión ya está verificada, y sirve para quien entró por QR y no la recuerda).
+    pub async fn change_password(&self, new_password: &str) -> Result<(), String> {
+        self.require_session()?;
+        validate_signup_password(new_password)?;
+        let body = json!({ "password": new_password });
+        let response = self
+            .send_authed(reqwest::Method::PUT, "/auth/v1/user", Some(&body), None)
+            .await?;
+        if !response.ok() {
+            return Err(map_error(&response.body, false));
+        }
+        Ok(())
+    }
+
     pub async fn sign_out(&self) {
         let session = self.current_session();
         if let Some(session) = session {
@@ -1024,6 +1129,32 @@ pub async fn account_sign_in(
     password: String,
 ) -> Result<AccountUser, String> {
     state.sign_in(&email, &password).await
+}
+
+#[tauri::command]
+pub async fn account_request_password_reset(
+    state: State<'_, std::sync::Arc<Accounts>>,
+    email: String,
+) -> Result<(), String> {
+    state.request_password_reset(&email).await
+}
+
+#[tauri::command]
+pub async fn account_reset_password(
+    state: State<'_, std::sync::Arc<Accounts>>,
+    email: String,
+    code: String,
+    new_password: String,
+) -> Result<AccountUser, String> {
+    state.reset_password(&email, &code, &new_password).await
+}
+
+#[tauri::command]
+pub async fn account_change_password(
+    state: State<'_, std::sync::Arc<Accounts>>,
+    new_password: String,
+) -> Result<(), String> {
+    state.change_password(&new_password).await
 }
 
 #[tauri::command]
@@ -1284,6 +1415,25 @@ mod tests {
         assert!(!status.signed_in);
         assert!(status.user.is_none());
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn reset_code_normalization() {
+        assert_eq!(normalize_reset_code("123456").unwrap(), "123456");
+        assert_eq!(normalize_reset_code(" 123 456 ").unwrap(), "123456");
+        assert_eq!(normalize_reset_code("12-34-56").unwrap(), "123456");
+        for bad in ["", "12345", "1234567", "12345a", "abcdef", "١٢٣٤٥٦"] {
+            assert_eq!(normalize_reset_code(bad).unwrap_err(), ERR_RESET_CODE_INVALID, "code: {bad}");
+        }
+    }
+
+    #[test]
+    fn maps_rate_limit_to_spanish() {
+        assert_eq!(
+            map_error(r#"{"error_code":"over_email_send_rate_limit","msg":"email rate limit exceeded"}"#, false),
+            ERR_RATE_LIMIT
+        );
+        assert_eq!(map_error(r#"{"code":429,"message":"Too many requests"}"#, false), ERR_RATE_LIMIT);
     }
 
     #[test]

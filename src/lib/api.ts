@@ -158,6 +158,19 @@ export const api = {
   accountSignIn(email: string, password: string): Promise<AccountUser> {
     return call<AccountUser>("account_sign_in", { email, password });
   },
+  accountRequestPasswordReset(email: string): Promise<null> {
+    return call<null>("account_request_password_reset", { email });
+  },
+  accountResetPassword(
+    email: string,
+    code: string,
+    newPassword: string,
+  ): Promise<AccountUser> {
+    return call<AccountUser>("account_reset_password", { email, code, newPassword });
+  },
+  accountChangePassword(newPassword: string): Promise<null> {
+    return call<null>("account_change_password", { newPassword });
+  },
   accountSignOut(): Promise<null> {
     return call<null>("account_sign_out");
   },
