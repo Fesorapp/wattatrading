@@ -34,7 +34,8 @@ const ERR_INVALID_SYNC: &str = "Los datos de sincronización no son válidos.";
 const LINK_PATH: &str = "/functions/v1/device-link";
 const LINK_CODE_ALPHABET: &str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const LINK_CODE_LEN: usize = 10;
-const RESET_CODE_LEN: usize = 6;
+const RESET_CODE_MIN: usize = 6;
+const RESET_CODE_MAX: usize = 10;
 
 const SESSION_FILE: &str = "account-session.json";
 const DEVICE_FILE: &str = "device.json";
@@ -331,13 +332,15 @@ pub fn normalize_link_code(raw: &str) -> Result<String, String> {
     }
 }
 
-/// Código OTP de recuperación: exactamente 6 dígitos (se ignoran espacios y guiones).
+/// Código OTP de recuperación: de 6 a 10 dígitos (se ignoran espacios y guiones).
+/// El largo lo decide el «Email OTP Length» de Supabase Auth (6 por defecto; el proyecto está en 8).
 pub fn normalize_reset_code(raw: &str) -> Result<String, String> {
     let clean: String = raw
         .chars()
         .filter(|c| !c.is_whitespace() && *c != '-')
         .collect();
-    if clean.chars().count() == RESET_CODE_LEN && clean.chars().all(|c| c.is_ascii_digit()) {
+    let len = clean.chars().count();
+    if (RESET_CODE_MIN..=RESET_CODE_MAX).contains(&len) && clean.chars().all(|c| c.is_ascii_digit()) {
         Ok(clean)
     } else {
         Err(ERR_RESET_CODE_INVALID.into())
@@ -1422,7 +1425,9 @@ mod tests {
         assert_eq!(normalize_reset_code("123456").unwrap(), "123456");
         assert_eq!(normalize_reset_code(" 123 456 ").unwrap(), "123456");
         assert_eq!(normalize_reset_code("12-34-56").unwrap(), "123456");
-        for bad in ["", "12345", "1234567", "12345a", "abcdef", "١٢٣٤٥٦"] {
+        assert_eq!(normalize_reset_code("58593785").unwrap(), "58593785");
+        assert_eq!(normalize_reset_code("1234 5678 90").unwrap(), "1234567890");
+        for bad in ["", "12345", "12345678901", "12345a", "abcdef", "١٢٣٤٥٦"] {
             assert_eq!(normalize_reset_code(bad).unwrap_err(), ERR_RESET_CODE_INVALID, "code: {bad}");
         }
     }

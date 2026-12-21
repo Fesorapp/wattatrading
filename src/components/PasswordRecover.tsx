@@ -38,9 +38,10 @@ export interface PasswordRecoverProps {
 }
 
 /**
- * «¿Olvidaste tu contraseña?»: pide el correo, Supabase envía un código de 6
- * dígitos (plantilla «Reset Password» con `{{ .Token }}`) y con ese código la
- * app fija la contraseña nueva y deja la sesión iniciada.
+ * «¿Olvidaste tu contraseña?»: pide el correo, Supabase envía un código
+ * (plantilla «Reset Password» con `{{ .Token }}`; 6 a 10 dígitos según el Email
+ * OTP Length del proyecto) y con ese código la app fija la contraseña nueva y
+ * deja la sesión iniciada.
  */
 export function PasswordRecover({
   initialEmail = "",
@@ -135,7 +136,7 @@ export function PasswordRecover({
           <p className="text-[12.5px] font-semibold text-fg">Recuperar contraseña</p>
           <p className="text-[11px] text-muted">
             {step === "request"
-              ? "Te enviaremos un código de 6 dígitos a tu correo."
+              ? "Te enviaremos un código a tu correo."
               : `Escribe el código que llegó a ${email}.`}
           </p>
         </div>
@@ -210,19 +211,19 @@ export function PasswordRecover({
             }}
           >
             <label className="flex flex-col gap-1.5">
-              <span className="text-[11px] font-medium text-muted">Código de 6 dígitos</span>
+              <span className="text-[11px] font-medium text-muted">Código del correo</span>
               <Input
                 value={code}
                 onChange={(event) => setCode(event.target.value.replace(/[^\d\s-]/g, ""))}
-                placeholder="123456"
+                placeholder="12345678"
                 autoComplete="one-time-code"
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
                 inputMode="numeric"
-                maxLength={7}
+                maxLength={13}
                 disabled={busy}
-                className="text-center font-mono text-[18px] tracking-[0.3em] max-lg:h-10"
+                className="text-center font-mono text-[18px] tracking-[0.22em] max-lg:h-10"
               />
             </label>
             <label className="flex flex-col gap-1.5">

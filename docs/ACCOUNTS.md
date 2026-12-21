@@ -77,7 +77,7 @@ flowchart LR
    - Si lo **desactivas**, el registro devuelve sesión directamente (`state: "signed_in"`) y se entra sin confirmar. Para pruebas rápidas es lo más cómodo.
    - El enlace de confirmación abre una página de Supabase en el navegador; después el usuario ya puede iniciar sesión en la app. No hace falta configurar deep links en fase 1.
    - **SMTP por defecto:** si dejas «Confirm email» activado sin configurar un SMTP propio, Supabase solo entrega esos correos a miembros del proyecto y limita el envío (2 por hora); los registros de usuarios nuevos responden `429 over_email_send_rate_limit` y la app muestra el aviso genérico. Para abrir el registro al público, desactiva «Confirm email» o configura un SMTP propio en **Authentication → Emails → SMTP Settings**. En el proyecto real actual está desactivado.
-7. **Recuperación de contraseña (SMTP propio + plantilla con código).** La app pide a Supabase el correo de recuperación y espera un **código de 6 dígitos** (`{{ .Token }}`). Supabase solo permite editar la plantilla si hay un SMTP propio; el de por defecto limita a 2 correos/hora y no entrega a cualquiera. Configuración gratuita con Gmail:
+7. **Recuperación de contraseña (SMTP propio + plantilla con código).** La app pide a Supabase el correo de recuperación y espera un **código de un solo uso** (`{{ .Token }}`) de **6 a 10 dígitos**. Supabase solo permite editar la plantilla si hay un SMTP propio; el de por defecto limita a 2 correos/hora y no entrega a cualquiera. Configuración gratuita con Gmail:
    - En la cuenta de Google: **Seguridad → Verificación en dos pasos** activada y luego **Contraseñas de aplicaciones** → crear una (p. ej. «WATATRADING»); copia las 16 letras sin espacios.
    - En Supabase: **Authentication → Emails → SMTP Settings → Enable custom SMTP**: Host `smtp.gmail.com`, Port `587`, Username tu dirección completa de Gmail, Password la contraseña de aplicación, Sender email la misma dirección, Sender name `WATATRADING`. Guardar.
    - En Supabase: **Authentication → Emails → Templates → Reset Password**: escribe un cuerpo que muestre el código, sin depender del enlace (la app no usa deep links). Ejemplo de asunto `WATATRADING · Tu código: {{ .Token }}` y cuerpo:
@@ -89,6 +89,7 @@ flowchart LR
      <p>Caduca en 1 hora y sirve una sola vez. Si no lo pediste, ignora este correo.</p>
      ```
 
+   - **Largo del código:** lo fija **Authentication → Sign In / Providers → Email → Email OTP Length** (6 a 10). El proyecto real está en **8** (el correo llega como `58593785`); la app acepta de 6 a 10, así que no hace falta tocarlo, pero si prefieres 6 cámbialo ahí.
    - Sin estos dos pasos el flujo de recuperación no puede funcionar (la app envía el correo, pero no con el código). Mientras tanto, la contraseña se puede cambiar desde la cuenta abierta (QR o sesión activa) o desde el panel de Supabase.
 
 ---
@@ -561,7 +562,7 @@ Se aplican en el formulario (frontend) y se repiten en Rust antes de hacer HTTP 
 ## 6. Alcance fase 1 y limitaciones
 
 - **Sin login social:** no hay Google ni Apple (solo correo + contraseña).
-- **Recuperación de contraseña:** código de 6 dígitos por correo con Supabase Auth (sin deep links). Necesita SMTP propio y la plantilla «Reset Password» con `{{ .Token }}` (ver sección 2); sin eso solo se puede cambiar desde la cuenta abierta o desde el panel de Supabase. «Cambiar contraseña» con sesión abierta no pide la contraseña anterior.
+- **Recuperación de contraseña:** código de 6 a 10 dígitos por correo con Supabase Auth (sin deep links). Necesita SMTP propio y la plantilla «Reset Password» con `{{ .Token }}` (ver sección 2); sin eso solo se puede cambiar desde la cuenta abierta o desde el panel de Supabase. «Cambiar contraseña» con sesión abierta no pide la contraseña anterior.
 - **Sin compartir indicadores/scripts públicamente:** la biblioteca compartida queda para fase 2.
 - **No se borra la cuenta de Auth desde el cliente:** `account_delete_cloud_data` solo borra las filas de `user_items`; la cuenta y su perfil permanecen. Para eliminar la cuenta por completo hay que hacerlo desde el panel de Supabase (o con una futura Edge Function con `service_role`).
 - **`--mcp` y el puente local no existen en Android:** son solo de escritorio.

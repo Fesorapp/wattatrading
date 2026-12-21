@@ -6,18 +6,23 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 ## [Unreleased]
 
+### Configurado — Recuperación real por Gmail (2026-12-21)
+
+- Supabase: SMTP de Gmail (contraseña de aplicación) y plantilla «Reset Password» con `{{ .Token }}` guardados; el correo llega con el código de 6-8 dígitos. El proyecto genera OTP de 8 (Email OTP Length = 8).
+
 ### Añadido — Iniciar sesión en el móvil escaneando el QR del PC (2026-12-21)
 
 - **«Mostrar QR para entrar en el móvil»** (`DeviceLinkShowQr.tsx`, en Cuenta y sincronización con la sesión abierta): el PC genera un QR y un código de 10 caracteres, los aprueba con su propia sesión y los muestra con cuenta atrás de 2 minutos y botón para generar otro. La sesión del PC no cambia. No hace falta tocar Supabase: usa las acciones `create`/`approve`/`poll` que ya existían.
 - **«Escanear QR del PC»** (`DeviceLinkScan.tsx`, en el inicio de sesión del móvil): la cámara lee el QR del PC (o se escribe el código) y el dispositivo entra al instante con la sesión del PC. El flujo anterior («Mostrar QR desde este dispositivo» + «Vincular otro dispositivo») se mantiene.
 - **Escáner compartido** (`QrScanner.tsx`): el visor de cámara con `jsQR` se extrae de `DeviceLinkApprove` y lo usan los dos flujos.
 
-### Añadido — Recuperar la contraseña por código de 6 dígitos (2026-12-21)
+### Añadido — Recuperar la contraseña por código de un solo uso (2026-12-21)
 
-- **«¿Olvidaste tu contraseña?»** (`PasswordRecover.tsx`): pide el correo, envía el código por Supabase Auth (`account_request_password_reset`) y con el código de 6 dígitos y la contraseña nueva deja la sesión iniciada (`account_reset_password`: `verify` recovery → `PUT /auth/v1/user`). Sin deep links ni backend nuevo.
+- **«¿Olvidaste tu contraseña?»** (`PasswordRecover.tsx`): pide el correo, envía el código por Supabase Auth (`account_request_password_reset`) y con el código y la contraseña nueva deja la sesión iniciada (`account_reset_password`: `verify` recovery → `PUT /auth/v1/user`). Sin deep links ni backend nuevo.
+- **Largo del código (6 a 10 dígitos):** el proyecto Supabase emite códigos de 8 (`Email OTP Length` = 8) y la primera versión solo aceptaba 6; ahora `normalize_reset_code` / `normalizeResetCode` aceptan de 6 a 10 y los textos ya no dicen «6 dígitos». Probado con el correo real de Gmail (código de 8 dígitos recibido).
 - **«Cambiar contraseña»** desde la cuenta abierta (`PasswordChange.tsx`, `account_change_password`): sirve para quien entró por QR y no recuerda la clave anterior; no pide la actual porque la sesión ya está verificada.
 - **Configuración:** la recuperación por correo necesita SMTP propio y la plantilla «Reset Password» con `{{ .Token }}`; con Gmail es gratis (contraseña de aplicación) y los pasos exactos están en `docs/ACCOUNTS.md` (sección 2, paso 7).
-- **Rust:** `normalize_reset_code` (6 dígitos), `request_password_reset`, `reset_password`, `change_password`, comandos registrados en `lib.rs`, mapeo de `over_email_send_rate_limit`/429 a «Demasiados intentos seguidos…» y dos pruebas nuevas (60 en verde).
+- **Rust:** `normalize_reset_code` (6 a 10 dígitos), `request_password_reset`, `reset_password`, `change_password`, comandos registrados en `lib.rs`, mapeo de `over_email_send_rate_limit`/429 a «Demasiados intentos seguidos…» y dos pruebas nuevas (60 en verde).
 - **Verificado (2026-12-21):** typecheck y oxlint sin errores; 60 pruebas Rust en verde; comprobado en la app real por CDP: PC logueado → «Mostrar QR para entrar en el móvil» (QR nítido, código, cuenta atrás 2:00 y «Generar otro QR» que da un código nuevo) y canje real contra la Edge Function (`status: session` con la cuenta real); login sin sesión en vista móvil 390×844 con «Escanear QR del PC», «Mostrar QR desde este dispositivo» y «¿Olvidaste tu contraseña?»; recuperación con un correo inexistente (aviso de envío, paso 2 con código y contraseña nueva) y con código falso contra Supabase real («El código no es válido o ha caducado. Pide uno nuevo.»); canje desde el móvil escribiendo el código del PC → sesión iniciada como fesor y sincronizado. **Pendiente de configuración:** SMTP de Gmail y plantilla «Reset Password» con `{{ .Token }}` en Supabase para que llegue el código real (pasos en `docs/ACCOUNTS.md`, sección 2, paso 7).
 
 ## [0.3.4] — 2026-12-21
