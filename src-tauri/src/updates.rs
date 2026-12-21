@@ -24,6 +24,8 @@ pub struct UpdateStatus {
     pub current_version: String,
     pub available: bool,
     pub latest_version: Option<String>,
+    /// Mejoras principales de la versión nueva (campo `highlights` del manifiesto).
+    pub highlights: Vec<String>,
     pub notes: Option<String>,
     pub pub_date: Option<String>,
 }
@@ -49,6 +51,9 @@ pub struct AndroidManifest {
     #[cfg_attr(target_os = "android", allow(dead_code))]
     pub version_code: Option<u32>,
     pub url: String,
+    /// Mejoras principales para el aviso de actualización.
+    #[serde(default)]
+    pub highlights: Vec<String>,
     #[serde(default)]
     pub notes: Option<String>,
     #[serde(default)]
@@ -135,6 +140,22 @@ mod desktop {
         }
     }
 
+    /// Lee las mejoras principales (`highlights`) del manifiesto bruto.
+    pub(super) fn highlights_from_raw(raw: &serde_json::Value) -> Vec<String> {
+        raw.get("highlights")
+            .and_then(|value| value.as_array())
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|item| item.as_str())
+                    .map(str::trim)
+                    .filter(|text| !text.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub async fn check(app: &AppHandle) -> Result<UpdateStatus, String> {
         let updater = app.updater().map_err(|e| e.to_string())?;
         let update = updater.check().await.map_err(|e| {
@@ -148,6 +169,7 @@ mod desktop {
                 current_version: update.current_version.clone(),
                 available: true,
                 latest_version: Some(update.version.clone()),
+                highlights: highlights_from_raw(&update.raw_json),
                 notes: update.body.clone(),
                 pub_date: update
                     .date
@@ -157,6 +179,7 @@ mod desktop {
                 current_version: app.package_info().version.to_string(),
                 available: false,
                 latest_version: None,
+                highlights: Vec::new(),
                 notes: None,
                 pub_date: None,
             },
@@ -247,6 +270,7 @@ mod android {
             current_version: current,
             available,
             latest_version: Some(manifest.version),
+            highlights: manifest.highlights,
             notes: manifest.notes,
             pub_date: manifest.pub_date,
         })
@@ -410,6 +434,7 @@ mod tests {
             "version": "0.3.1",
             "versionCode": 3010,
             "url": "https://github.com/Fesorapp/wattatrading/releases/download/v0.3.1/WATATRADING_0.3.1_android-arm64.apk",
+            "highlights": ["Aviso de actualización", "Mejoras en el gráfico"],
             "notes": "Correcciones",
             "pubDate": "2026-12-21T10:00:00Z",
             "sha256": "abc",
@@ -419,7 +444,32 @@ mod tests {
         assert_eq!(manifest.version, "0.3.1");
         assert_eq!(manifest.version_code, Some(3010));
         assert_eq!(manifest.size, Some(123));
+        assert_eq!(
+            manifest.highlights,
+            vec!["Aviso de actualización", "Mejoras en el gráfico"]
+        );
         assert_eq!(manifest.notes.as_deref(), Some("Correcciones"));
+
+        // Manifiestos antiguos sin `highlights`: lista vacía, sin fallar.
+        let legacy: AndroidManifest = serde_json::from_str(
+            r#"{ "version": "0.3.0", "url": "https://example.com/app.apk" }"#,
+        )
+        .expect("manifiesto antiguo válido");
+        assert!(legacy.highlights.is_empty());
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn las_mejoras_del_manifiesto_se_leen() {
+        let raw = serde_json::json!({
+            "version": "0.3.2",
+            "highlights": ["Aviso nuevo", "  ", 4, "Otra mejora"]
+        });
+        assert_eq!(
+            desktop::highlights_from_raw(&raw),
+            vec!["Aviso nuevo".to_string(), "Otra mejora".to_string()]
+        );
+        assert!(desktop::highlights_from_raw(&serde_json::json!({})).is_empty());
     }
 
     #[cfg(desktop)]

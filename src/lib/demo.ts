@@ -1067,6 +1067,7 @@ export async function demoCall<T>(
         currentVersion: "0.0.0",
         available: false,
         latestVersion: null,
+        highlights: [],
         notes: null,
         pubDate: null,
       };

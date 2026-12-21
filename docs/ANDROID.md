@@ -97,11 +97,11 @@ npx tauri android build --apk --target aarch64 --ci
 
 ## Actualizaciones de la app (desde 0.3.0)
 
-- **Manifiesto:** `https://github.com/Fesorapp/wattatrading/releases/latest/download/latest-android.json` (`version`, `versionCode`, `url`, `notes`, `pubDate`, `sha256`, `size`). Lo genera `npm run release`.
+- **Manifiesto:** `https://github.com/Fesorapp/wattatrading/releases/latest/download/latest-android.json` (`version`, `versionCode`, `url`, `notes`, `highlights`, `pubDate`, `sha256`, `size`). Lo genera `npm run release`.
 - **Descarga y verificación** (`src-tauri/src/updates.rs`, módulo `android`): compara `version` con la instalada, descarga el APK por trozos en la caché de la app (`wattatrading-update.apk`) emitiendo `update-progress` y comprueba el SHA-256; si no coincide lo borra y avisa. Si ya se descargó en un intento anterior y el hash coincide, lo reutiliza sin volver a bajarlo.
 - **Instalador del sistema:** plugin Kotlin `UpdaterPlugin.kt` (paquete `com.wattatrading.desktop`, registrado desde Rust como plugin Tauri `wata-updater` con `register_android_plugin`). Usa el `FileProvider` `${applicationId}.fileprovider` que ya traía la plantilla (`cache-path`) y el permiso `android.permission.REQUEST_INSTALL_PACKAGES` del manifest. En Android 8+ comprueba `canRequestPackageInstalls()`; si falta el permiso abre `ACTION_MANAGE_UNKNOWN_APP_SOURCES` para WATATRADING y devuelve `permission_required` (el diálogo explica qué hacer y permite reintentar). R8 está activo en release: `proguard-rules.pro` conserva `UpdaterPlugin` e `InstallApkArgs`.
 - **Primera vez:** Android pide permitir «Instalar apps desconocidas» para WATATRADING; después, cada actualización solo pide confirmar «Instalar» (o «Actualizar»). Los datos de la app se conservan.
-- **En la interfaz:** botón cian **Actualizar** en la barra de título (y **Actualizar a X.Y.Z** en el menú «Más»), pie de **Cuenta y sincronización** con la versión y **Buscar actualizaciones**, y diálogo **Actualización disponible** con progreso. Detalle completo en [UPDATES.md](UPDATES.md).
+- **En la interfaz:** tarjeta flotante arriba a la derecha con la versión nueva y las mejoras principales (desde la 0.3.2), botón cian **Actualizar** en la barra de título (y **Actualizar a X.Y.Z** en el menú «Más»), pie de **Cuenta y sincronización** con la versión y **Buscar actualizaciones**, y diálogo **Actualización disponible** con progreso. Detalle completo en [UPDATES.md](UPDATES.md).
 
 ## Verificación del APK
 

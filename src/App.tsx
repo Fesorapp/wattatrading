@@ -23,6 +23,7 @@ import { TickerMarquee } from "@/components/TickerMarquee";
 import { TitleBar, type FeedStatus } from "@/components/TitleBar";
 import { Toasts } from "@/components/Toasts";
 import { UpdateDialog } from "@/components/UpdateDialog";
+import { UpdateNotice } from "@/components/UpdateNotice";
 import { WatchSidebar } from "@/components/WatchSidebar";
 import { WattMark } from "@/components/WattMark";
 import { Button } from "@/components/ui/button";
@@ -48,6 +49,7 @@ import {
 } from "@/lib/sync";
 import { isMobilePlatform } from "@/lib/platform";
 import { useAppUpdate } from "@/lib/useAppUpdate";
+import { summarizeHighlights } from "@/lib/update";
 import { MAX_ALERT_LOG, useAlerts } from "@/lib/alerts";
 import { ResearchDock } from "@/components/ResearchDock";
 import { LedgerPanel } from "@/components/LedgerPanel";
@@ -199,6 +201,8 @@ export default function App() {
   const update = useAppUpdate();
   const updateBannerVersion =
     update.latestVersion && !update.isDismissed ? update.latestVersion : null;
+  // El aviso flotante se oculta mientras el diálogo de actualización está abierto.
+  const updateNoticeVersion = updateBannerVersion && !updateOpen ? updateBannerVersion : null;
 
   const stateRef = React.useRef<AppStateData | null>(null);
   const quotesRef = React.useRef<Record<string, Quote>>({});
@@ -1672,6 +1676,12 @@ export default function App() {
         />
 
         <Toasts items={toasts} onDismiss={dismissToast} />
+        <UpdateNotice
+          version={updateNoticeVersion}
+          highlights={summarizeHighlights(update.status?.highlights, update.status?.notes)}
+          onUpdate={() => setUpdateOpen(true)}
+          onDismiss={update.dismiss}
+        />
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
         <MultiChartWorkspace
           open={multiOpen}

@@ -7,7 +7,7 @@
 
 Terminal de trading para Windows y Android: gráfico de velas con visor de análisis estilo TradingView, centro de análisis, alertas, cartera de práctica y cartera contable, lista de seguimiento con cribador, órdenes a mercado y límite, multi-gráfico y cuenta con sincronización en la nube. Nativa con **Tauri 2** (WebView2 en Windows, WebView de Android) y backend de datos en **Rust**, sin Electron ni servidor propio.
 
-> **Estado:** `v0.3.1` — funcional y empaquetada (instalador NSIS para Windows 64 bits y APK firmado para Android arm64), con cuentas, vinculación por QR y actualizaciones automáticas en ambas plataformas. En desarrollo activo: ver [CHANGELOG.md](CHANGELOG.md) y [ROADMAP.md](ROADMAP.md).
+> **Estado:** `v0.3.2` — funcional y empaquetada (instalador NSIS para Windows 64 bits y APK firmado para Android arm64), con cuentas, vinculación por QR y actualizaciones automáticas en ambas plataformas. En desarrollo activo: ver [CHANGELOG.md](CHANGELOG.md) y [ROADMAP.md](ROADMAP.md).
 
 ## Capturas
 
@@ -122,7 +122,7 @@ El botón **Análisis** de la barra de título abre un centro con pestañas (dat
 
 ### Actualizaciones (Windows y Android)
 
-- **La app avisa y se actualiza sola:** al abrirse y cada 6 horas comprueba si hay versión nueva; si la hay aparece un botón cian **Actualizar** en la barra de título (en el móvil también en el menú «Más») y **Cuenta y sincronización** muestra la versión instalada y **Buscar actualizaciones**. El diálogo **Actualización disponible** enseña las novedades, descarga con barra de progreso y aplica la nueva versión; «Luego» oculta el aviso hasta la siguiente versión.
+- **La app avisa y se actualiza sola:** al abrirse y cada 6 horas comprueba si hay versión nueva; si la hay aparece un aviso flotante arriba a la derecha con la versión nueva y el resumen de las mejoras principales (desde la 0.3.2), además del botón cian **Actualizar** en la barra de título (en el móvil también en el menú «Más»), y **Cuenta y sincronización** muestra la versión instalada y **Buscar actualizaciones**. El diálogo **Actualización disponible** enseña las novedades, descarga con barra de progreso y aplica la nueva versión; «Luego» oculta el aviso hasta la siguiente versión.
 - **Windows:** actualizador oficial de Tauri con firma minisign: descarga el paquete, lo verifica contra la clave pública del proyecto, ejecuta el instalador NSIS en modo pasivo y la app se reabre sola con la versión nueva, sin administrador y conservando los datos.
 - **Android:** la app lee `latest-android.json` del release, descarga el APK con progreso, comprueba su SHA-256 y abre el instalador del sistema; la primera vez Android pide activar «Instalar apps desconocidas» y la app reutiliza el APK ya descargado. Firma y datos se conservan.
 - **Publicar:** `npm run release` compila ambas plataformas, genera los manifiestos y publica la release en GitHub (`Fesorapp/wattatrading`). La 0.2.0 no traía actualizador: para pasar a la 0.3.x hay que instalar una vez a mano. Guía completa en [docs/UPDATES.md](docs/UPDATES.md).

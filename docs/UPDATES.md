@@ -4,7 +4,7 @@ Guía del sistema de actualizaciones de la app de Windows y del APK de Android: 
 
 ## Estado (2026-12-21)
 
-- **Versión 0.3.1:** versión actual (la 0.3.0 fue la primera con actualizador; la 0.3.1 endurece la firma y mejora los avisos de error). La 0.2.0 no lo traía, así que para pasar de la 0.2.0 a la 0.3.x hay que instalar una vez a mano. A partir de la 0.3.0 las siguientes llegan solas en Windows y con aviso + instalador en Android.
+- **Versión 0.3.2:** versión actual (la 0.3.0 fue la primera con actualizador; la 0.3.1 endurece la firma y mejora los avisos de error; la 0.3.2 añade el aviso flotante con las mejoras principales). La 0.2.0 no lo traía, así que para pasar de la 0.2.0 a la 0.3.x hay que instalar una vez a mano. A partir de la 0.3.0 las siguientes llegan solas en Windows y con aviso + instalador en Android.
 - **Canal:** GitHub Releases del repositorio `Fesorapp/wattatrading` (público). Cada release `vX.Y.Z` lleva el instalador de Windows (firmado con minisign para el actualizador), el APK de Android y los dos manifiestos (`latest.json` y `latest-android.json`).
 - **Windows:** actualizador oficial de Tauri (`tauri-plugin-updater` 2.14.1) con firma minisign.
 - **Android:** sin Play Store: la app descarga el APK del release, comprueba su SHA-256 y abre el instalador del sistema.
@@ -14,9 +14,10 @@ Guía del sistema de actualizaciones de la app de Windows y del APK de Android: 
 ### Aviso en la app (igual en Windows y Android)
 
 - Al abrirse (a los 6 s) y cada 6 horas la app consulta si hay versión nueva. No interrumpe: mientras no haya nada, no se ve nada.
-- Si hay versión nueva aparece un **botón cian «Actualizar»** en la barra de título (en el móvil, icono; también está en el menú «Más» como **Actualizar a X.Y.Z**).
-- En **Cuenta y sincronización** (botón de cuenta de la barra de título), el pie muestra la versión instalada (`WATATRADING 0.3.0`), el enlace **Buscar actualizaciones** (responde «Estás al día.» o el error si no hay conexión) y, si existe una nueva, el botón cian **Nueva versión X.Y.Z · Actualizar**.
-- Cualquiera de esos botones abre el diálogo **Actualización disponible**: salto de versión (`0.3.0 → 0.3.1`), las novedades de la versión, **Actualizar ahora** y **Luego**. «Luego» oculta el aviso para esa versión concreta (en `localStorage`, clave `wata.update.dismissed.v1`); cuando salga otra versión, el aviso vuelve.
+- Si hay versión nueva, desde la 0.3.2 aparece una **tarjeta flotante arriba a la derecha** (bajo la barra de título) con **«Salió WATATRADING X.Y.Z»** y el resumen de las **mejoras principales** (campo `highlights` del manifiesto, hasta 3 líneas; si el manifiesto no las trae, resume los puntos de las notas). **Actualizar** abre el diálogo con las novedades completas; **Luego** o la X la descarta igual que la píldora. Se oculta mientras el diálogo está abierto y en el móvil ocupa el ancho disponible bajo la cabecera.
+- Además se mantiene el **botón cian «Actualizar»** en la barra de título (en el móvil, icono; también está en el menú «Más» como **Actualizar a X.Y.Z**).
+- En **Cuenta y sincronización** (botón de cuenta de la barra de título), el pie muestra la versión instalada (`WATATRADING 0.3.2`), el enlace **Buscar actualizaciones** (responde «Estás al día.» o el error si no hay conexión) y, si existe una nueva, el botón cian **Nueva versión X.Y.Z · Actualizar**.
+- Cualquiera de esos botones abre el diálogo **Actualización disponible**: salto de versión (`0.3.1 → 0.3.2`), las novedades de la versión, **Actualizar ahora** y **Luego**. «Luego» oculta el aviso para esa versión concreta (en `localStorage`, clave `wata.update.dismissed.v1`); cuando salga otra versión, el aviso vuelve.
 
 ### Windows
 
@@ -36,23 +37,23 @@ Guía del sistema de actualizaciones de la app de Windows y del APK de Android: 
 
 | Pieza | Dónde | Qué hace |
 | --- | --- | --- |
-| Manifiesto Windows | `latest.json` en cada release | `version`, `notes`, `pub_date` y `platforms.windows-x86_64` con `signature` (contenido del `.exe.sig`) y `url` del instalador `.exe`. Endpoint fijo: `https://github.com/Fesorapp/wattatrading/releases/latest/download/latest.json`. |
-| Manifiesto Android | `latest-android.json` en cada release | `version`, `versionCode`, `url` del APK, `notes`, `pubDate`, `sha256` y `size`. Endpoint fijo: `releases/latest/download/latest-android.json`. |
+| Manifiesto Windows | `latest.json` en cada release | `version`, `notes`, `highlights`, `pub_date` y `platforms.windows-x86_64` con `signature` (contenido del `.exe.sig`) y `url` del instalador `.exe`. Endpoint fijo: `https://github.com/Fesorapp/wattatrading/releases/latest/download/latest.json`. |
+| Manifiesto Android | `latest-android.json` en cada release | `version`, `versionCode`, `url` del APK, `notes`, `highlights`, `pubDate`, `sha256` y `size`. Endpoint fijo: `releases/latest/download/latest-android.json`. |
 | Backend Rust | `src-tauri/src/updates.rs` | Comandos `update_check` y `update_install`. En escritorio usa `tauri-plugin-updater` (`UpdaterExt`: `check`, `download_and_install`, `app.restart()`). En Android descarga con `reqwest` por trozos, calcula SHA-256 con `sha2` y llama al plugin Kotlin. |
 | Configuración | `src-tauri/tauri.conf.json` | `bundle.createUpdaterArtifacts: true` y `plugins.updater` con `pubkey`, `endpoints`, `requireSignedVersion: true` (la versión firmada debe coincidir con la del manifiesto) y `windows.installMode: "passive"`. |
 | Plugin Kotlin | `src-tauri/gen/android/app/src/main/java/com/wattatrading/desktop/UpdaterPlugin.kt` | Comando `installApk`: si Android 8+ no permite instalar apps desconocidas abre `ACTION_MANAGE_UNKNOWN_APP_SOURCES` y devuelve `permission_required`; si no, abre el instalador con `ACTION_VIEW` + `FileProvider`. |
 | Puente del plugin | `updates::android_installer_plugin()` | Plugin Tauri `wata-updater` que registra `UpdaterPlugin` (`register_android_plugin`) y guarda el `PluginHandle` en el estado. Solo se engancha en Android (`#[cfg(target_os = "android")]`). |
 | Permiso Android | `AndroidManifest.xml` | `android.permission.REQUEST_INSTALL_PACKAGES`. El `FileProvider` (`${applicationId}.fileprovider`) y `res/xml/file_paths.xml` ya existían y cubren `cache-path`. |
 | ProGuard | `app/proguard-rules.pro` | Conserva `UpdaterPlugin` e `InstallApkArgs` (R8 está activo en release y se instancian por nombre/reflexión). |
-| Frontend | `src/lib/update.ts`, `src/lib/useAppUpdate.ts` | Tipos (`UpdateStatus`, `UpdateInstallOutcome`, `UpdateProgress`, `UpdatePhase`), `parseNotes`, `formatBytes`, `progressPercent` y el hook `useAppUpdate` (auto-comprobación a los 6 s y cada 6 h, «Luego» en `localStorage`, escucha de eventos). |
-| Interfaz | `src/components/UpdateDialog.tsx`, `TitleBar.tsx`, `AccountDialog.tsx`, `App.tsx` | Diálogo, botón cian de la barra de título (y entrada del menú «Más» en móvil) y pie de versión en Cuenta y sincronización. |
+| Frontend | `src/lib/update.ts`, `src/lib/useAppUpdate.ts` | Tipos (`UpdateStatus`, `UpdateInstallOutcome`, `UpdateProgress`, `UpdatePhase`), `parseNotes`, `summarizeHighlights`, `formatBytes`, `progressPercent` y el hook `useAppUpdate` (auto-comprobación a los 6 s y cada 6 h, «Luego» en `localStorage`, escucha de eventos). |
+| Interfaz | `src/components/UpdateDialog.tsx`, `UpdateNotice.tsx`, `TitleBar.tsx`, `AccountDialog.tsx`, `App.tsx` | Tarjeta flotante con las mejoras principales, diálogo, botón cian de la barra de título (y entrada del menú «Más» en móvil) y pie de versión en Cuenta y sincronización. |
 | Publicación | `scripts/release.mjs` (`npm run release`) | Compila ambas plataformas, genera los manifiestos, prepara `release-out/` y crea/publica la release en GitHub. |
 
 ### Eventos y comandos IPC
 
 | Comando | Argumentos | Devuelve |
 | --- | --- | --- |
-| `update_check` | — | `UpdateStatus { currentVersion, available, latestVersion, notes, pubDate }`. |
+| `update_check` | — | `UpdateStatus { currentVersion, available, latestVersion, highlights, notes, pubDate }`. |
 | `update_install` | — | `InstallOutcome { status, message }`: `installing` (escritorio; la app se reinicia), `started` (Android abrió el instalador), `permission_required` (Android pidió el permiso de apps desconocidas). |
 
 Eventos que emite el backend durante `update_install`:
@@ -82,9 +83,10 @@ En el navegador (modo demostración, sin Tauri) `update_check` responde «sin ac
    - `src-tauri/tauri.conf.json` → `"version"`.
    - `src-tauri/Cargo.toml` → `version` (y `Cargo.lock` se actualiza al compilar).
    - El `versionCode` de Android lo calcula Tauri CLI a partir de la versión (`0.3.0` → `3000`, `0.3.1` → `3010`); siempre crece.
-2. **Añade la sección al `CHANGELOG.md`**: `## [X.Y.Z] — fecha` con viñetas `- ` y subtítulos `### `. De ahí salen dos textos:
+2. **Añade la sección al `CHANGELOG.md`**: `## [X.Y.Z] — fecha` con viñetas `- ` y subtítulos `### `. De ahí salen tres textos:
    - el cuerpo de la release en GitHub (sección completa);
-   - las notas del diálogo de actualización (los subtítulos y hasta 10 viñetas de primer nivel, recortadas a ~230 caracteres).
+   - las notas del diálogo de actualización (los subtítulos y hasta 10 viñetas de primer nivel, recortadas a ~230 caracteres);
+   - las mejoras principales del aviso flotante (`highlights` de los dos manifiestos: los subtítulos `###` sin el tipo ni la fecha, hasta 4, recortados a 80 caracteres).
 3. **Confirma y sube el código** a `main` (`git push origin main`). Si la etiqueta `vX.Y.Z` no existe, GitHub la crea al publicar la release apuntando a `main`; si prefieres controlarla, créala tú antes (`git tag vX.Y.Z && git push origin vX.Y.Z`).
 4. **Ejecuta `npm run release`**: compila Windows (con firma) y Android, genera `latest.json` y `latest-android.json`, copia los archivos a `release-out/`, crea el borrador de la release, sube los archivos y la publica.
 5. **Comprueba** la página de Releases: deben estar `WATATRADING_X.Y.Z_x64-setup.exe`, `WATATRADING_X.Y.Z_android-arm64.apk`, `latest.json` y `latest-android.json`. Las URLs `releases/latest/download/latest.json` y `latest-android.json` deben devolver el manifiesto nuevo.
@@ -117,11 +119,25 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 ## Probar actualizaciones
 
 - **En la app:** **Cuenta y sincronización → Buscar actualizaciones** comprueba al momento; si hay release nueva, aparece el botón cian **Nueva versión … · Actualizar**. El botón cian de la barra de título sale tras la comprobación automática (6 s desde el arranque).
-- **Sin publicar:** `node scripts/release.mjs --no-publish` deja en `release-out/latest.json` y `release-out/latest-android.json` lo que se subiría; revisa ahí `version`, `url`, tamaño y `sha256`.
+- **Sin publicar:** `node scripts/release.mjs --no-publish` deja en `release-out/latest.json` y `release-out/latest-android.json` lo que se subiría; revisa ahí `version`, `url`, tamaño, `sha256` y `highlights`.
+- **Aviso flotante sin publicar:** en una compilación de prueba (nunca en la release) apunta `plugins.updater.endpoints` a `http://127.0.0.1:PUERTO/latest.json` con `dangerousInsecureTransportProtocol: true`, sirve un `latest.json` con una `version` mayor que la app y un array `highlights`, y abre la app: a los ~6 s sale la tarjeta. Restaura `tauri.conf.json` al terminar.
 - **Prueba de extremo a extremo en Windows sin tocar a los usuarios:** con una versión `A` ya publicada e instalada (NSIS silencioso: `WATATRADING_A_x64-setup.exe /S`), sube la versión a `B`, publica `vB` y abre la app instalada: en unos segundos aparece el botón **Actualizar**; al pulsarlo se descarga, se instala en pasivo y la app se reabre sola en `B`.
 - **Android en móvil físico:** instala el APK de la versión `A`, publica `B` y abre la app: el aviso aparece; **Actualizar ahora** descarga, pide instalar y conserva los datos. La primera vez pedirá activar «Instalar apps desconocidas».
 
 ## Verificación
+
+### Aviso flotante (0.3.2, 2026-12-21)
+
+Compilación de prueba de la 0.3.2 apuntando a un manifiesto local que anuncia `0.4.0` con 4 `highlights` y notas:
+
+- A los ~6 s de abrir la app apareció la tarjeta arriba a la derecha (`x 1068, y 46, 360×231` en ventana de 1440×900) con «Salió WATATRADING 0.4.0», las tres primeras mejoras principales y los botones **Luego** / **Actualizar**; la píldora cian de la barra de título seguía visible.
+- **Actualizar** abrió el diálogo 0.3.2 → 0.4.0 con las novedades y ocultó la tarjeta; al cerrar el diálogo la tarjeta volvió.
+- **Luego** ocultó tarjeta y píldora y guardó `wata.update.dismissed.v1 = 0.4.0`; tras recargar seguían ocultas.
+- En vista móvil simulada (390×844): tarjeta de 370 px de ancho con 10 px de margen a cada lado y sin desbordamiento horizontal.
+- Con un manifiesto sin `highlights` (compatibilidad), la tarjeta resumió las tres primeras viñetas de las notas.
+- Pruebas Rust: 56 en verde, incluidas `las_mejoras_del_manifiesto_se_leen` y el caso de manifiesto antiguo en `manifiesto_android_se_deserializa`.
+
+### Actualización real 0.3.0 → 0.3.1
 
 Prueba real del 2026-12-21 con las releases públicas `v0.3.0` y `v0.3.1` de `Fesorapp/wattatrading`:
 

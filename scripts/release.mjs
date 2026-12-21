@@ -310,6 +310,13 @@ function shorten(text, limit = 230) {
   return `${cut.slice(0, lastSpace > 120 ? lastSpace : limit).trimEnd()}…`;
 }
 
+function headingTitle(line) {
+  return line
+    .replace(/^###\s+/, "")
+    .replace(/^(Añadido|Cambiado|Corregido|Eliminado|Seguridad|Deprecado)\s+—\s+/i, "")
+    .replace(/\s*\(\d{4}-\d{2}-\d{2}\)\s*$/, "");
+}
+
 /** Resumen corto para el diálogo de actualización dentro de la app. */
 function summarizeNotes(section) {
   if (!section) return "";
@@ -318,11 +325,7 @@ function summarizeNotes(section) {
   for (const raw of section.split("\n")) {
     const line = raw.trim();
     if (line.startsWith("### ")) {
-      const title = line
-        .replace(/^###\s+/, "")
-        .replace(/^(Añadido|Cambiado|Corregido|Eliminado|Seguridad|Deprecado)\s+—\s+/i, "")
-        .replace(/\s*\(\d{4}-\d{2}-\d{2}\)\s*$/, "");
-      lines.push(`### ${shorten(title, 80)}`);
+      lines.push(`### ${shorten(headingTitle(line), 80)}`);
       continue;
     }
     if (/^[-*]\s+/.test(line) && !/^\s+[-*]\s+/.test(raw)) {
@@ -332,6 +335,30 @@ function summarizeNotes(section) {
     }
   }
   return lines.join("\n");
+}
+
+/** Mejoras principales para el aviso de la app: los subtítulos `###` del resumen. */
+function collectHighlights(summary) {
+  if (!summary) return [];
+  const lines = summary.split("\n");
+  const headings = [];
+  for (const line of lines) {
+    if (!line.startsWith("### ")) continue;
+    const title = shorten(line.slice(4), 80);
+    if (title && !headings.includes(title)) headings.push(title);
+    if (headings.length >= 4) break;
+  }
+  if (headings.length > 0) return headings;
+  // Sin subtítulos (p. ej. notas propias en texto plano): primeros puntos.
+  const fallback = [];
+  for (const line of lines) {
+    const text = line.startsWith("- ") ? line.slice(2) : line.startsWith("### ") ? line.slice(4) : line;
+    const clean = shorten(text, 80);
+    if (!clean) continue;
+    fallback.push(clean);
+    if (fallback.length >= 3) break;
+  }
+  return fallback;
 }
 
 const changelogNotes = changelogSection(version);
@@ -344,6 +371,7 @@ if (!notesSource) {
   );
 }
 const shortNotes = NOTES_FILE ? summarizeNotes(notesSource) || notesSource.slice(0, 1200) : summarizeNotes(notesSource);
+const highlights = collectHighlights(shortNotes);
 
 // --- Preparar release-out -----------------------------------------------------
 
@@ -362,6 +390,7 @@ if (!SKIP_WINDOWS) {
   latestJson = {
     version,
     notes: shortNotes,
+    highlights,
     pub_date: pubDate,
     platforms: {
       "windows-x86_64": {
@@ -389,6 +418,7 @@ if (!SKIP_ANDROID) {
     version,
     versionCode: android.versionCode,
     notes: shortNotes,
+    highlights,
     pubDate,
     sha256: android.sha256,
     size: android.size,

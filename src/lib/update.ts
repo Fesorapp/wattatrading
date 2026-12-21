@@ -5,6 +5,8 @@ export interface UpdateStatus {
   available: boolean;
   /** Última versión publicada en GitHub Releases. */
   latestVersion: string | null;
+  /** Mejoras principales de la versión nueva (campo `highlights` del manifiesto). */
+  highlights?: string[];
   /** Notas de la versión (texto plano o Markdown sencillo). */
   notes: string | null;
   pubDate: string | null;
@@ -78,4 +80,44 @@ function cleanInline(text: string): string {
     .replace(/\*\*([^*]+)\*\*/g, "$1")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/__([^_]+)__/g, "$1");
+}
+
+/**
+ * Mejoras principales para el aviso de actualización: usa el campo
+ * `highlights` del manifiesto y, si no viene, resume los puntos de las notas.
+ */
+export function summarizeHighlights(
+  highlights: string[] | null | undefined,
+  notes: string | null | undefined,
+  max = 3,
+): string[] {
+  const explicit = (highlights ?? []).filter(
+    (line): line is string => typeof line === "string" && line.trim().length > 0,
+  );
+  const source =
+    explicit.length > 0
+      ? explicit
+      : parseNotes(notes ?? null)
+          .filter((line) => line.kind === "item" && !/^verificado\b/i.test(line.text))
+          .map((line) => line.text);
+  const out: string[] = [];
+  for (const line of source) {
+    const clean = shortenHighlight(line);
+    if (clean && !out.includes(clean)) out.push(clean);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Deja cada mejora en una línea corta y legible para la tarjeta de aviso. */
+function shortenHighlight(text: string, limit = 78): string {
+  let clean = text.replace(/\s+/g, " ").trim();
+  const withoutParens = clean.replace(/\s*\([^)]*\)/g, "").trim();
+  if (withoutParens.length >= 18) clean = withoutParens;
+  const colon = clean.indexOf(":");
+  if (colon >= 10 && colon <= 68) clean = clean.slice(0, colon).trim();
+  if (clean.length <= limit) return clean;
+  const cut = clean.slice(0, limit);
+  const lastSpace = cut.lastIndexOf(" ");
+  return `${cut.slice(0, lastSpace > 40 ? lastSpace : limit).trimEnd()}…`;
 }
