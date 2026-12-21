@@ -126,6 +126,11 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
+### Publicación real 0.3.3 y aviso flotante en vivo (2026-12-21)
+
+- **Release `v0.3.3`:** publicada el 2026-12-21T09:28:41Z con 4 archivos: `WATATRADING_0.3.3_x64-setup.exe` (8 290 971 bytes), `WATATRADING_0.3.3_android-arm64.apk` (22 235 236 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.3`, `highlights: ["Versión de servicio para estrenar el aviso flotante"]`, `pub_date: 2026-12-21T09:28:28.011Z` y firma minisign. `latest-android.json`: `version: 0.3.3`, `versionCode: 3003`, `size: 22235236`, `sha256: 188f9394b9fff63830e62d56096ad5a0531953b5493c07caae6d7ebb243cff2c` (igual al APK local) y los mismos `highlights`.
+- **Aviso flotante con la release real:** la 0.3.2 instalada en silencio (`WATATRADING_0.3.2_x64-setup.exe /S`) y abierta detectó la 0.3.3: a los ~6 s apareció la tarjeta arriba a la derecha (`x 1068, y 46, 360×172` en ventana de 1440×900) con «Salió WATATRADING 0.3.3», la mejora principal («Versión de servicio para estrenar el aviso flotante»), **Luego** y **Actualizar**, junto a la píldora «Nueva versión 0.3.3 disponible: actualizar»; sin errores de página.
+
 ### Publicación real 0.3.2 (2026-12-21)
 
 - **Release `v0.3.2`:** publicada el 2026-12-21T09:23:56Z con 4 archivos: `WATATRADING_0.3.2_x64-setup.exe` (8 292 804 bytes), `WATATRADING_0.3.2_android-arm64.apk` (22 235 116 bytes), `latest.json` y `latest-android.json`.

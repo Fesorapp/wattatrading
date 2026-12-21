@@ -10,6 +10,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - **Mismo código que la 0.3.2, versión nueva para que salga la tarjeta:** quien ya tiene la 0.3.2 ve al abrir la app el aviso flotante arriba a la derecha («Salió WATATRADING 0.3.3») con el resumen de las mejoras principales, y desde la propia tarjeta puede actualizar. El resumen que muestra la tarjeta sale del subtítulo de esta sección.
 - **Sin cambios funcionales:** no hay cambios de código respecto a la 0.3.2; solo sube el número de versión (y el `versionCode` de Android a 3003) para que el actualizador de Windows y Android tenga una versión nueva que ofrecer.
+- **Verificado (2026-12-21):** publicada como release `v0.3.3` (instalador 7,91 MiB, APK 21,2 MB, `versionCode 3003`, manifiestos con `highlights: ["Versión de servicio para estrenar el aviso flotante"]`); la 0.3.2 instalada en Windows mostró a los ~6 s la tarjeta «Salió WATATRADING 0.3.3» con la mejora principal y los botones **Luego** / **Actualizar**.
 
 ## [0.3.2] — 2026-12-21
 
