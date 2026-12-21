@@ -1,5 +1,13 @@
 import * as React from "react";
-import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  CandlestickChart,
+  Loader2,
+  RefreshCw,
+  Star,
+  Wallet,
+} from "lucide-react";
+import { AccountDialog } from "@/components/AccountDialog";
 import { AlertsPanel } from "@/components/AlertsPanel";
 import { ChartViewer } from "@/components/ChartViewer";
 import { CommandPalette } from "@/components/CommandPalette";
@@ -14,11 +22,32 @@ import { SummaryCard } from "@/components/SummaryCard";
 import { TickerMarquee } from "@/components/TickerMarquee";
 import { TitleBar, type FeedStatus } from "@/components/TitleBar";
 import { Toasts } from "@/components/Toasts";
+import { UpdateDialog } from "@/components/UpdateDialog";
 import { WatchSidebar } from "@/components/WatchSidebar";
 import { WattMark } from "@/components/WattMark";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
+import {
+  ERR_SESSION_EXPIRED,
+  errorMessage,
+  type AccountStatus,
+  type AccountUser,
+} from "@/lib/accounts";
+import {
+  applyCloudUnits,
+  diffLocalChanges,
+  extractUnits,
+  indexUnits,
+  loadStamps,
+  mergeWithCloud,
+  saveStamps,
+  type LocalUnit,
+  type SyncStampMap,
+  type SyncStatus,
+} from "@/lib/sync";
+import { isMobilePlatform } from "@/lib/platform";
+import { useAppUpdate } from "@/lib/useAppUpdate";
 import { MAX_ALERT_LOG, useAlerts } from "@/lib/alerts";
 import { ResearchDock } from "@/components/ResearchDock";
 import { LedgerPanel } from "@/components/LedgerPanel";
@@ -83,6 +112,18 @@ const NO_ALERT_RULES: AlertRule[] = [];
 const NO_DRAWINGS_BY_CHART: Record<string, Drawing[]> = {};
 const NO_DRAWINGS: Drawing[] = [];
 
+type MobileTab = "market" | "chart" | "panel";
+
+const MOBILE_TABS: Array<{
+  id: MobileTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
+  { id: "market", label: "Mercado", icon: Star },
+  { id: "chart", label: "Gráfico", icon: CandlestickChart },
+  { id: "panel", label: "Panel", icon: Wallet },
+];
+
 function ChartSkeleton({ label }: { label: string }) {
   return (
     <div className="relative flex h-full min-h-[280px] flex-col justify-between p-4">
@@ -139,7 +180,14 @@ export default function App() {
   const [researchOpen, setResearchOpen] = React.useState(false);
   const [multiOpen, setMultiOpen] = React.useState(false);
   const [backupOpen, setBackupOpen] = React.useState(false);
+  const [account, setAccount] = React.useState<AccountStatus | null>(null);
+  const [accountOpen, setAccountOpen] = React.useState(false);
+  const [updateOpen, setUpdateOpen] = React.useState(false);
+  const [syncStatus, setSyncStatus] = React.useState<SyncStatus>("idle");
+  const [lastSyncedAt, setLastSyncedAt] = React.useState<number | null>(null);
+  const [syncError, setSyncError] = React.useState<string | null>(null);
   const [rightTab, setRightTab] = React.useState<"orders" | "alerts" | "ledger">("orders");
+  const [mobileTab, setMobileTab] = React.useState<MobileTab>("chart");
   const [toasts, setToasts] = React.useState<ToastItem[]>([]);
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
   const [sideRequest, setSideRequest] = React.useState<{
@@ -148,6 +196,9 @@ export default function App() {
   } | null>(null);
   const [dialogRequest, setDialogRequest] =
     React.useState<BridgeDialogRequest | null>(null);
+  const update = useAppUpdate();
+  const updateBannerVersion =
+    update.latestVersion && !update.isDismissed ? update.latestVersion : null;
 
   const stateRef = React.useRef<AppStateData | null>(null);
   const quotesRef = React.useRef<Record<string, Quote>>({});
@@ -160,6 +211,13 @@ export default function App() {
     viewerOpen: false,
   });
   const dialogTickRef = React.useRef(0);
+  const accountRef = React.useRef<AccountStatus | null>(null);
+  const lastUnitsRef = React.useRef<Map<string, LocalUnit> | null>(null);
+  const stampsRef = React.useRef<SyncStampMap>({});
+  const syncBusyRef = React.useRef(false);
+  const syncPendingRef = React.useRef(false);
+  const syncTimerRef = React.useRef<number | null>(null);
+  const runSyncRef = React.useRef<() => Promise<void>>(async () => {});
 
   React.useEffect(() => {
     stateRef.current = state;
@@ -186,6 +244,7 @@ export default function App() {
 
   // Arranque: carga la cartera guardada (Rust en escritorio, localStorage en navegador).
   React.useEffect(() => {
+    stampsRef.current = loadStamps();
     let cancelled = false;
     (async () => {
       let loaded: AppStateData | null = null;
@@ -201,7 +260,16 @@ export default function App() {
       } catch {
         // La información de la app es opcional.
       }
+      let accountStatus: AccountStatus | null = null;
+      try {
+        accountStatus = await api.accountStatus();
+      } catch {
+        // Sin estado de cuenta: la app sigue funcionando en local.
+      }
       if (cancelled) return;
+      if (isMobilePlatform()) {
+        document.documentElement.classList.add("mobile");
+      }
       if (info) {
         setAppInfo(info);
         if (info.backend !== "demo") {
@@ -210,6 +278,11 @@ export default function App() {
       }
       const next = loaded ? normalizeState(loaded) : defaultState();
       stateRef.current = next;
+      lastUnitsRef.current = indexUnits(extractUnits(next));
+      if (accountStatus) {
+        accountRef.current = accountStatus;
+        setAccount(accountStatus);
+      }
       setState(next);
 
       const settings = next.settings;
@@ -229,6 +302,11 @@ export default function App() {
       setRangeKey(savedPref?.range ?? restoredRange);
       setIntervalKey(savedPref?.interval ?? restoredInterval);
       setBooted(true);
+      if (accountStatus?.signedIn) {
+        window.setTimeout(() => {
+          if (accountRef.current?.signedIn) void runSyncRef.current();
+        }, 900);
+      }
       if (loadProblem) {
         pushToast(
           "warning",
@@ -255,6 +333,165 @@ export default function App() {
     }, 650);
     return () => window.clearTimeout(timer);
   }, [state]);
+
+  // --- Cuenta y sincronización en la nube (last-write-wins por unidad) -----
+
+  const runSync = React.useCallback(async () => {
+    const status = accountRef.current;
+    if (!status?.configured || !status.signedIn) return;
+    if (syncBusyRef.current) {
+      syncPendingRef.current = true;
+      return;
+    }
+    if (syncTimerRef.current != null) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+    }
+    syncBusyRef.current = true;
+    syncPendingRef.current = false;
+    setSyncStatus("syncing");
+    setSyncError(null);
+    try {
+      const cloud = await api.syncPull();
+      const current = stateRef.current;
+      if (!current) throw new Error("El estado local aún no está cargado.");
+      const merged = mergeWithCloud(
+        extractUnits(current),
+        stampsRef.current,
+        cloud,
+        new Date().toISOString(),
+      );
+      stampsRef.current = merged.stamps;
+      saveStamps(merged.stamps);
+      let nextState = current;
+      if (merged.apply.length > 0) {
+        nextState = normalizeState(applyCloudUnits(current, merged.apply));
+      }
+      if (merged.push.length > 0) {
+        await api.syncPush(merged.push);
+      }
+      if (merged.apply.length > 0) {
+        // Refrescar la instantánea antes de aplicar para no marcar estas unidades como sucias.
+        lastUnitsRef.current = indexUnits(extractUnits(nextState));
+        stateRef.current = nextState;
+        setState(nextState);
+      }
+      setSyncStatus("synced");
+      setLastSyncedAt(Date.now());
+    } catch (error) {
+      const message = errorMessage(error);
+      if (message === ERR_SESSION_EXPIRED && accountRef.current) {
+        const nextStatus: AccountStatus = {
+          configured: accountRef.current.configured,
+          signedIn: false,
+          user: null,
+        };
+        accountRef.current = nextStatus;
+        setAccount(nextStatus);
+      }
+      setSyncStatus("error");
+      setSyncError(message);
+    } finally {
+      syncBusyRef.current = false;
+      if (syncPendingRef.current) {
+        syncPendingRef.current = false;
+        window.setTimeout(() => {
+          void runSyncRef.current();
+        }, 350);
+      }
+    }
+  }, []);
+
+  React.useEffect(() => {
+    runSyncRef.current = runSync;
+  }, [runSync]);
+
+  const scheduleSync = React.useCallback((delay: number) => {
+    if (!accountRef.current?.signedIn) return;
+    if (syncTimerRef.current != null) window.clearTimeout(syncTimerRef.current);
+    syncTimerRef.current = window.setTimeout(() => {
+      syncTimerRef.current = null;
+      void runSyncRef.current();
+    }, delay);
+  }, []);
+
+  // Detecta qué unidades cambiaron en local, les pone la hora actual y programa la subida.
+  React.useEffect(() => {
+    if (!state) return;
+    const units = extractUnits(state);
+    const previous = lastUnitsRef.current;
+    lastUnitsRef.current = indexUnits(units);
+    if (!previous) return;
+    const changed = diffLocalChanges(previous, units);
+    if (changed.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const stamps: SyncStampMap = { ...stampsRef.current };
+    for (const key of changed) stamps[key] = nowIso;
+    stampsRef.current = stamps;
+    saveStamps(stamps);
+    if (accountRef.current?.signedIn) scheduleSync(2500);
+  }, [state, scheduleSync]);
+
+  // Con sesión iniciada: sincroniza periódicamente, al recuperar red o foco.
+  React.useEffect(() => {
+    if (!account?.signedIn) return;
+    const interval = window.setInterval(() => {
+      void runSyncRef.current();
+    }, 60000);
+    const trigger = () => {
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      void runSyncRef.current();
+    };
+    window.addEventListener("online", trigger);
+    window.addEventListener("focus", trigger);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("online", trigger);
+      window.removeEventListener("focus", trigger);
+    };
+  }, [account?.signedIn]);
+
+  const handleSignedIn = React.useCallback((user: AccountUser) => {
+    const next: AccountStatus = { configured: true, signedIn: true, user };
+    accountRef.current = next;
+    setAccount(next);
+    setSyncError(null);
+    window.setTimeout(() => {
+      void runSyncRef.current();
+    }, 250);
+  }, []);
+
+  const handleSignedOut = React.useCallback(async () => {
+    try {
+      await api.accountSignOut();
+    } finally {
+      if (syncTimerRef.current != null) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
+      const next: AccountStatus = {
+        configured: accountRef.current?.configured ?? true,
+        signedIn: false,
+        user: null,
+      };
+      accountRef.current = next;
+      setAccount(next);
+      setSyncStatus("idle");
+      setSyncError(null);
+      setLastSyncedAt(null);
+    }
+  }, []);
+
+  const handleSyncNow = React.useCallback(async () => {
+    await runSyncRef.current();
+  }, []);
+
+  const handleDeleteCloudData = React.useCallback(async () => {
+    await api.accountDeleteCloudData();
+    setLastSyncedAt(null);
+    setSyncStatus("idle");
+    setSyncError(null);
+  }, []);
 
   // Recuerda el último activo, rango e intervalo usados y la preferencia de cada activo.
   React.useEffect(() => {
@@ -545,6 +782,8 @@ export default function App() {
       setIntervalKey(pref.interval);
     }
     setSymbol(sym);
+    // En móvil, elegir un activo lleva a la pestaña del gráfico; en escritorio es inofensivo.
+    setMobileTab("chart");
   }, []);
 
   const updateSettings = React.useCallback(
@@ -1024,7 +1263,12 @@ export default function App() {
             feed={feed}
             savedAt={savedAt}
             onOpenPalette={() => setPaletteOpen(true)}
-            desktop={appInfo != null && appInfo.backend !== "demo"}
+            desktop={
+              appInfo != null &&
+              appInfo.backend !== "demo" &&
+              !isMobilePlatform() &&
+              appInfo.platform !== "android"
+            }
             appearance={state.settings.appearance}
             onAppearanceChange={(next) =>
               updateSettings(() => ({ appearance: next }))
@@ -1037,7 +1281,12 @@ export default function App() {
             onOpenAlerts={() => {
               setViewerOpen(false);
               setRightTab("alerts");
+              setMobileTab("panel");
             }}
+            account={account}
+            onOpenAccount={() => setAccountOpen(true)}
+            updateVersion={updateBannerVersion}
+            onOpenUpdate={() => setUpdateOpen(true)}
           />
           {viewerOpen ? (
             <ChartViewer
@@ -1062,14 +1311,29 @@ export default function App() {
             />
           ) : (
             <>
-          <TickerMarquee
-            quotes={quotes}
-            ready={ready}
-            onSelect={selectSymbol}
-            symbols={state.settings.stripSymbols}
-          />
+          <div
+            className={cn(
+              "shrink-0",
+              mobileTab !== "chart" && "max-lg:hidden",
+            )}
+          >
+            <TickerMarquee
+              quotes={quotes}
+              ready={ready}
+              onSelect={selectSymbol}
+              symbols={state.settings.stripSymbols}
+            />
+          </div>
 
-          <main className="flex min-h-0 flex-1 gap-3 px-3 pb-3 pt-2.5">
+          <main className="flex min-h-0 flex-1 gap-3 px-3 pb-3 pt-2.5 max-lg:flex-col max-lg:gap-0 max-lg:px-0 max-lg:pb-0 max-lg:pt-0">
+            <div
+              className={cn(
+                "min-h-0 min-w-0 max-lg:px-3 max-lg:pb-3 max-lg:pt-3 lg:flex lg:shrink-0",
+                mobileTab === "market"
+                  ? "max-lg:flex max-lg:flex-1"
+                  : "max-lg:hidden",
+              )}
+            >
             <WatchSidebar
               watchlist={state.watchlist}
               quotes={quotes}
@@ -1118,8 +1382,15 @@ export default function App() {
               onDeleteList={deleteWatchList}
               pushToast={pushToast}
             />
+            </div>
 
-            <section className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5">
+            <section
+              className={cn(
+                "flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5",
+                "max-lg:min-h-0 max-lg:px-3 max-lg:pb-4 max-lg:pt-3",
+                mobileTab === "chart" ? "max-lg:flex" : "max-lg:hidden",
+              )}
+            >
               <InstrumentHeader
                 symbol={symbol}
                 fallbackName={selectedName}
@@ -1141,7 +1412,7 @@ export default function App() {
                 onTrade={(side) => requestTrade(symbol, side)}
               />
 
-              <div className="panel relative min-h-[280px] flex-1 overflow-hidden">
+              <div className="panel relative min-h-[280px] flex-1 overflow-hidden max-lg:h-[46vh] max-lg:min-h-[300px] max-lg:flex-none">
                 {chartError ? (
                   <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-2.5 px-6 text-center">
                     <span className="flex h-9 w-9 items-center justify-center rounded-full border border-down/25 bg-down/10">
@@ -1212,6 +1483,8 @@ export default function App() {
                   : rightTab === "alerts"
                     ? "w-[372px]"
                     : "w-[318px]",
+                "max-lg:w-full max-lg:min-h-0 max-lg:flex-1 max-lg:px-3 max-lg:pb-4 max-lg:pt-3",
+                mobileTab === "panel" ? "max-lg:flex" : "max-lg:hidden",
               )}
             >
               <div
@@ -1225,7 +1498,7 @@ export default function App() {
                   aria-selected={rightTab === "orders"}
                   onClick={() => setRightTab("orders")}
                   className={cn(
-                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:py-2.5",
                     rightTab === "orders"
                       ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                       : "text-muted hover:text-fg",
@@ -1239,7 +1512,7 @@ export default function App() {
                   aria-selected={rightTab === "alerts"}
                   onClick={() => setRightTab("alerts")}
                   className={cn(
-                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:py-2.5",
                     rightTab === "alerts"
                       ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                       : "text-muted hover:text-fg",
@@ -1259,7 +1532,7 @@ export default function App() {
                   onClick={() => setRightTab("ledger")}
                   title="Cartera contable (separada de las órdenes de práctica)"
                   className={cn(
-                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:py-2.5",
                     rightTab === "ledger"
                       ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                       : "text-muted hover:text-fg",
@@ -1342,6 +1615,42 @@ export default function App() {
               )}
             </aside>
           </main>
+
+          <nav
+            aria-label="Secciones principales"
+            className="relative z-20 flex shrink-0 items-stretch border-t border-line bg-panel/95 backdrop-blur-md lg:hidden"
+          >
+            {MOBILE_TABS.map((tab) => {
+              const Icon = tab.icon;
+              const active = mobileTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => setMobileTab(tab.id)}
+                  className={cn(
+                    "relative flex h-[52px] min-h-[48px] flex-1 flex-col items-center justify-center gap-1 text-[10px] font-medium tracking-[0.02em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20",
+                    active ? "text-brand" : "text-muted active:text-fg",
+                  )}
+                >
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-6 top-0 h-[2px] rounded-b-full bg-brand shadow-[0_0_14px_rgba(34,197,94,0.85)]"
+                    />
+                  ) : null}
+                  <Icon
+                    className={cn(
+                      "h-[19px] w-[19px]",
+                      active && "drop-shadow-[0_0_8px_rgba(34,197,94,0.55)]",
+                    )}
+                  />
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </nav>
             </>
           )}
         </div>
@@ -1407,6 +1716,36 @@ export default function App() {
           onChangeNotes={(notes) => updateSettings(() => ({ notes }))}
           onChangeTheses={(theses) => updateSettings(() => ({ theses }))}
           onSelectSymbol={selectSymbol}
+        />
+        <AccountDialog
+          open={accountOpen}
+          onOpenChange={setAccountOpen}
+          status={account}
+          syncStatus={syncStatus}
+          lastSyncedAt={lastSyncedAt}
+          syncError={syncError}
+          onSignedIn={handleSignedIn}
+          onSignedOut={handleSignedOut}
+          onSyncNow={handleSyncNow}
+          onDeleteCloudData={handleDeleteCloudData}
+          appVersion={appInfo?.version ?? null}
+          updateVersion={update.latestVersion}
+          onCheckUpdate={update.checkNow}
+          onOpenUpdate={() => {
+            setAccountOpen(false);
+            setUpdateOpen(true);
+          }}
+        />
+        <UpdateDialog
+          open={updateOpen}
+          onOpenChange={setUpdateOpen}
+          status={update.status}
+          phase={update.phase}
+          progress={update.progress}
+          error={update.error}
+          platform={appInfo?.platform ?? null}
+          onInstall={() => void update.install()}
+          onDismiss={update.dismiss}
         />
       </div>
     </TooltipProvider>

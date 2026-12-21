@@ -17,6 +17,7 @@ import {
   type ExchangeId,
 } from "@/lib/catalog";
 import { rangeDef } from "@/lib/market";
+import type { UpdateStatus } from "@/lib/update";
 import type {
   AppStateData,
   CalendarEvent,
@@ -1047,6 +1048,32 @@ export async function demoCall<T>(
       };
       return result as T;
     }
+    case "account_status":
+      return { configured: false, signedIn: false, user: null } as T;
+    case "account_sign_out":
+      return null as T;
+    case "account_sign_up":
+    case "account_sign_in":
+    case "account_delete_cloud_data":
+    case "account_link_start":
+    case "account_link_poll":
+    case "account_link_approve":
+    case "sync_pull":
+    case "sync_push":
+      throw new Error("Las cuentas en la nube no están configuradas.");
+    case "update_check": {
+      await sleep(80);
+      const result: UpdateStatus = {
+        currentVersion: "0.0.0",
+        available: false,
+        latestVersion: null,
+        notes: null,
+        pubDate: null,
+      };
+      return result as T;
+    }
+    case "update_install":
+      throw new Error("Las actualizaciones solo están disponibles en la app instalada.");
     case "save_export": {
       await sleep(30);
       const fileName = String(args?.fileName ?? "export.txt").replace(/[\\/:*?"<>|]/g, "_");

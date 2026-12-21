@@ -12,6 +12,7 @@ dibujo.
 | **Investigación y datos** (`src-tauri/src/extras.rs`) | Fundamentales, financieros, noticias, calendario, opciones, cribador, ganadores/perdedores, webhooks de Telegram/Discord y exportación a archivo (`save_export` con nombre saneado y único). | Datos de Yahoo/FRED según proveedor (pueden ir con retraso); FRED puede fallar por red/403 según entorno; los webhooks requieren credenciales del usuario; sin datos on-chain ni funding. |
 | **Alertas** (`src/lib/alerts.ts`, `AlertsPanel`, `AlertEditorDialog`) | Hasta 200 reglas; condiciones de cruce de precio, cambio diario ±%, cruce de SMA/EMA, cruce de RSI, nuevo máximo/mínimo de 52 semanas, volumen ≥ x× la media, cruce de línea dibujada y recordatorio por fecha; recurrencia y enfriamiento; historial de 200; canales toast, notificación de escritorio, sonido, parpadeo del título, Telegram y Discord; pestaña propia. | La evaluación depende de las cotizaciones/velas que carga la app (no hay motor en segundo plano con la app cerrada); notificación de escritorio sujeta a permiso; Telegram/Discord requieren token/webhook. |
 | **Gráfico** (`chartView.ts`, `PriceChart`, `ChartViewer`) | 11 tipos de serie, escalas Auto/Log/%/100 e invertida, zona horaria, horario extendido, retorno total, niveles automáticos S/R, volumen/cuadrícula/eventos, cuenta atrás, marcadores de dividendos/splits/resultados/noticias, exportación PNG, explorador de datos (tabla, estadísticas, gráfico rápido, historial, CSV local) y exportación CSV/TSV/JSON. | PNG es captura local del gráfico; CSV local en memoria (5 MB/50 000 filas); sin Volume Profile de sesión como indicador (sigue como dibujo fijo); sin histórico anterior paginado en el gráfico. |
+| **Leyendas y configuración de indicadores** (`ChartViewer`, `PriceChart`, `IndicatorSettingsWindow`) | Leyenda propia por indicador y por panel con sus valores (o los del crosshair), botones de ocultar y configuración; fila «Ocultos» con chips para recuperarlos; ventana flotante arrastrable con descripción, módulos sí/no, parámetros numéricos, Restablecer, Ocultar/Mostrar y Quitar; scripts con ojo y ajustes en la leyenda. | La ventana edita parámetros (no color, grosor ni estilo de línea); ocultar deja de dibujar el indicador en lugar de atenuarlo; las leyendas de scripts en panel propio siguen mostrándose en la leyenda principal. |
 | **Apariencia** (`appearance.ts`, `AppearanceMenu`) | 4 temas (Cyberpunk, Medianoche, Claro, Dorado), 3 esquemas (clásico, accesible, monocromo), 3 densidades, radios y brillo/efectos neón; atajos `Alt+I` y `Alt+P` en la ayuda. | Sin editor de temas personalizados. |
 | **Lista de seguimiento** (`WatchSidebar`, `WatchTableView`, `WatchHeatmapView`, `ScreenerPanel`) | Vistas Lista/Tabla/Mapa de calor; tabla con 1S/1M/YTD/1A, RSI, SMA50/200, P/E, dividendo, capitalización y resultados; mapa por periodo y peso (capital/igual); cribador con presets, filtros numéricos, búsqueda, pantallas guardadas y CSV; listas con nombre. | La tabla y el mapa dependen de `fetch_screener` y de las cotizaciones (si falla el backend se usan las disponibles); falta reordenar/fijar elementos. |
 | **Centro de análisis** (`ResearchDock` y paneles) | Detalles/fundamentales; rendimiento y riesgo (rentabilidad total, CAGR, volatilidad, máx. caída con pico/valle/recuperación, Sharpe, Sortino, beta, correlación, captura alcista/bajista, cruce dorado/muerte, gráfico de caída y comparativa SPY); financieros; noticias; agenda; comparar hasta 4 activos; opciones; notas/tesis; macro; mercados. | Beta/correlación/capturas solo frente a SPY; fundamentales solo acciones/ETF; opciones informativas con posible retraso (Yahoo); macro vía FRED. |
@@ -21,7 +22,7 @@ dibujo.
 | **Dibujos y plantillas** (`ChartViewer`, `drawings.ts`, `drawingsPrimitive.ts`) | Lista de objetos (ocultar, bloquear, duplicar, eliminar), imán al OHLC, permanencia de herramienta, deshacer de 50 pasos, respeto de ocultos/bloqueados y hasta 30 plantillas de indicadores. | Arrastrar/mover anclas de dibujos ya creados y cambiar color/grosor/estilo después de crear. |
 | **Respaldo** (`BackupDialog`) | Exportar y restaurar toda la configuración y el estado en JSON desde el botón «Respaldo y datos». | La importación reemplaza el estado actual (la interfaz lo advierte); el respaldo es local. |
 
-## Indicadores nativos (90)
+## Indicadores nativos (91)
 
 Todos en `src/lib/indicators.ts` (`INDICATOR_META` + `computeIndicator`), con
 parámetros editables, paneles propios y título en español. En el visor se
@@ -29,6 +30,7 @@ buscan por nombre o concepto y se filtran por categoría.
 
 | Categoría | Indicadores |
 | --- | --- |
+| Estrategias (1) | Multi-estrategias LPWN (Lupown): Squeeze Momentum (área), estado de compresión, ADX, RSI, RSI+MFI, Cipher (WaveTrend) y divergencias; módulos opcionales DI ±, AO, MACD, estocástico, Koncorde, CCI y ballena, todos escalados con `ni/scale` |
 | Medias (16) | SMA, EMA, WMA, SMMA/RMA, DEMA, TEMA, HMA, ALMA, VWMA, KAMA, McGinley, LSMA, pendiente de regresión, MA2, MA3, Guppy |
 | Bandas (13) | Bollinger, Envelopes, Keltner, Donchian, canal de precio, canal de medias, BBW, %B, error estándar, desviación estándar, volatilidad histórica, ATR, 52 semanas (365 días reales) |
 | Tendencia (15) | SuperTrend, PSAR, Ichimoku, Alligator, ADX (+DI/−DI), Aroon, Vortex, Choppiness, Mass Index, Chande Kroll, Chandelier Exit, Volatility Stop, ASI, pivotes estándar, pivotes Fibonacci, Zig Zag |
@@ -37,9 +39,13 @@ buscan por nombre o concepto y se filtran por categoría.
 | Otros (3) | precio medio, precio típico, precio mediano |
 
 Notas de cálculo: el VWAP reinicia en cada sesión y en velas diarias o mayores
-equivale al precio típico; el RVI usa SWMA (1, 2, 2, 1) / 6; Chande Kroll hace
+equivalentes al precio típico; el RVI usa SWMA (1, 2, 2, 1) / 6; Chande Kroll hace
 la segunda pasada de máximos/mínimos; las velas diarias y pivotes agrupan por
-día UTC.
+día UTC. El LPWN reproduce la escala dinámica `ni/scale` del Pine de Lupown
+(con `|ni|` si el máximo acumulado del Squeeze es negativo) y omite lo que no
+tiene equivalente nativo: etiqueta de estado (`label.new`), alertas, `bgcolor` y
+rellenos entre líneas; Bollinger y Keltner comparten la longitud `BB/KC` y el
+cruce de compresión usa blanco en lugar de negro.
 
 ## Scripts wrun-ts (34 scripts, kit de 53 clases públicas + 26 extra)
 

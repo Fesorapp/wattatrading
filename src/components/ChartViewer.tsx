@@ -50,6 +50,8 @@ import {
   X,
 } from "lucide-react";
 import { AlertEditorDialog } from "@/components/AlertEditorDialog";
+import { IndicatorParamInput } from "@/components/IndicatorParamInput";
+import { IndicatorSettingsWindow } from "@/components/IndicatorSettingsWindow";
 import { MAX_ALERTS } from "@/lib/alerts";
 import { DataExplorer } from "@/components/DataExplorer";
 import { PositionSizeDialog } from "@/components/PositionSizeDialog";
@@ -58,6 +60,7 @@ import {
   type ChartHoverInfo,
   type ChartWorkspace,
   type DrawingTool,
+  type IndicatorPaneLayout,
   type PriceChartHandle,
   type VisibleBarRange,
 } from "@/components/PriceChart";
@@ -93,7 +96,6 @@ import {
   indicatorMeta,
   indicatorTitle,
   lastValue,
-  type IndicatorParamMeta,
   type LineSpec,
 } from "@/lib/indicators";
 import { applyLiveTick, type LiveTick } from "@/lib/live";
@@ -105,6 +107,7 @@ import {
   RANGES,
 } from "@/lib/market";
 import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
+import { isMobilePlatform } from "@/lib/platform";
 import { runScript } from "@/lib/script";
 import {
   WRUN_CATALOG,
@@ -187,7 +190,7 @@ const DISPLAY_TOGGLES: Array<{ key: keyof ChartDisplaySettings; label: string }>
   { key: "showCountdown", label: "Cuenta atrás" },
 ];
 const ICON_BUTTON =
-  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-30";
+  "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-30 max-lg:h-8 max-lg:w-8";
 
 function toolIcon(Icon: React.ComponentType<{ className?: string }>): React.ReactNode {
   return <Icon className="h-4 w-4" />;
@@ -354,23 +357,34 @@ const TOOL_BY_ID = Object.fromEntries(
   TOOL_GROUPS.flatMap((group) => group.items.map((item) => [item.id, item])),
 ) as Partial<Record<DrawingKind, ToolDef>>;
 
-function describeToolHint(tool: DrawingTool): string {
+function describeToolHint(tool: DrawingTool, touch = false): string {
   if (tool === "cursor") return "";
-  if (tool === "eraser") return "Haz clic sobre un dibujo para borrarlo · Esc para volver al cursor";
+  const back = touch ? "pulsa Cursor para terminar" : "Esc para volver al cursor";
+  const cancel = touch ? "pulsa Cursor para cancelar" : "Esc para cancelar";
+  const click = touch ? "toca" : "haz clic";
+  if (tool === "eraser") {
+    return touch
+      ? "Toca un dibujo para borrarlo · pulsa Cursor para terminar"
+      : "Haz clic sobre un dibujo para borrarlo · Esc para volver al cursor";
+  }
   const name = TOOL_BY_ID[tool]?.label ?? tool;
   const count = drawingPointCount(tool);
   if (count === "free") {
-    return `${name}: mantén pulsado y arrastra para trazar · Esc para volver al cursor`;
+    return touch
+      ? `${name}: mantén pulsado y arrastra para trazar · ${back}`
+      : `${name}: mantén pulsado y arrastra para trazar · Esc para volver al cursor`;
   }
   if (count === "many") {
-    return `${name}: haz clic para añadir puntos y doble clic para terminar · Esc para cancelar`;
+    return touch
+      ? `${name}: toca para añadir puntos y toca dos veces (o Terminar) para cerrar · ${cancel}`
+      : `${name}: haz clic para añadir puntos y doble clic para terminar · Esc para cancelar`;
   }
   if (count === 1) {
     return isAnnotationKind(tool)
-      ? `${name}: haz clic en el gráfico para colocarlo y escribe el texto en el campo`
-      : `${name}: haz clic en el gráfico para colocarlo · Esc para volver al cursor`;
+      ? `${name}: ${click} en el gráfico para colocarlo y escribe el texto en el campo`
+      : `${name}: ${click} en el gráfico para colocarlo · ${back}`;
   }
-  return `${name}: haz clic en ${count === 2 ? "los dos puntos" : `los ${count} puntos`} en orden · Esc para cancelar`;
+  return `${name}: ${click} en ${count === 2 ? "los dos puntos" : `los ${count} puntos`} en orden · ${cancel}`;
 }
 
 function ToolButton({
@@ -395,7 +409,7 @@ function ToolButton({
       aria-label={label}
       aria-pressed={active}
       className={cn(
-        "inline-flex h-8 w-8 items-center justify-center rounded-[9px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-30",
+        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-30",
         active
           ? "bg-brand/15 text-brand shadow-[inset_0_0_0_1px_rgba(34,197,94,0.35)]"
           : "text-muted hover:bg-white/[0.06] hover:text-fg",
@@ -423,38 +437,110 @@ function MetricRow({
   );
 }
 
-function ParamInput({
-  value,
-  param,
-  onChange,
-}: {
-  value: number;
-  param: IndicatorParamMeta;
-  onChange: (value: number) => void;
-}) {
-  return (
-    <input
-      type="number"
-      value={value}
-      min={param.min}
-      max={param.max}
-      step={param.step}
-      onChange={(event) => {
-        const raw = event.target.valueAsNumber;
-        if (!Number.isFinite(raw)) return;
-        const clamped = Math.min(param.max, Math.max(param.min, raw));
-        onChange(param.integer ? Math.round(clamped) : clamped);
-      }}
-      aria-label={param.label}
-      className="num h-7 w-[66px] rounded-[7px] border border-line bg-panel-2 px-2 text-[11px] text-fg outline-none transition-colors focus-visible:border-white/20 focus-visible:ring-2 focus-visible:ring-white/10"
-    />
-  );
-}
-
 interface IndicatorView {
   config: IndicatorConfig;
   title: string;
   lines: LineSpec[];
+}
+
+interface LegendEntry {
+  title: string;
+  color: string;
+  value: number | null;
+  format: "price" | "plain";
+  digits?: number;
+}
+
+interface LegendGroup {
+  id: string;
+  kind: "indicator" | "script";
+  title: string;
+  color: string;
+  /** El indicador vive en su propio panel debajo del principal. */
+  separatePane: boolean;
+  entries: LegendEntry[];
+}
+
+/** Fila de leyenda de un indicador o script en el gráfico, con ocultar y ajustes. */
+function ChartLegendRow({
+  color,
+  title,
+  entries,
+  active,
+  hideTitle,
+  settingsTitle,
+  onHide,
+  onSettings,
+  formatValue,
+}: {
+  color: string;
+  title: string;
+  entries: LegendEntry[];
+  active?: boolean;
+  hideTitle: string;
+  settingsTitle: string;
+  onHide: () => void;
+  onSettings: () => void;
+  formatValue: (
+    value: number | null | undefined,
+    format?: "price" | "plain",
+    valueDigits?: number,
+  ) => string;
+}) {
+  return (
+    <div className="group/legend pointer-events-none flex w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 lg:pointer-events-auto max-lg:gap-x-1.5">
+      <span className="inline-flex min-w-0 items-center gap-1.5">
+        <span
+          className="h-1.5 w-1.5 shrink-0 rounded-full"
+          style={{ backgroundColor: color }}
+        />
+        <span
+          className="max-w-[280px] truncate text-[11px] font-medium text-fg max-lg:max-w-[150px]"
+          title={title}
+        >
+          {title}
+        </span>
+      </span>
+      <span className="pointer-events-auto inline-flex shrink-0 items-center gap-0.5">
+        <button
+          type="button"
+          onClick={onHide}
+          title={hideTitle}
+          aria-label={hideTitle}
+          className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-muted opacity-100 transition-[opacity,background-color,color] hover:bg-white/[0.1] hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover/legend:opacity-100 lg:h-[18px] lg:w-[18px] lg:opacity-60"
+        >
+          <Eye className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+        </button>
+        <button
+          type="button"
+          onClick={onSettings}
+          title={settingsTitle}
+          aria-label={settingsTitle}
+          className={cn(
+            "inline-flex h-7 w-7 items-center justify-center rounded-[6px] transition-[opacity,background-color,color] hover:bg-white/[0.1] hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover/legend:opacity-100 lg:h-[18px] lg:w-[18px]",
+            active ? "bg-brand/15 text-brand opacity-100" : "text-muted opacity-100 lg:opacity-60",
+          )}
+        >
+          <Settings2 className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+        </button>
+      </span>
+      {entries.length > 0 ? (
+        <span className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 max-lg:gap-x-2">
+          {entries.map((entry, index) => (
+            <span
+              key={`${entry.title}-${index}`}
+              className="num inline-flex items-baseline gap-1 whitespace-nowrap text-[10.5px]"
+            >
+              <span style={{ color: entry.color }}>{entry.title}</span>
+              <span className="text-fg/85">
+                {formatValue(entry.value, entry.format, entry.digits)}
+              </span>
+            </span>
+          ))}
+        </span>
+      ) : null}
+    </div>
+  );
 }
 
 export interface ChartViewerProps {
@@ -507,7 +593,11 @@ export function ChartViewer({
   const [drawingLabel, setDrawingLabel] = React.useState("");
   const [indicatorQuery, setIndicatorQuery] = React.useState("");
   const [indicatorCategory, setIndicatorCategory] = React.useState("Todos");
-  const [metricsOpen, setMetricsOpen] = React.useState(true);
+  // En móvil el panel de métricas es una hoja superpuesta: empieza cerrado para no tapar el gráfico.
+  const [metricsOpen, setMetricsOpen] = React.useState(() => {
+    if (typeof window === "undefined") return true;
+    return !isMobilePlatform() && !window.matchMedia("(max-width: 1023px)").matches;
+  });
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [dialogTab, setDialogTab] = React.useState<"indicators" | "scripts">("indicators");
   const [objectsOpen, setObjectsOpen] = React.useState(false);
@@ -516,6 +606,8 @@ export function ChartViewer({
   const [templateName, setTemplateName] = React.useState("");
   const [templateNotice, setTemplateNotice] = React.useState<string | null>(null);
   const [hover, setHover] = React.useState<ChartHoverInfo | null>(null);
+  const [indicatorSettingsId, setIndicatorSettingsId] = React.useState<string | null>(null);
+  const [paneLayout, setPaneLayout] = React.useState<IndicatorPaneLayout[]>([]);
   const [undoStack, setUndoStack] = React.useState<Drawing[][]>([]);
   const [redoStack, setRedoStack] = React.useState<Drawing[][]>([]);
   const [scriptDraft, setScriptDraft] = React.useState<{
@@ -541,6 +633,7 @@ export function ChartViewer({
   const [visibleRange, setVisibleRange] = React.useState<VisibleBarRange | null>(null);
   const [, bumpClock] = React.useState(0);
   const chartHandleRef = React.useRef<PriceChartHandle | null>(null);
+  const chartAreaRef = React.useRef<HTMLDivElement>(null);
 
   // Cuenta atrás del cierre de la vela actual (reloj de 1 s solo si está activada).
   React.useEffect(() => {
@@ -641,42 +734,89 @@ export function ChartViewer({
 
   const scriptViews = useScriptResults(settings.scripts, bars);
 
-  const fallbackLegendValues = React.useMemo(
-    () => {
-      const values: Array<{
-        title: string;
-        color: string;
-        value: number | null;
-        format: "price" | "plain";
-        digits?: number;
-      }> = [];
-      for (const view of activeIndicatorViews) {
-        for (const line of view.lines) {
-          values.push({
-            title: line.title,
-            color: line.color,
-            value: lastValue(line.values),
-            format: line.format,
-            digits: line.digits,
-          });
-        }
-      }
-      for (const view of scriptViews) {
-        if (!view.script.enabled) continue;
-        for (const plot of view.plots) {
-          if (!plot.visible) continue;
-          values.push({
-            title: plot.title,
-            color: plot.color,
-            value: lastValue(plot.values),
-            format: plot.format,
-          });
-        }
-      }
-      return values;
-    },
-    [activeIndicatorViews, scriptViews],
+  const legendGroups = React.useMemo<LegendGroup[]>(() => {
+    const groups: LegendGroup[] = [];
+    const hoverValues = hover?.values;
+    for (const view of activeIndicatorViews) {
+      const hovered = (hoverValues ?? []).filter((entry) => entry.owner === view.config.id);
+      const entries: LegendEntry[] =
+        hovered.length > 0
+          ? hovered.map((entry) => ({
+              title: entry.title,
+              color: entry.color,
+              value: entry.value,
+              format: entry.format,
+              digits: entry.digits,
+            }))
+          : view.lines
+              .filter((line) => !line.aux)
+              .map((line) => ({
+                title: line.title,
+                color: line.color,
+                value: lastValue(line.values),
+                format: line.format,
+                digits: line.digits,
+              }));
+      groups.push({
+        id: view.config.id,
+        kind: "indicator",
+        title: view.title,
+        color: view.lines[0]?.color ?? "#3B82F6",
+        separatePane: view.lines[0]?.pane === "pane",
+        entries,
+      });
+    }
+    for (const view of scriptViews) {
+      if (!view.script.enabled) continue;
+      const hovered = (hoverValues ?? []).filter((entry) => entry.owner === view.script.id);
+      const entries: LegendEntry[] =
+        hovered.length > 0
+          ? hovered.map((entry) => ({
+              title: entry.title,
+              color: entry.color,
+              value: entry.value,
+              format: entry.format,
+              digits: entry.digits,
+            }))
+          : view.plots
+              .filter((plot) => plot.visible && !view.error)
+              .map((plot) => ({
+                title: plot.title,
+                color: plot.color,
+                value: lastValue(plot.values),
+                format: plot.format,
+              }));
+      groups.push({
+        id: view.script.id,
+        kind: "script",
+        title: view.script.name,
+        color: view.plots[0]?.color ?? "#94A3B8",
+        separatePane: false,
+        entries,
+      });
+    }
+    return groups;
+  }, [activeIndicatorViews, scriptViews, hover]);
+
+  // Leyendas del panel principal: indicadores superpuestos y scripts.
+  const mainLegendGroups = React.useMemo(
+    () => legendGroups.filter((group) => group.kind === "script" || !group.separatePane),
+    [legendGroups],
   );
+  const hiddenIndicators = React.useMemo(
+    () => settings.indicators.filter((config) => !config.enabled),
+    [settings.indicators],
+  );
+  const settingsIndicator = indicatorSettingsId
+    ? (settings.indicators.find((config) => config.id === indicatorSettingsId) ?? null)
+    : null;
+  // Color de acento de la ventana flotante, también cuando el indicador está oculto.
+  const settingsAccent = React.useMemo(() => {
+    if (!settingsIndicator) return "#3B82F6";
+    const active = activeIndicatorViews.find((view) => view.config.id === settingsIndicator.id);
+    if (active) return active.lines[0]?.color ?? "#3B82F6";
+    return computeIndicator(settingsIndicator, bars, intraday)[0]?.color ?? "#3B82F6";
+  }, [settingsIndicator, activeIndicatorViews, bars, intraday]);
 
   const referencePrice =
     quote?.price ?? data?.regularMarketPrice ?? metrics.last ?? 100;
@@ -997,6 +1137,28 @@ export function ChartViewer({
             ? { ...item, params: { ...item.params, [key]: value } }
             : item,
         ),
+      }));
+    },
+    [onUpdateSettings],
+  );
+
+  const openIndicatorSettings = React.useCallback((id: string) => {
+    setIndicatorSettingsId(id);
+  }, []);
+
+  const closeIndicatorSettings = React.useCallback(() => {
+    setIndicatorSettingsId(null);
+  }, []);
+
+  const resetIndicatorParams = React.useCallback(
+    (id: string) => {
+      onUpdateSettings((current) => ({
+        indicators: current.indicators.map((item) => {
+          if (item.id !== id) return item;
+          const params: Record<string, number> = {};
+          for (const param of indicatorMeta(item.kind).params) params[param.key] = param.default;
+          return { ...item, params };
+        }),
       }));
     },
     [onUpdateSettings],
@@ -1331,7 +1493,7 @@ export function ChartViewer({
 
   React.useEffect(() => {
     if (!displayMenuOpen) return;
-    const onDown = (event: MouseEvent) => {
+    const onDown = (event: PointerEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest("[data-display-menu]")) return;
       setDisplayMenuOpen(false);
@@ -1339,10 +1501,10 @@ export function ChartViewer({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setDisplayMenuOpen(false);
     };
-    window.addEventListener("mousedown", onDown);
+    window.addEventListener("pointerdown", onDown);
     window.addEventListener("keydown", onKey);
     return () => {
-      window.removeEventListener("mousedown", onDown);
+      window.removeEventListener("pointerdown", onDown);
       window.removeEventListener("keydown", onKey);
     };
   }, [displayMenuOpen]);
@@ -1372,6 +1534,9 @@ export function ChartViewer({
   }, []);
   const handleVisibleRange = React.useCallback((range: VisibleBarRange | null) => {
     setVisibleRange(range);
+  }, []);
+  const handlePaneLayout = React.useCallback((layout: IndicatorPaneLayout[]) => {
+    setPaneLayout(layout);
   }, []);
   const downloadChartImage = () => {
     const url = chartHandleRef.current?.screenshot();
@@ -1415,7 +1580,6 @@ export function ChartViewer({
     legendBar && legendPrev != null && legendPrev > 0
       ? ((legendBar.close - legendPrev) / legendPrev) * 100
       : null;
-  const legendValues = hover?.values ?? fallbackLegendValues;
   const legendTone =
     legendBar == null
       ? "text-muted"
@@ -1437,43 +1601,63 @@ export function ChartViewer({
   const allowedIntervals = intervalsForSymbol(symbol);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3 pt-2.5">
-      <header className="panel flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2">
-        <Button variant="ghost" size="sm" onClick={onClose} title="Volver al terminal">
-          <ArrowLeft className="h-3.5 w-3.5" />
-          Volver
-        </Button>
-        <span className="hidden h-6 w-px bg-line sm:block" />
-        <div className="flex min-w-0 items-baseline gap-2">
-          <span className="num text-[15px] font-semibold leading-none text-fg">
-            {prettySymbol(symbol)}
-          </span>
-          <span className="max-w-[200px] truncate text-[11.5px] text-muted" title={name}>
-            {name}
-          </span>
-        </div>
-        <div className="flex items-baseline gap-2">
-          <span className="num text-[13px] font-semibold leading-none text-fg">
-            {formatQuotePrice(symbol, price)}
-          </span>
-          {changePercent != null ? (
-            <span className={cn("num inline-flex items-center gap-0.5 text-[11.5px]", changeTone)}>
-              {up ? (
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              ) : (
-                <ArrowDownRight className="h-3.5 w-3.5" />
-              )}
-              {change != null
-                ? formatSignedQuoteChange(symbol, change, price != null && price < 1 ? 4 : 2)
-                : ""}
-              {` (${formatSignedPercent(changePercent)})`}
+    <div className="relative flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3 pt-2.5 max-lg:gap-1.5 max-lg:px-1.5 max-lg:pb-1.5 max-lg:pt-1.5">
+      <header className="panel relative flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 max-lg:gap-x-1.5 max-lg:gap-y-1.5 max-lg:px-2 max-lg:py-1.5">
+        <div className="flex min-w-0 basis-full items-center gap-2 max-lg:gap-1.5 lg:contents">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onClose}
+            title="Volver al terminal"
+            className="max-lg:h-8 max-lg:shrink-0 max-lg:px-2"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="max-lg:hidden">Volver</span>
+          </Button>
+          <span className="hidden h-6 w-px shrink-0 bg-line sm:block" />
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span className="num text-[15px] font-semibold leading-none text-fg max-lg:text-[14px]">
+              {prettySymbol(symbol)}
             </span>
-          ) : null}
+            <span
+              className="max-w-[200px] truncate text-[11.5px] text-muted max-lg:hidden"
+              title={name}
+            >
+              {name}
+            </span>
+          </div>
+          <div className="flex shrink-0 items-baseline gap-2 max-lg:gap-1">
+            <span className="num text-[13px] font-semibold leading-none text-fg">
+              {formatQuotePrice(symbol, price)}
+            </span>
+            {changePercent != null ? (
+              <span
+                className={cn(
+                  "num inline-flex items-center gap-0.5 text-[11.5px] max-lg:text-[11px]",
+                  changeTone,
+                )}
+              >
+                {up ? (
+                  <ArrowUpRight className="h-3.5 w-3.5" />
+                ) : (
+                  <ArrowDownRight className="h-3.5 w-3.5" />
+                )}
+                <span className="hidden lg:inline">
+                  {change != null
+                    ? formatSignedQuoteChange(symbol, change, price != null && price < 1 ? 4 : 2)
+                    : ""}
+                  {` (${formatSignedPercent(changePercent)})`}
+                </span>
+                <span className="lg:hidden">{`(${formatSignedPercent(changePercent)})`}</span>
+              </span>
+            ) : null}
+          </div>
         </div>
 
-        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 max-lg:contents">
+          <div className="no-scrollbar flex w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain px-0.5 pb-0.5 lg:contents">
           <div
-            className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5"
+            className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5 max-lg:shrink-0"
             role="group"
             aria-label="Intervalo de las velas"
           >
@@ -1485,7 +1669,7 @@ export function ChartViewer({
                 aria-pressed={item === selectedInterval}
                 title={INTERVAL_LABELS[item]}
                 className={cn(
-                  "num h-7 min-w-[26px] rounded-[8px] px-1.5 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                  "num h-7 min-w-[26px] rounded-[8px] px-1.5 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:min-w-[32px] max-lg:px-2 max-lg:text-[12px]",
                   item === selectedInterval
                     ? "bg-brand/15 text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "text-muted hover:text-fg",
@@ -1496,7 +1680,7 @@ export function ChartViewer({
             ))}
           </div>
           <div
-            className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5"
+            className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5 max-lg:shrink-0"
             role="group"
             aria-label="Rango temporal"
           >
@@ -1507,7 +1691,7 @@ export function ChartViewer({
                 onClick={() => onRange(range.key)}
                 aria-pressed={range.key === rangeKey}
                 className={cn(
-                  "h-7 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                  "h-7 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]",
                   range.key === rangeKey
                     ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "text-muted hover:text-fg",
@@ -1517,6 +1701,8 @@ export function ChartViewer({
               </button>
             ))}
           </div>
+          </div>
+          <div className="no-scrollbar flex w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain px-0.5 pb-0.5 lg:contents max-lg:[&>*]:shrink-0">
           <Button
             variant="ghost"
             size="icon"
@@ -1531,6 +1717,7 @@ export function ChartViewer({
             size="sm"
             onClick={() => openIndicators("indicators")}
             title="Indicadores y scripts"
+            className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
             Indicadores
@@ -1546,6 +1733,7 @@ export function ChartViewer({
             onClick={() => setMetricsOpen((open) => !open)}
             aria-pressed={metricsOpen}
             title={metricsOpen ? "Ocultar métricas" : "Mostrar métricas"}
+            className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
           >
             <Activity className="h-3.5 w-3.5" />
             Métricas
@@ -1558,6 +1746,7 @@ export function ChartViewer({
               aria-expanded={displayMenuOpen}
               aria-haspopup="menu"
               title="Tipo de gráfico, escala y opciones"
+              className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
             >
               <CandlestickChart className="h-3.5 w-3.5" />
               {CHART_TYPE_OPTIONS.find((item) => item.id === display.chartType)?.label ?? "Velas"}
@@ -1567,7 +1756,7 @@ export function ChartViewer({
               <div
                 role="menu"
                 aria-label="Opciones del gráfico"
-                className="absolute right-0 top-full z-40 mt-1.5 max-h-[70vh] w-[304px] overflow-y-auto rounded-[12px] border border-line bg-panel p-2.5 shadow-[var(--shadow-panel)]"
+                className="absolute right-0 top-full z-40 mt-1.5 max-h-[70vh] w-[304px] overflow-y-auto rounded-[12px] border border-line bg-panel p-2.5 shadow-[var(--shadow-panel)] max-lg:fixed max-lg:inset-x-2 max-lg:bottom-2 max-lg:top-auto max-lg:z-50 max-lg:mt-0 max-lg:max-h-[72vh] max-lg:w-auto max-lg:overscroll-contain max-lg:rounded-[14px] max-lg:p-3 max-lg:shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)]"
               >
                 <p className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
                   Tipo de gráfico
@@ -1581,7 +1770,7 @@ export function ChartViewer({
                       aria-checked={display.chartType === option.id}
                       onClick={() => updateDisplay({ chartType: option.id })}
                       className={cn(
-                        "rounded-[8px] px-2 py-1.5 text-left text-[11.5px] transition-colors",
+                        "rounded-[8px] px-2 py-1.5 text-left text-[11.5px] transition-colors max-lg:py-2.5 max-lg:text-[12.5px]",
                         display.chartType === option.id
                           ? "bg-brand/15 text-brand"
                           : "text-fg/85 hover:bg-white/[0.06] hover:text-fg",
@@ -1603,7 +1792,7 @@ export function ChartViewer({
                       aria-checked={display.scaleMode === option.id}
                       onClick={() => updateDisplay({ scaleMode: option.id })}
                       className={cn(
-                        "num flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors",
+                        "num flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors max-lg:py-2 max-lg:text-[12px]",
                         display.scaleMode === option.id
                           ? "bg-white/[0.09] text-fg"
                           : "text-muted hover:text-fg",
@@ -1625,7 +1814,7 @@ export function ChartViewer({
                       aria-checked={display.timezone === option.id}
                       onClick={() => updateDisplay({ timezone: option.id })}
                       className={cn(
-                        "flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors",
+                        "flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors max-lg:py-2 max-lg:text-[12px]",
                         display.timezone === option.id
                           ? "bg-white/[0.09] text-fg"
                           : "text-muted hover:text-fg",
@@ -1647,12 +1836,12 @@ export function ChartViewer({
                         onClick={() =>
                           updateDisplay({ [item.key]: !active } as Partial<ChartDisplaySettings>)
                         }
-                        className="flex w-full items-center justify-between gap-2 rounded-[8px] px-1.5 py-1.5 text-left text-[11.5px] text-fg/85 transition-colors hover:bg-white/[0.06] hover:text-fg"
+                        className="flex w-full items-center justify-between gap-2 rounded-[8px] px-1.5 py-1.5 text-left text-[11.5px] text-fg/85 transition-colors hover:bg-white/[0.06] hover:text-fg max-lg:px-2.5 max-lg:py-2.5 max-lg:text-[12.5px]"
                       >
                         <span>{item.label}</span>
                         <span
                           className={cn(
-                            "inline-flex h-4 w-4 items-center justify-center rounded-[5px] border transition-colors",
+                            "inline-flex h-4 w-4 items-center justify-center rounded-[5px] border transition-colors max-lg:h-5 max-lg:w-5",
                             active
                               ? "border-brand/60 bg-brand/20 text-brand"
                               : "border-line bg-panel-2 text-transparent",
@@ -1681,6 +1870,7 @@ export function ChartViewer({
             size="sm"
             onClick={() => setDataOpen(true)}
             title="Explorador de datos y exportación"
+            className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
           >
             <Database className="h-3.5 w-3.5" />
             Datos
@@ -1693,6 +1883,7 @@ export function ChartViewer({
               setAlertOpen(true);
             }}
             title="Crear alerta sobre este activo"
+            className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
           >
             <Bell className="h-3.5 w-3.5" />
             Alerta
@@ -1712,6 +1903,7 @@ export function ChartViewer({
               size="sm"
               onClick={onOpenResearch}
               title="Centro de análisis: detalles, rendimiento, finanzas, noticias, opciones, notas…"
+              className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
             >
               <BarChart3 className="h-3.5 w-3.5" />
               Análisis
@@ -1726,13 +1918,17 @@ export function ChartViewer({
           >
             <ImageDown className="h-3.5 w-3.5" />
           </Button>
+          </div>
         </div>
       </header>
 
-      <div className="flex min-h-0 flex-1 gap-2.5">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5">
-        <section className="panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <div className="flex w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel-2/40 py-2">
+      <div className="relative flex min-h-0 flex-1 gap-2.5">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 max-lg:gap-1.5">
+        <section className="panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden max-lg:flex-col">
+          <div
+            className="no-scrollbar flex w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel-2/40 py-2 max-lg:w-full max-lg:flex-row max-lg:gap-0.5 max-lg:overflow-x-auto max-lg:overscroll-x-contain max-lg:border-b max-lg:border-r-0 max-lg:px-1.5 max-lg:py-1.5"
+            data-drawing-rail
+          >
             <ToolButton
               active={tool === CURSOR_TOOL.id}
               onClick={() => selectTool(CURSOR_TOOL.id)}
@@ -1740,7 +1936,7 @@ export function ChartViewer({
             >
               {CURSOR_TOOL.icon}
             </ToolButton>
-            <div className="my-0.5 h-px w-6 bg-line" />
+            <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-6 max-lg:w-px" />
             {TOOL_GROUPS.map((group) => {
               const groupActive = group.items.some((item) => item.id === tool);
               return (
@@ -1750,10 +1946,19 @@ export function ChartViewer({
                   onClick={(event) => {
                     const button = event.currentTarget.getBoundingClientRect();
                     const sectionRect = event.currentTarget.closest("section")?.getBoundingClientRect();
-                    // El menú nunca sale de la sección: si abajo no cabe, se ancla arriba y hace scroll.
-                    const top = sectionRect
-                      ? Math.max(6, Math.min(button.top - sectionRect.top, sectionRect.height - 200))
-                      : 6;
+                    const railRect = event.currentTarget
+                      .closest("[data-drawing-rail]")
+                      ?.getBoundingClientRect();
+                    // El menú nunca sale de la sección; en móvil la barra es horizontal y el menú va debajo.
+                    const top =
+                      sectionRect && railRect && railRect.width > railRect.height
+                        ? Math.max(6, railRect.bottom - sectionRect.top + 6)
+                        : sectionRect
+                          ? Math.max(
+                              6,
+                              Math.min(button.top - sectionRect.top, sectionRect.height - 200),
+                            )
+                          : 6;
                     setObjectsOpen(false);
                     setClearArmed(false);
                     setOpenGroup((current) =>
@@ -1766,7 +1971,7 @@ export function ChartViewer({
                 </ToolButton>
               );
             })}
-            <div className="my-0.5 h-px w-6 bg-line" />
+            <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-6 max-lg:w-px" />
             <ToolButton
               active={tool === ERASER_TOOL.id}
               onClick={() => selectTool(ERASER_TOOL.id)}
@@ -1774,7 +1979,7 @@ export function ChartViewer({
             >
               {ERASER_TOOL.icon}
             </ToolButton>
-            <div className="my-0.5 h-px w-6 bg-line" />
+            <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-6 max-lg:w-px" />
             <ToolButton
               active={settings.drawingTools.magnet}
               onClick={toggleMagnet}
@@ -1799,9 +2004,18 @@ export function ChartViewer({
                 }
                 const button = event.currentTarget.getBoundingClientRect();
                 const sectionRect = event.currentTarget.closest("section")?.getBoundingClientRect();
-                const top = sectionRect
-                  ? Math.max(6, Math.min(button.top - sectionRect.top, sectionRect.height - 320))
-                  : 6;
+                const railRect = event.currentTarget
+                  .closest("[data-drawing-rail]")
+                  ?.getBoundingClientRect();
+                const top =
+                  sectionRect && railRect && railRect.width > railRect.height
+                    ? Math.max(6, railRect.bottom - sectionRect.top + 6)
+                    : sectionRect
+                      ? Math.max(
+                          6,
+                          Math.min(button.top - sectionRect.top, sectionRect.height - 320),
+                        )
+                      : 6;
                 setObjectsTop(top);
                 setClearArmed(false);
                 setOpenGroup(null);
@@ -1811,7 +2025,7 @@ export function ChartViewer({
             >
               <Layers className="h-4 w-4" />
             </ToolButton>
-            <div className="my-0.5 h-px w-6 bg-line" />
+            <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-6 max-lg:w-px" />
             <ToolButton
               onClick={handleUndo}
               disabled={undoStack.length === 0}
@@ -1847,7 +2061,7 @@ export function ChartViewer({
                     aria-hidden="true"
                   />
                   <div
-                    className="absolute left-[46px] z-30 flex w-64 flex-col overflow-hidden rounded-[12px] border border-line bg-panel p-1.5 shadow-[var(--shadow-panel)]"
+                    className="absolute left-[46px] z-30 flex w-64 flex-col overflow-hidden rounded-[12px] border border-line bg-panel p-1.5 shadow-[var(--shadow-panel)] max-lg:left-2 max-lg:right-2 max-lg:w-auto"
                     style={{
                       top: openGroup.top,
                       maxHeight: `calc(100% - ${openGroup.top + 6}px)`,
@@ -1866,7 +2080,7 @@ export function ChartViewer({
                             setTool(item.id);
                           }}
                           className={cn(
-                            "flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12px] transition-colors",
+                            "flex w-full items-center gap-2 rounded-[8px] px-2 py-1.5 text-left text-[12px] transition-colors max-lg:py-2.5 max-lg:px-2.5 max-lg:text-[13px]",
                             tool === item.id
                               ? "bg-brand/12 text-brand"
                               : "text-fg/85 hover:bg-white/[0.06] hover:text-fg",
@@ -1895,7 +2109,7 @@ export function ChartViewer({
                 aria-hidden="true"
               />
               <div
-                className="absolute left-[46px] z-30 flex w-[320px] flex-col overflow-hidden rounded-[12px] border border-line bg-panel p-1.5 shadow-[var(--shadow-panel)]"
+                className="absolute left-[46px] z-30 flex w-[320px] flex-col overflow-hidden rounded-[12px] border border-line bg-panel p-1.5 shadow-[var(--shadow-panel)] max-lg:left-2 max-lg:right-2 max-lg:w-auto"
                 style={{
                   top: objectsTop,
                   maxHeight: `calc(100% - ${objectsTop + 6}px)`,
@@ -1916,7 +2130,7 @@ export function ChartViewer({
                             setClearArmed(false);
                           }}
                           title="Confirmar y borrar todos los objetos"
-                          className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-down transition-colors hover:bg-down/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                          className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-down transition-colors hover:bg-down/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:px-2 max-lg:py-1.5 max-lg:text-[11.5px]"
                         >
                           Sí, borrar
                         </button>
@@ -1924,7 +2138,7 @@ export function ChartViewer({
                           type="button"
                           onClick={() => setClearArmed(false)}
                           title="Cancelar"
-                          className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                          className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:px-2 max-lg:py-1.5 max-lg:text-[11.5px]"
                         >
                           Cancelar
                         </button>
@@ -1934,7 +2148,7 @@ export function ChartViewer({
                         type="button"
                         onClick={() => setClearArmed(true)}
                         title="Borrar todos los objetos del gráfico"
-                        className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-muted transition-colors hover:bg-down/10 hover:text-down focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                        className="rounded-[6px] px-1.5 py-0.5 text-[10.5px] font-medium text-muted transition-colors hover:bg-down/10 hover:text-down focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:px-2 max-lg:py-1.5 max-lg:text-[11.5px]"
                       >
                         Borrar todos
                       </button>
@@ -2026,7 +2240,7 @@ export function ChartViewer({
             </>
           ) : null}
 
-          <div className="relative min-h-0 min-w-0 flex-1">
+          <div ref={chartAreaRef} className="relative min-h-0 min-w-0 flex-1">
             {error ? (
               <div className="flex h-full flex-col items-center justify-center gap-2.5 px-6 text-center">
                 <span className="flex h-9 w-9 items-center justify-center rounded-full border border-down/25 bg-down/10">
@@ -2055,6 +2269,7 @@ export function ChartViewer({
                 appearanceKey={appearanceKey}
                 onVisibleRangeChange={handleVisibleRange}
                 onChartHandle={handleChartHandle}
+                onPaneLayout={handlePaneLayout}
                 magnet={settings.drawingTools.magnet}
                 onDrawingComplete={handleDrawingComplete}
               />
@@ -2066,7 +2281,7 @@ export function ChartViewer({
             )}
 
             {data && !error ? (
-              <div className="pointer-events-none absolute left-3 top-2.5 z-10 max-w-[calc(100%-150px)]">
+              <div className="pointer-events-none absolute left-3 top-2.5 z-10 max-w-[calc(100%-150px)] max-lg:left-2 max-lg:top-2 max-lg:max-w-[calc(100%-74px)]">
                 <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-muted">
                   <span className="num text-[11.5px] font-semibold text-fg">{prettySymbol(symbol)}</span>
                   <span className="text-dim">·</span>
@@ -2117,27 +2332,116 @@ export function ChartViewer({
                     </span>
                   </div>
                 ) : null}
-                {legendValues.length > 0 ? (
-                  <div className="mt-1.5 flex max-w-[620px] flex-wrap gap-x-3 gap-y-0.5 text-[10.5px]">
-                    {legendValues.map((entry, index) => (
-                      <span
-                        key={`${entry.title}-${index}`}
-                        className="num inline-flex items-baseline gap-1 whitespace-nowrap"
+                {mainLegendGroups.length > 0 ? (
+                  <div className="mt-1.5 flex max-w-[620px] flex-col gap-0.5 max-lg:mt-1 max-lg:max-w-none max-lg:gap-1">
+                    {mainLegendGroups.map((group) =>
+                      group.kind === "indicator" ? (
+                        <ChartLegendRow
+                          key={group.id}
+                          color={group.color}
+                          title={group.title}
+                          entries={group.entries}
+                          active={indicatorSettingsId === group.id}
+                          hideTitle="Ocultar indicador"
+                          settingsTitle="Configuración del indicador"
+                          onHide={() => toggleIndicator(group.id)}
+                          onSettings={() => openIndicatorSettings(group.id)}
+                          formatValue={formatValue}
+                        />
+                      ) : (
+                        <ChartLegendRow
+                          key={group.id}
+                          color={group.color}
+                          title={group.title}
+                          entries={group.entries}
+                          hideTitle="Ocultar script"
+                          settingsTitle="Ajustes del script"
+                          onHide={() => toggleScript(group.id)}
+                          onSettings={() => {
+                            const view = scriptViews.find((item) => item.script.id === group.id);
+                            if (view) openScriptSettings(view.script);
+                          }}
+                          formatValue={formatValue}
+                        />
+                      ),
+                    )}
+                  </div>
+                ) : null}
+                {hiddenIndicators.length > 0 ? (
+                  <div className="pointer-events-auto mt-1.5 flex max-w-[620px] flex-wrap items-center gap-x-1.5 gap-y-1 text-[10.5px] max-lg:mt-1 max-lg:max-w-none">
+                    <span className="inline-flex items-center gap-1 text-dim">
+                      <EyeOff className="h-3 w-3" />
+                      Ocultos
+                    </span>
+                    {hiddenIndicators.map((config) => (
+                      <button
+                        key={config.id}
+                        type="button"
+                        onClick={() => toggleIndicator(config.id)}
+                        title={`Mostrar ${indicatorMeta(config.kind).name}`}
+                        className="inline-flex max-w-[220px] items-center gap-1 rounded-full border border-line bg-panel/70 px-2 py-0.5 text-muted transition-colors hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:max-w-[180px] max-lg:px-2.5 max-lg:py-1 max-lg:text-[11px]"
                       >
-                        <span style={{ color: entry.color }}>{entry.title}</span>
-                        <span className="text-fg/85">
-                          {formatValue(entry.value, entry.format, entry.digits)}
-                        </span>
-                      </span>
+                        <Eye className="h-3 w-3 shrink-0" />
+                        <span className="truncate">{indicatorTitle(config)}</span>
+                      </button>
                     ))}
                   </div>
                 ) : null}
               </div>
             ) : null}
 
+            {data && !error
+              ? paneLayout.map((pane) => {
+                  const group = legendGroups.find(
+                    (item) => item.kind === "indicator" && item.id === pane.indicatorId,
+                  );
+                  if (!group) return null;
+                  return (
+                    <div
+                      key={`pane-legend-${pane.indicatorId}`}
+                      className="pointer-events-none absolute left-3 right-[84px] z-10 max-lg:left-2 max-lg:right-[72px]"
+                      style={{ top: pane.top + 6 }}
+                    >
+                      <ChartLegendRow
+                        color={group.color}
+                        title={group.title}
+                        entries={group.entries}
+                        active={indicatorSettingsId === group.id}
+                        hideTitle="Ocultar indicador"
+                        settingsTitle="Configuración del indicador"
+                        onHide={() => toggleIndicator(group.id)}
+                        onSettings={() => openIndicatorSettings(group.id)}
+                        formatValue={formatValue}
+                      />
+                    </div>
+                  );
+                })
+              : null}
+
+            {settingsIndicator ? (
+              <IndicatorSettingsWindow
+                config={settingsIndicator}
+                meta={indicatorMeta(settingsIndicator.kind)}
+                title={indicatorTitle(settingsIndicator)}
+                color={settingsAccent}
+                boundsRef={chartAreaRef}
+                onChange={(key, value) => setIndicatorParam(settingsIndicator.id, key, value)}
+                onReset={() => resetIndicatorParams(settingsIndicator.id)}
+                onToggle={() => toggleIndicator(settingsIndicator.id)}
+                onRemove={() => removeIndicator(settingsIndicator.id)}
+                onClose={closeIndicatorSettings}
+              />
+            ) : null}
+
             {tool !== "cursor" && data && !error ? (
-              <div className="pointer-events-none absolute bottom-9 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-panel/90 px-3 py-1 text-[10.5px] text-muted shadow-[var(--shadow-panel)]">
-                <span>{describeToolHint(tool)}</span>
+              <div className="pointer-events-none absolute bottom-9 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-panel/90 px-3 py-1 text-[10.5px] text-muted shadow-[var(--shadow-panel)] max-lg:bottom-8 max-lg:left-2 max-lg:right-2 max-lg:translate-x-0 max-lg:flex-wrap max-lg:justify-center max-lg:whitespace-normal max-lg:rounded-[12px] max-lg:px-2.5 max-lg:py-1.5 max-lg:text-center max-lg:text-[11px] max-lg:leading-snug">
+                <span>
+                  {describeToolHint(
+                    tool,
+                    typeof window !== "undefined" &&
+                      window.matchMedia("(max-width: 1023px)").matches,
+                  )}
+                </span>
                 {isAnnotationKind(tool as DrawingKind) ? (
                   <input
                     value={drawingLabel}
@@ -2145,8 +2449,18 @@ export function ChartViewer({
                     placeholder="Texto…"
                     aria-label="Texto de la anotación"
                     onChange={(event) => setDrawingLabel(event.target.value)}
-                    className="pointer-events-auto h-6 w-36 rounded-full border border-line bg-panel-2 px-2 text-[10.5px] text-fg outline-none placeholder:text-dim focus:border-brand/50"
+                    className="pointer-events-auto h-6 w-36 rounded-full border border-line bg-panel-2 px-2 text-[10.5px] text-fg outline-none placeholder:text-dim focus:border-brand/50 max-lg:h-8 max-lg:min-w-0 max-lg:flex-1 max-lg:text-[12px]"
                   />
+                ) : null}
+                {tool !== "eraser" && drawingPointCount(tool as DrawingKind) === "many" ? (
+                  <button
+                    type="button"
+                    onClick={() => chartHandleRef.current?.finishDraft()}
+                    title="Terminar el dibujo con los puntos actuales"
+                    className="pointer-events-auto inline-flex h-8 shrink-0 items-center rounded-full border border-line bg-panel-2 px-3 text-[11.5px] font-medium text-fg transition-colors hover:border-line-strong lg:hidden"
+                  >
+                    Terminar
+                  </button>
                 ) : null}
               </div>
             ) : null}
@@ -2166,7 +2480,13 @@ export function ChartViewer({
         </div>
 
         {metricsOpen ? (
-          <aside className="panel flex w-[300px] shrink-0 flex-col overflow-hidden">
+          <>
+            <div
+              className="absolute inset-0 z-20 bg-black/50 backdrop-blur-[1px] lg:hidden"
+              onClick={() => setMetricsOpen(false)}
+              aria-hidden="true"
+            />
+          <aside className="panel flex w-[300px] shrink-0 flex-col overflow-hidden max-lg:absolute max-lg:inset-2 max-lg:z-30 max-lg:w-auto max-lg:shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)]">
             <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
               <div className="flex items-center gap-2">
                 <Activity className="h-3.5 w-3.5 text-brand" />
@@ -2183,7 +2503,7 @@ export function ChartViewer({
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-3.5 py-3">
+            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3.5 py-3 max-lg:space-y-4 max-lg:px-3 max-lg:py-2.5">
               <section>
                 <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
                   Resumen del periodo · {rangeKey}
@@ -2255,7 +2575,7 @@ export function ChartViewer({
                   <button
                     type="button"
                     onClick={() => openIndicators("indicators")}
-                    className="inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[10.5px] font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                    className="inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[10.5px] font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:px-2.5 max-lg:py-1.5 max-lg:text-[11.5px]"
                   >
                     <Plus className="h-3 w-3" />
                     Añadir
@@ -2301,6 +2621,18 @@ export function ChartViewer({
                           </button>
                           <button
                             type="button"
+                            onClick={() => openIndicatorSettings(view.config.id)}
+                            title="Configuración del indicador"
+                            aria-label="Configuración del indicador"
+                            className={cn(
+                              ICON_BUTTON,
+                              indicatorSettingsId === view.config.id && "bg-brand/15 text-brand",
+                            )}
+                          >
+                            <Settings2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => removeIndicator(view.config.id)}
                             title="Quitar indicador"
                             aria-label="Quitar indicador"
@@ -2309,9 +2641,9 @@ export function ChartViewer({
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
                         </div>
-                        {view.lines.length > 1 ? (
+                        {view.lines.filter((line) => !line.aux).length > 1 ? (
                           <div className="mt-1.5 space-y-1 pl-3.5">
-                            {view.lines.map((line) => (
+                            {view.lines.filter((line) => !line.aux).map((line) => (
                               <div
                                 key={line.key}
                                 className="flex items-baseline justify-between gap-2 text-[10.5px]"
@@ -2342,7 +2674,7 @@ export function ChartViewer({
                   <button
                     type="button"
                     onClick={() => openIndicators("scripts")}
-                    className="inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[10.5px] font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                    className="inline-flex items-center gap-1 rounded-[7px] px-1.5 py-0.5 text-[10.5px] font-medium text-brand transition-colors hover:bg-brand/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:px-2.5 max-lg:py-1.5 max-lg:text-[11.5px]"
                   >
                     <CodeXml className="h-3 w-3" />
                     Gestionar
@@ -2455,12 +2787,13 @@ export function ChartViewer({
               </section>
             </div>
           </aside>
+          </>
         ) : null}
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={handleDialogOpenChange}>
-        <DialogContent className="max-w-[680px] p-0" showClose>
-          <DialogHeader className="pb-2 pr-10">
+        <DialogContent className="max-w-[680px] p-0 max-lg:w-[calc(100%-16px)]" showClose>
+          <DialogHeader className="pb-2 pr-10 max-lg:px-4 max-lg:pb-2 max-lg:pt-3.5">
             <DialogTitle>Indicadores y scripts</DialogTitle>
             <DialogDescription>
               Añade indicadores técnicos, ajusta sus parámetros o escribe tus propias fórmulas.
@@ -2471,22 +2804,28 @@ export function ChartViewer({
             onValueChange={(value) => setDialogTab(value as "indicators" | "scripts")}
             className="flex min-h-0 flex-col"
           >
-            <div className="px-5 pb-3">
+            <div className="px-5 pb-3 max-lg:px-4 max-lg:pb-2">
               <TabsList>
-                <TabsTrigger value="indicators">
+                <TabsTrigger
+                  value="indicators"
+                  className="max-lg:h-8 max-lg:px-3.5 max-lg:text-[12.5px]"
+                >
                   <SlidersHorizontal className="h-3.5 w-3.5" />
                   Indicadores
                 </TabsTrigger>
-                <TabsTrigger value="scripts">
+                <TabsTrigger
+                  value="scripts"
+                  className="max-lg:h-8 max-lg:px-3.5 max-lg:text-[12.5px]"
+                >
                   <CodeXml className="h-3.5 w-3.5" />
                   Scripts
                 </TabsTrigger>
               </TabsList>
             </div>
 
-            <div className="max-h-[min(62vh,540px)] min-h-0 overflow-y-auto border-t border-line">
+            <div className="max-h-[min(62vh,540px)] min-h-0 overflow-y-auto overscroll-contain border-t border-line max-lg:max-h-[min(56vh,540px)]">
               <TabsContent value="indicators">
-                <div className="space-y-4 px-5 py-3.5">
+                <div className="space-y-4 px-5 py-3.5 max-lg:space-y-3.5 max-lg:px-4 max-lg:py-3">
                   {settings.indicators.length > 0 ? (
                     <section>
                       <h4 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
@@ -2495,61 +2834,100 @@ export function ChartViewer({
                       <div className="space-y-1.5">
                         {settings.indicators.map((config) => {
                           const meta = indicatorMeta(config.kind);
+                          const hasToggles = meta.params.some((param) => param.boolean);
+                          const controls = meta.params.map((param) => {
+                            const rawValue = config.params[param.key] ?? param.default;
+                            if (param.boolean) {
+                              const active = rawValue >= 0.5;
+                              return (
+                                <button
+                                  key={param.key}
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={active}
+                                  title={`${param.label}: ${active ? "activado" : "desactivado"}`}
+                                  onClick={() =>
+                                    setIndicatorParam(config.id, param.key, active ? 0 : 1)
+                                  }
+                                  className={cn(
+                                    "rounded-full border px-2 py-0.5 text-[10.5px] transition-colors max-lg:px-2.5 max-lg:py-1 max-lg:text-[11px]",
+                                    active
+                                      ? "border-brand/40 bg-brand/10 text-brand"
+                                      : "border-line text-muted hover:text-fg",
+                                  )}
+                                >
+                                  {param.label}
+                                </button>
+                              );
+                            }
+                            return (
+                              <label
+                                key={param.key}
+                                className="flex items-center gap-1.5 text-[10.5px] text-muted"
+                              >
+                                {param.label}
+                                <IndicatorParamInput
+                                  value={rawValue}
+                                  param={param}
+                                  onChange={(value) =>
+                                    setIndicatorParam(config.id, param.key, value)
+                                  }
+                                />
+                              </label>
+                            );
+                          });
                           return (
                             <div
                               key={config.id}
-                              className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-panel-2/60 px-3 py-2"
+                              className="rounded-[10px] border border-line bg-panel-2/60 px-3 py-2 max-lg:px-2.5"
                             >
-                              <button
-                                type="button"
-                                onClick={() => toggleIndicator(config.id)}
-                                title={config.enabled ? "Ocultar indicador" : "Mostrar indicador"}
-                                aria-label={
-                                  config.enabled ? "Ocultar indicador" : "Mostrar indicador"
-                                }
-                                className={ICON_BUTTON}
-                              >
-                                {config.enabled ? (
-                                  <Eye className="h-3.5 w-3.5" />
-                                ) : (
-                                  <EyeOff className="h-3.5 w-3.5" />
-                                )}
-                              </button>
-                              <span
-                                className={cn(
-                                  "min-w-0 flex-1 truncate text-[12px] font-medium",
-                                  config.enabled ? "text-fg" : "text-muted",
-                                )}
-                              >
-                                {indicatorTitle(config)}
-                              </span>
-                              <span className="hidden text-[10px] text-dim sm:inline">
-                                {meta.name}
-                              </span>
-                              {meta.params.map((param) => (
-                                <label
-                                  key={param.key}
-                                  className="flex items-center gap-1.5 text-[10.5px] text-muted"
+                              <div className="flex items-center gap-2 max-lg:flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleIndicator(config.id)}
+                                  title={config.enabled ? "Ocultar indicador" : "Mostrar indicador"}
+                                  aria-label={
+                                    config.enabled ? "Ocultar indicador" : "Mostrar indicador"
+                                  }
+                                  className={ICON_BUTTON}
                                 >
-                                  {param.label}
-                                  <ParamInput
-                                    value={config.params[param.key] ?? param.default}
-                                    param={param}
-                                    onChange={(value) =>
-                                      setIndicatorParam(config.id, param.key, value)
-                                    }
-                                  />
-                                </label>
-                              ))}
-                              <button
-                                type="button"
-                                onClick={() => removeIndicator(config.id)}
-                                title="Quitar indicador"
-                                aria-label="Quitar indicador"
-                                className={ICON_BUTTON}
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                                  {config.enabled ? (
+                                    <Eye className="h-3.5 w-3.5" />
+                                  ) : (
+                                    <EyeOff className="h-3.5 w-3.5" />
+                                  )}
+                                </button>
+                                <span
+                                  className={cn(
+                                    "min-w-0 flex-1 truncate text-[12px] font-medium",
+                                    config.enabled ? "text-fg" : "text-muted",
+                                  )}
+                                >
+                                  {indicatorTitle(config)}
+                                </span>
+                                <span className="hidden text-[10px] text-dim sm:inline">
+                                  {meta.name}
+                                </span>
+                                {hasToggles ? null : (
+                                  <span className="order-last flex basis-full flex-wrap items-center gap-x-2.5 gap-y-1.5 pl-7 lg:contents">
+                                    {controls}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => removeIndicator(config.id)}
+                                  title="Quitar indicador"
+                                  aria-label="Quitar indicador"
+                                  className={ICON_BUTTON}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
+                              {hasToggles && controls.length > 0 ? (
+                                <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1.5 pl-7 max-lg:pl-0">
+                                  {controls}
+                                </div>
+                              ) : null}
                             </div>
                           );
                         })}
@@ -2571,13 +2949,14 @@ export function ChartViewer({
                           setTemplateName(event.target.value);
                           setTemplateNotice(null);
                         }}
-                        className="h-8 min-w-0 flex-1 text-[12px]"
+                        className="h-8 min-w-0 flex-1 text-[12px] max-lg:h-9 max-lg:text-[13px]"
                       />
                       <Button
                         variant="default"
                         size="sm"
                         onClick={saveIndicatorTemplate}
                         disabled={settings.indicators.length === 0}
+                        className="max-lg:h-8"
                         title={
                           settings.indicators.length === 0
                             ? "Añade al menos un indicador activo para guardar una plantilla"
@@ -2619,6 +2998,7 @@ export function ChartViewer({
                               size="sm"
                               onClick={() => applyIndicatorTemplate(template)}
                               title="Reemplazar los indicadores activos por esta plantilla"
+                              className="max-lg:h-8 max-lg:shrink-0"
                             >
                               Aplicar
                             </Button>
@@ -2651,17 +3031,17 @@ export function ChartViewer({
                         onChange={(event) => setIndicatorQuery(event.target.value)}
                         placeholder="Buscar indicador (nombre o concepto)…"
                         aria-label="Buscar indicador"
-                        className="h-8 pl-8 text-[12px]"
+                        className="h-8 pl-8 text-[12px] max-lg:h-9 max-lg:text-[13px]"
                       />
                     </div>
-                    <div className="mb-2 flex flex-wrap gap-1">
+                    <div className="no-scrollbar mb-2 flex flex-wrap gap-1 max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:overscroll-x-contain max-lg:pb-0.5">
                       {["Todos", ...INDICATOR_CATEGORIES].map((category) => (
                         <button
                           key={category}
                           type="button"
                           onClick={() => setIndicatorCategory(category)}
                           className={cn(
-                            "rounded-full border px-2.5 py-0.5 text-[10.5px] transition-colors",
+                            "rounded-full border px-2.5 py-0.5 text-[10.5px] transition-colors max-lg:shrink-0 max-lg:px-3 max-lg:py-1.5 max-lg:text-[11.5px]",
                             indicatorCategory === category
                               ? "border-brand/40 bg-brand/10 text-brand"
                               : "border-line text-muted hover:text-fg",
@@ -2687,7 +3067,7 @@ export function ChartViewer({
                                 {meta.category}
                               </h5>
                             ) : null}
-                            <div className="flex items-start gap-3 rounded-[10px] border border-line bg-panel-2/40 px-3 py-2.5">
+                            <div className="flex items-start gap-3 rounded-[10px] border border-line bg-panel-2/40 px-3 py-2.5 max-lg:gap-2 max-lg:px-2.5">
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <span className="text-[12px] font-medium text-fg">{meta.name}</span>
@@ -2702,6 +3082,7 @@ export function ChartViewer({
                                 variant="default"
                                 size="sm"
                                 onClick={() => addIndicator(meta.kind)}
+                                className="max-lg:h-8 max-lg:shrink-0"
                               >
                                 <Plus className="h-3 w-3" />
                                 Añadir
@@ -2717,7 +3098,7 @@ export function ChartViewer({
 
               <TabsContent value="scripts">
                 {scriptDraft ? (
-                  <div className="space-y-3 px-5 py-3.5">
+                  <div className="space-y-3 px-5 py-3.5 max-lg:px-4 max-lg:py-3">
                     <div className="flex items-center gap-2">
                       <label htmlFor="script-name" className="w-16 shrink-0 text-[11px] text-muted">
                         Nombre
@@ -2730,7 +3111,7 @@ export function ChartViewer({
                         onChange={(event) =>
                           setScriptDraft({ ...scriptDraft, name: event.target.value })
                         }
-                        className="h-8 text-[12px]"
+                        className="h-8 text-[12px] max-lg:h-9 max-lg:text-[13px]"
                       />
                     </div>
                     <div>
@@ -2749,7 +3130,7 @@ export function ChartViewer({
                           setScriptDraft({ ...scriptDraft, source: event.target.value });
                           setScriptError(null);
                         }}
-                        className="num w-full resize-y rounded-[10px] border border-line bg-panel-2 px-3 py-2.5 text-[11.5px] leading-relaxed text-fg outline-none transition-colors placeholder:text-dim focus-visible:border-white/20 focus-visible:ring-2 focus-visible:ring-white/10"
+                        className="num w-full resize-y rounded-[10px] border border-line bg-panel-2 px-3 py-2.5 text-[11.5px] leading-relaxed text-fg outline-none transition-colors placeholder:text-dim focus-visible:border-white/20 focus-visible:ring-2 focus-visible:ring-white/10 max-lg:px-2.5 max-lg:py-2 max-lg:text-[12px]"
                       />
                     </div>
                     {scriptWarnings.length > 0 ? (
@@ -2878,7 +3259,7 @@ export function ChartViewer({
                     </div>
                   </div>
                 ) : pineDraft !== null ? (
-                  <div className="space-y-3 px-5 py-3.5">
+                  <div className="space-y-3 px-5 py-3.5 max-lg:px-4 max-lg:py-3">
                     <div>
                       <p className="text-[12px] font-medium text-fg">Convertir desde Pine Script</p>
                       <p className="mt-1 text-[11px] leading-relaxed text-muted">
@@ -2900,7 +3281,7 @@ export function ChartViewer({
                         setPineError(null);
                       }}
                       placeholder={WRUN_TEMPLATE_PINE}
-                      className="num w-full resize-y rounded-[10px] border border-line bg-panel-2 px-3 py-2.5 text-[11.5px] leading-relaxed text-fg outline-none transition-colors placeholder:text-dim focus-visible:border-white/20 focus-visible:ring-2 focus-visible:ring-white/10"
+                      className="num w-full resize-y rounded-[10px] border border-line bg-panel-2 px-3 py-2.5 text-[11.5px] leading-relaxed text-fg outline-none transition-colors placeholder:text-dim focus-visible:border-white/20 focus-visible:ring-2 focus-visible:ring-white/10 max-lg:px-2.5 max-lg:py-2 max-lg:text-[12px]"
                     />
                     {pineError ? (
                       <div className="rounded-[10px] border border-down/25 bg-down/10 px-3 py-2 text-[11px] leading-relaxed text-down">
@@ -2939,14 +3320,14 @@ export function ChartViewer({
                     onEdit={() => editScript(settingsScript)}
                   />
                 ) : (
-                  <div className="space-y-3 px-5 py-3.5">
-                    <div className="flex items-center justify-between gap-3">
+                  <div className="space-y-3 px-5 py-3.5 max-lg:px-4 max-lg:py-3">
+                    <div className="flex items-center justify-between gap-3 max-lg:flex-col max-lg:items-stretch max-lg:gap-2">
                       <p className="text-[11px] leading-relaxed text-muted">
                         Escribe indicadores o estrategias en wrun-ts (TypeScript compilado a
                         WebAssembly). Se guardan con tus
                         preferencias y se dibujan sobre el gráfico.
                       </p>
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div className="flex shrink-0 items-center gap-1.5 max-lg:flex-wrap max-lg:shrink">
                         <Button
                           variant="ghost"
                           size="sm"
@@ -2955,6 +3336,7 @@ export function ChartViewer({
                             setPineError(null);
                             setScriptDraft(null);
                           }}
+                          className="max-lg:h-8"
                         >
                           Desde Pine
                         </Button>
@@ -2970,6 +3352,7 @@ export function ChartViewer({
                             setScriptError(null);
                             setScriptWarnings([]);
                           }}
+                          className="max-lg:h-8"
                         >
                           <TrendingUp className="h-3 w-3" />
                           Estrategia
@@ -2982,6 +3365,7 @@ export function ChartViewer({
                             setScriptError(null);
                             setScriptWarnings([]);
                           }}
+                          className="max-lg:h-8"
                         >
                           <Plus className="h-3 w-3" />
                           Nuevo script
@@ -3090,14 +3474,14 @@ export function ChartViewer({
                         <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-muted">
                           Biblioteca
                         </p>
-                        <div className="relative w-48">
+                        <div className="relative w-48 max-lg:w-full">
                           <Search className="pointer-events-none absolute left-2 top-1/2 h-3 w-3 -translate-y-1/2 text-dim" />
                           <Input
                             value={catalogQuery}
                             onChange={(event) => setCatalogQuery(event.target.value)}
                             placeholder="Buscar indicador…"
                             aria-label="Buscar en la biblioteca"
-                            className="h-7 pl-7 text-[11px]"
+                            className="h-7 pl-7 text-[11px] max-lg:h-9 max-lg:text-[13px]"
                           />
                         </div>
                       </div>
@@ -3105,14 +3489,14 @@ export function ChartViewer({
                         Indicadores y estrategias propios en wrun-ts listos para usar. Instálalos o
                         quítalos cuando quieras; quedan guardados en tus scripts.
                       </p>
-                      <div className="mt-2 flex flex-wrap gap-1">
+                      <div className="no-scrollbar mt-2 flex flex-wrap gap-1 max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:overscroll-x-contain max-lg:pb-0.5">
                         {WRUN_CATALOG_CATEGORIES.map((category) => (
                           <button
                             key={category}
                             type="button"
                             onClick={() => setCatalogCategory(category)}
                             className={cn(
-                              "rounded-full border px-2 py-0.5 text-[10px] transition-colors",
+                              "rounded-full border px-2 py-0.5 text-[10px] transition-colors max-lg:shrink-0 max-lg:px-3 max-lg:py-1.5 max-lg:text-[11.5px]",
                               catalogCategory === category
                                 ? "border-brand/50 bg-brand/10 text-fg"
                                 : "border-line text-muted hover:text-fg",
@@ -3156,6 +3540,7 @@ export function ChartViewer({
                                     ? uninstallCatalogIndicator(item.id)
                                     : installCatalogIndicator(item)
                                 }
+                                className="max-lg:h-8 max-lg:shrink-0"
                               >
                                 {installed ? (
                                   <>
@@ -3317,12 +3702,12 @@ function StrategyTesterPanel({
   }
 
   return (
-    <section className="panel shrink-0 overflow-hidden">
-      <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5">
+    <section className="panel shrink-0 overflow-hidden max-lg:no-scrollbar max-lg:max-h-[42vh] max-lg:overflow-y-auto max-lg:overscroll-contain">
+      <header className="flex flex-wrap items-center gap-2 border-b border-line px-3 py-1.5 max-lg:gap-x-2 max-lg:gap-y-1 max-lg:px-2.5 max-lg:py-2">
         <button
           type="button"
           onClick={onToggle}
-          className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-brand transition-colors hover:text-fg"
+          className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.1em] text-brand transition-colors hover:text-fg max-lg:py-1"
           title={open ? "Ocultar testador" : "Mostrar testador"}
         >
           <TrendingUp className="h-3.5 w-3.5" />
@@ -3330,14 +3715,14 @@ function StrategyTesterPanel({
           Testador
         </button>
         {views.length > 1 ? (
-          <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <div className="no-scrollbar flex min-w-0 flex-wrap items-center gap-1 max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:overscroll-x-contain max-lg:pb-0.5">
             {views.map((item) => (
               <button
                 key={item.script.id}
                 type="button"
                 onClick={() => onSelect(item.script.id)}
                 className={cn(
-                  "truncate rounded-full border px-2 py-0.5 text-[10px] transition-colors",
+                  "truncate rounded-full border px-2 py-0.5 text-[10px] transition-colors max-lg:shrink-0 max-lg:px-2.5 max-lg:py-1 max-lg:text-[10.5px]",
                   item.script.id === view.script.id
                     ? "border-brand/50 bg-brand/10 text-fg"
                     : "border-line text-muted hover:text-fg",
@@ -3352,7 +3737,7 @@ function StrategyTesterPanel({
             {view.script.name}
           </span>
         )}
-        <span className="ml-auto flex flex-wrap items-center gap-2.5 text-[10.5px]">
+        <span className="ml-auto flex flex-wrap items-center gap-2.5 text-[10.5px] max-lg:ml-0 max-lg:w-full max-lg:justify-between max-lg:gap-x-2 max-lg:gap-y-0.5">
           <span className={cn("num font-semibold", tone)}>
             {pct(stats.netPercent)} · {money(stats.netProfit)}
           </span>
@@ -3365,7 +3750,7 @@ function StrategyTesterPanel({
         </span>
       </header>
       {open ? (
-        <div className="grid gap-3 px-3 py-2.5 lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)]">
+        <div className="grid gap-3 px-3 py-2.5 max-lg:gap-2.5 max-lg:px-2.5 max-lg:py-2 lg:grid-cols-[minmax(0,260px)_minmax(0,1fr)]">
           <div className="space-y-2.5">
             <dl className="grid grid-cols-2 gap-x-3 gap-y-1.5 text-[10.5px]">
               <TesterStat label="Neto" value={`${money(stats.netProfit)} (${pct(stats.netPercent)})`} tone={tone} />
@@ -3439,13 +3824,13 @@ function StrategyTesterPanel({
             <p className="mb-1 text-[9.5px] font-semibold uppercase tracking-[0.12em] text-dim">
               Operaciones
             </p>
-            <div className="max-h-[150px] overflow-y-auto rounded-[8px] border border-line bg-panel-2/40">
+            <div className="max-h-[150px] overflow-y-auto overscroll-contain rounded-[8px] border border-line bg-panel-2/40 max-lg:no-scrollbar max-lg:overflow-x-auto">
               {tradeCount === 0 && !openPosition ? (
                 <p className="px-3 py-3 text-[10.5px] text-muted">
                   La estrategia no ha cerrado operaciones en estas velas.
                 </p>
               ) : (
-                <table className="w-full border-collapse text-left text-[10px]">
+                <table className="w-full border-collapse text-left text-[10px] max-lg:min-w-[560px]">
                   <thead className="sticky top-0 bg-panel text-[9px] uppercase tracking-[0.08em] text-dim">
                     <tr>
                       <th className="px-2 py-1 font-medium">#</th>
@@ -3555,9 +3940,9 @@ function ScriptSettingsPanel({
 }: ScriptSettingsPanelProps) {
   if (!meta) {
     return (
-      <div className="space-y-3 px-5 py-4">
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={onBack}>
+      <div className="space-y-3 px-5 py-4 max-lg:px-4 max-lg:py-3">
+        <div className="flex items-center gap-2 max-lg:flex-wrap">
+          <Button variant="ghost" size="sm" onClick={onBack} className="max-lg:h-8">
             <ChevronLeft className="h-3.5 w-3.5" />
             Volver
           </Button>
@@ -3568,7 +3953,7 @@ function ScriptSettingsPanel({
           salidas con <span className="num text-fg/80">output(...)</span> (puede ser un script del
           mini-lenguaje anterior). Edítalo para añadirlos.
         </p>
-        <Button variant="default" size="sm" onClick={onEdit}>
+        <Button variant="default" size="sm" onClick={onEdit} className="max-lg:h-8">
           <Pencil className="h-3.5 w-3.5" />
           Editar código
         </Button>
@@ -3582,9 +3967,9 @@ function ScriptSettingsPanel({
     value.toLocaleString("en-US", { maximumFractionDigits: 4 });
 
   return (
-    <div className="space-y-4 px-5 py-3.5">
-      <div className="flex items-center gap-2">
-        <Button variant="ghost" size="sm" onClick={onBack}>
+    <div className="space-y-4 px-5 py-3.5 max-lg:space-y-3.5 max-lg:px-4 max-lg:py-3">
+      <div className="flex items-center gap-2 max-lg:flex-wrap">
+        <Button variant="ghost" size="sm" onClick={onBack} className="max-lg:h-8">
           <ChevronLeft className="h-3.5 w-3.5" />
           Volver
         </Button>
@@ -3596,7 +3981,7 @@ function ScriptSettingsPanel({
               : `${meta.outputs.length} ${meta.outputs.length === 1 ? "salida" : "salidas"} · ${meta.params.length} ${meta.params.length === 1 ? "parámetro" : "parámetros"}`}
           </p>
         </div>
-        <Button variant="ghost" size="sm" onClick={onEdit}>
+        <Button variant="ghost" size="sm" onClick={onEdit} className="max-lg:h-8">
           <Pencil className="h-3.5 w-3.5" />
           Editar código
         </Button>
@@ -3658,7 +4043,7 @@ function ScriptSettingsPanel({
                 return (
                   <label
                     key={param.name}
-                    className="flex items-center justify-between gap-2 rounded-[9px] border border-line bg-panel-2/40 px-2.5 py-1.5"
+                    className="flex items-center justify-between gap-2 rounded-[9px] border border-line bg-panel-2/40 px-2.5 py-1.5 max-lg:py-2"
                   >
                     <span className="min-w-0">
                       <span className="block truncate text-[11px] text-fg/90">{label}</span>
@@ -3672,7 +4057,7 @@ function ScriptSettingsPanel({
                       type="checkbox"
                       checked={checked}
                       onChange={(event) => onParam(param.name, event.target.checked)}
-                      className="h-3.5 w-3.5 shrink-0 accent-[#22d3ee]"
+                      className="h-3.5 w-3.5 shrink-0 accent-[#22d3ee] max-lg:h-5 max-lg:w-5"
                     />
                   </label>
                 );
@@ -3686,7 +4071,7 @@ function ScriptSettingsPanel({
                 return (
                   <label
                     key={param.name}
-                    className="flex items-center justify-between gap-2 rounded-[9px] border border-line bg-panel-2/40 px-2.5 py-1.5"
+                    className="flex items-center justify-between gap-2 rounded-[9px] border border-line bg-panel-2/40 px-2.5 py-1.5 max-lg:py-2"
                   >
                     <span className="min-w-0">
                       <span className="block truncate text-[11px] text-fg/90">{label}</span>
@@ -3699,7 +4084,7 @@ function ScriptSettingsPanel({
                     <select
                       value={String(Math.min(Math.max(selected, 0), Math.max(choices.length - 1, 0)))}
                       onChange={(event) => onParam(param.name, Number(event.target.value))}
-                      className="h-7 shrink-0 rounded-[7px] border border-line bg-panel px-1.5 text-[11px] text-fg outline-none focus:border-brand/50"
+                      className="h-7 shrink-0 rounded-[7px] border border-line bg-panel px-1.5 text-[11px] text-fg outline-none focus:border-brand/50 max-lg:h-9 max-lg:px-2 max-lg:text-[12px]"
                     >
                       {choices.map((choice, choiceIndex) => (
                         <option key={`${choice}-${choiceIndex}`} value={choiceIndex}>
@@ -3741,7 +4126,7 @@ function ScriptSettingsPanel({
                       if (param.max != null && next > param.max) next = param.max;
                       onParam(param.name, next);
                     }}
-                    className="h-7 w-24 shrink-0 text-right text-[11px]"
+                    className="h-7 w-24 shrink-0 text-right text-[11px] max-lg:h-9 max-lg:w-28 max-lg:text-[12px]"
                   />
                 </label>
               );
@@ -3778,7 +4163,7 @@ function ScriptSettingsPanel({
                   )}
                 >
                   <label
-                    className="relative h-5 w-5 shrink-0 cursor-pointer overflow-hidden rounded-[5px] border border-line"
+                    className="relative h-5 w-5 shrink-0 cursor-pointer overflow-hidden rounded-[5px] border border-line max-lg:h-8 max-lg:w-8 max-lg:rounded-[7px]"
                     style={{ backgroundColor: color }}
                     title="Color de la línea"
                   >
@@ -3835,14 +4220,14 @@ function ScriptSettingsPanel({
         )}
       </section>
 
-      <div className="flex justify-end gap-2">
+      <div className="flex justify-end gap-2 max-lg:flex-wrap">
         {hasOverrides ? (
-          <Button variant="ghost" size="sm" onClick={onReset}>
+          <Button variant="ghost" size="sm" onClick={onReset} className="max-lg:h-8">
             <RefreshCw className="h-3.5 w-3.5" />
             Restablecer ajustes
           </Button>
         ) : null}
-        <Button variant="default" size="sm" onClick={onBack}>
+        <Button variant="default" size="sm" onClick={onBack} className="max-lg:h-8">
           Listo
         </Button>
       </div>

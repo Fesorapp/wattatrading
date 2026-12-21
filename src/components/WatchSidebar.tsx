@@ -464,7 +464,7 @@ export function WatchSidebar({
           type="button"
           onClick={() => onSelect(item.symbol)}
           aria-current={selected ? "true" : undefined}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-[7px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2 py-[7px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20 max-lg:pr-9"
         >
           <span className="min-w-0 flex-1">
             <span
@@ -526,7 +526,7 @@ export function WatchSidebar({
               type="button"
               onClick={() => onRemove(item.symbol)}
               aria-label={`Quitar ${display} de la lista`}
-              className="absolute right-0.5 top-0.5 inline-flex h-5 w-5 items-center justify-center rounded-[6px] border border-line bg-panel-3 text-muted opacity-0 transition-[opacity,color] duration-150 hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover:opacity-100"
+              className="absolute right-0.5 top-0.5 inline-flex h-5 w-5 items-center justify-center rounded-[6px] border border-line bg-panel-3 text-muted opacity-0 transition-[opacity,color] duration-150 hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover:opacity-100 max-lg:right-1 max-lg:top-1/2 max-lg:h-7 max-lg:w-7 max-lg:-translate-y-1/2 max-lg:opacity-100"
             >
               <X className="h-3 w-3" />
             </button>
@@ -559,6 +559,7 @@ export function WatchSidebar({
       className={cn(
         "panel flex shrink-0 flex-col overflow-hidden",
         wide ? "w-[468px]" : "w-[268px]",
+        "max-lg:w-full",
       )}
     >
       <div className="flex items-center justify-between gap-2 px-3 pb-1.5 pt-3">
@@ -585,7 +586,7 @@ export function WatchSidebar({
                     setListDialogOpen(true);
                   }}
                   aria-label="Guardar lista actual con nombre"
-                  className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                  className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:w-8"
                 >
                   <Save className="h-3.5 w-3.5" />
                 </button>
@@ -598,7 +599,7 @@ export function WatchSidebar({
             onClick={onOpenPalette}
             aria-label="Buscar y añadir activos"
             title="Buscar activos (Ctrl K)"
-            className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            className="inline-flex h-6 w-6 items-center justify-center rounded-[7px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:w-8"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -621,7 +622,7 @@ export function WatchSidebar({
                 aria-pressed={view === option.id}
                 title={option.title}
                 className={cn(
-                  "inline-flex h-7 items-center gap-1 rounded-[8px] px-1.5 text-[10.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                  "inline-flex h-7 items-center gap-1 rounded-[8px] px-1.5 text-[10.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8",
                   view === option.id
                     ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                     : "text-muted hover:text-fg",
@@ -641,7 +642,7 @@ export function WatchSidebar({
               aria-pressed={screenerOpen}
               aria-label="Mostrar u ocultar el cribador"
               className={cn(
-                "ml-auto inline-flex h-7 items-center gap-1.5 rounded-[9px] border px-2 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                "ml-auto inline-flex h-7 items-center gap-1.5 rounded-[9px] border px-2 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8",
                 screenerOpen
                   ? "border-brand/40 bg-brand/12 text-brand"
                   : "border-line bg-panel-2 text-muted hover:text-fg",
@@ -663,7 +664,7 @@ export function WatchSidebar({
           >
             <SelectTrigger
               aria-label="Lista de seguimiento activa"
-              className="h-7 min-w-0 flex-1 rounded-[8px] bg-panel-2 px-2 text-[11px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0"
+              className="h-7 min-w-0 flex-1 rounded-[8px] bg-panel-2 px-2 text-[11px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0 max-lg:h-8"
             >
               <SelectValue placeholder="Lista" />
             </SelectTrigger>
@@ -682,7 +683,7 @@ export function WatchSidebar({
               onClick={() => onDeleteList(activeListId)}
               aria-label="Eliminar lista guardada"
               title="Eliminar lista guardada"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:w-8"
             >
               <Trash2 className="h-3.5 w-3.5" />
             </button>
@@ -706,7 +707,7 @@ export function WatchSidebar({
             }}
             placeholder="Filtrar o añadir activo…"
             aria-label="Filtrar o buscar activos"
-            className="h-8 rounded-[9px] pl-8 pr-7 text-[12px]"
+            className="h-8 rounded-[9px] pl-8 pr-7 text-[12px] max-lg:pr-9"
             spellCheck={false}
             autoComplete="off"
           />
@@ -718,7 +719,7 @@ export function WatchSidebar({
                 inputRef.current?.focus();
               }}
               aria-label="Limpiar búsqueda"
-              className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              className="absolute right-1.5 top-1/2 inline-flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:right-1 max-lg:h-7 max-lg:w-7"
             >
               <X className="h-3 w-3" />
             </button>
@@ -732,7 +733,7 @@ export function WatchSidebar({
           >
             <SelectTrigger
               aria-label="Filtrar por categoría"
-              className="h-7 w-full min-w-0 rounded-[8px] bg-panel-2 px-2 text-[10.5px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0"
+              className="h-7 w-full min-w-0 rounded-[8px] bg-panel-2 px-2 text-[10.5px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0 max-lg:h-8"
             >
               <SelectValue placeholder="Categoría" />
             </SelectTrigger>
@@ -750,7 +751,7 @@ export function WatchSidebar({
           >
             <SelectTrigger
               aria-label="Filtrar por exchange"
-              className="h-7 w-full min-w-0 rounded-[8px] bg-panel-2 px-2 text-[10.5px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0"
+              className="h-7 w-full min-w-0 rounded-[8px] bg-panel-2 px-2 text-[10.5px] [&>span]:min-w-0 [&>svg]:h-3 [&>svg]:w-3 [&>svg]:shrink-0 max-lg:h-8"
             >
               <SelectValue placeholder="Exchange" />
             </SelectTrigger>
@@ -907,7 +908,7 @@ export function WatchSidebar({
                             onAdd({ symbol: result.symbol, name: result.name });
                             setQuery("");
                           }}
-                          className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
+                          className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.05] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20 max-lg:py-2.5"
                         >
                           <span
                             className="h-1.5 w-1.5 shrink-0 rounded-full"
@@ -945,7 +946,7 @@ export function WatchSidebar({
                               )}
                             </span>
                           </span>
-                          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-line bg-white/[0.04] text-muted">
+                          <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-line bg-white/[0.04] text-muted max-lg:h-7 max-lg:w-7">
                             <Plus className="h-3 w-3" />
                           </span>
                         </button>
@@ -1025,11 +1026,12 @@ export function WatchSidebar({
                   type="button"
                   variant="ghost"
                   size="sm"
+                  className="max-lg:h-9"
                   onClick={() => setListDialogOpen(false)}
                 >
                   Cancelar
                 </Button>
-                <Button type="submit" variant="default" size="sm">
+                <Button type="submit" variant="default" size="sm" className="max-lg:h-9">
                   <Save className="h-3.5 w-3.5" />
                   Guardar lista
                 </Button>

@@ -1303,14 +1303,15 @@ fn unique_export_path(dir: &std::path::Path, name: &str) -> PathBuf {
     candidate
 }
 
-#[tauri::command]
-pub fn save_export(file_name: String, content: String) -> Result<ExportResult, String> {
-    let name = sanitize_file_name(&file_name);
+/// Carpeta donde se guardan las exportaciones.
+/// En escritorio se mantiene Descargas (o la carpeta de datos de siempre).
+#[cfg(not(target_os = "android"))]
+fn export_dir(_app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let downloads = std::env::var("USERPROFILE")
         .ok()
         .map(|home| PathBuf::from(home).join("Downloads"))
         .filter(|dir| dir.is_dir());
-    let dir = match downloads {
+    Ok(match downloads {
         Some(dir) => dir,
         None => {
             let appdata = std::env::var("APPDATA").unwrap_or_else(|_| ".".to_string());
@@ -1318,7 +1319,28 @@ pub fn save_export(file_name: String, content: String) -> Result<ExportResult, S
                 .join("com.wattatrading.desktop")
                 .join("exports")
         }
-    };
+    })
+}
+
+/// En Android no existen USERPROFILE/APPDATA: se usa la carpeta de datos de la app.
+#[cfg(target_os = "android")]
+fn export_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    let base = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| format!("No se pudo obtener la carpeta de datos de la app: {e}"))?;
+    Ok(base.join("exports"))
+}
+
+#[tauri::command]
+pub fn save_export(
+    app: tauri::AppHandle,
+    file_name: String,
+    content: String,
+) -> Result<ExportResult, String> {
+    let name = sanitize_file_name(&file_name);
+    let dir = export_dir(&app)?;
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("No se pudo crear la carpeta de exportación: {e}"))?;
     let path = unique_export_path(&dir, &name);

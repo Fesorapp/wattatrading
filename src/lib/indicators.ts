@@ -19,13 +19,28 @@ export interface LineSpec {
   title: string;
   color: string;
   values: SeriesValues;
-  kind: "line" | "histogram";
+  kind: "line" | "histogram" | "area";
   pane: "main" | "pane";
   format: "price" | "plain";
   digits?: number;
   /** Grosor de la línea (1 a 4). */
   width?: number;
   priceLines?: PriceLineSpec[];
+  /** Color por vela (líneas, áreas e histogramas); si falta se usa `color`. */
+  colors?: Array<string | null>;
+  /** Línea discontinua (niveles y bandas). */
+  dashed?: boolean;
+  /** Marca cada vela con valor como un punto, sin trazo de línea. */
+  dots?: boolean;
+  /** Radio de los puntos en píxeles (por defecto 2,5). */
+  dotRadius?: number;
+  /** Opacidad del relleno superior e inferior en áreas (0 a 1). */
+  fillTop?: number;
+  fillBottom?: number;
+  /** Muestra el último valor en el eje derecho (por defecto sí en líneas y áreas). */
+  showLast?: boolean;
+  /** Serie auxiliar: no aparece en la leyenda ni en la lista lateral. */
+  aux?: boolean;
 }
 
 export interface IndicatorParamMeta {
@@ -36,6 +51,8 @@ export interface IndicatorParamMeta {
   step: number;
   default: number;
   integer?: boolean;
+  /** Interruptor sí/no: se guarda como 0 o 1 y se dibuja como chip. */
+  boolean?: boolean;
 }
 
 export interface IndicatorMeta {
@@ -60,7 +77,12 @@ function P(
   return { key, label, min, max, step, default: def, ...(integer ? { integer: true } : {}) };
 }
 
+function B(key: string, label: string, def: number): IndicatorParamMeta {
+  return { key, label, min: 0, max: 1, step: 1, default: def, integer: true, boolean: true };
+}
+
 export const INDICATOR_CATEGORIES = [
+  "Estrategias",
   "Medias",
   "Bandas",
   "Tendencia",
@@ -70,6 +92,41 @@ export const INDICATOR_CATEGORIES = [
 ] as const;
 
 export const INDICATOR_META: IndicatorMeta[] = [
+  // Estrategias
+  {
+    kind: "lupown",
+    category: "Estrategias",
+    name: "Multi-estrategias LPWN (Lupown)",
+    short: "LPWN",
+    description:
+      "Monitor compuesto de Lupown: Squeeze Momentum (área), estado de compresión, ADX, RSI, RSI+MFI, Cipher (WaveTrend) y divergencias; módulos opcionales AO, MACD, estocástico, Koncorde, CCI y ballena escalados en un mismo panel.",
+    pane: true,
+    params: [
+      B("showAdx", "ADX", 1),
+      B("showRsi", "RSI", 1),
+      B("showMfi", "RSI+MFI", 1),
+      B("showCipher", "Cipher", 1),
+      B("showDiv", "Divergencias", 1),
+      B("showRsi2", "Diverg. RSI", 1),
+      B("showDi", "DI ±", 0),
+      B("showAo", "AO", 0),
+      B("showMacd", "MACD", 0),
+      B("showMacdLines", "Líneas MACD", 0),
+      B("showStoch", "Estocástico", 0),
+      B("showKoncorde", "Koncorde", 0),
+      B("showCci", "CCI", 0),
+      B("showWhale", "Ballena", 0),
+      P("lengthM", "MOM", 5, 100, 1, 20),
+      P("length", "BB/KC", 5, 100, 1, 20),
+      P("multKC", "Mult KC", 0.5, 4, 0.1, 1.5, false),
+      P("scale", "Escala", 10, 300, 1, 75),
+      P("adxLen", "ADX", 2, 100, 1, 14),
+      P("keyLevel", "Nivel ADX", 5, 60, 1, 23),
+      P("rsiLen", "RSI", 2, 100, 1, 14),
+      P("rsiApart", "Sep. RSI", -50, 50, 1, 0),
+    ],
+  },
+
   // Medias
   { kind: "sma", category: "Medias", name: "Media móvil simple", short: "SMA", description: "Media aritmética del cierre en N velas. Se dibuja sobre el precio.", pane: false, params: [P("length", "Periodo", 2, 400, 1, 20)] },
   { kind: "ema", category: "Medias", name: "Media móvil exponencial", short: "EMA", description: "Da más peso a las velas recientes.", pane: false, params: [P("length", "Periodo", 2, 400, 1, 20)] },
@@ -209,6 +266,12 @@ const TITLE_OVERRIDES: Partial<Record<IndicatorKind, string>> = {
   adr: "ADR",
   vstop: "VStop",
   chandelier: "Chandelier",
+  lupown: "LPWN",
+};
+
+/** Indicadores cuyo título solo resume ciertos parámetros (el resto se edita en el diálogo). */
+const TITLE_PARAMS: Partial<Record<IndicatorKind, string[]>> = {
+  lupown: ["lengthM", "length", "multKC", "scale"],
 };
 
 export function indicatorTitle(config: IndicatorConfig): string {
@@ -216,7 +279,9 @@ export function indicatorTitle(config: IndicatorConfig): string {
   const override = TITLE_OVERRIDES[config.kind];
   if (meta.params.length === 0) return override ?? meta.short;
   if (config.kind === "vwap") return "VWAP";
+  const only = TITLE_PARAMS[config.kind];
   const values = meta.params
+    .filter((param) => (only ? only.includes(param.key) : !param.boolean))
     .map((param) => {
       const raw = config.params[param.key];
       const value = Number.isFinite(raw) ? raw : param.default;
@@ -608,6 +673,786 @@ function Hs(
   return { key, title, color, values, kind: "histogram", pane: "pane", format: "plain", ...extra };
 }
 
+/* ------------------------------------------------------------------ */
+/* Multi-estrategias LPWN (Lupown)                                     */
+/* ------------------------------------------------------------------ */
+
+function lupownLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec[] {
+  const n = bars.length;
+  if (n === 0) return [];
+  const CL: number[] = bars.map((bar) => bar.close);
+  const OP: number[] = bars.map((bar) => bar.open);
+  const HI: number[] = bars.map((bar) => bar.high);
+  const LO: number[] = bars.map((bar) => bar.low);
+  const VOL: number[] = bars.map((bar) => bar.volume);
+  const HL2: number[] = bars.map((bar) => (bar.high + bar.low) / 2);
+  const HLC3: number[] = bars.map((bar) => (bar.high + bar.low + bar.close) / 3);
+  const OHLC4: number[] = bars.map(
+    (bar) => (bar.open + bar.high + bar.low + bar.close) / 4,
+  );
+
+  const v = (key: string) => paramValue(config, key);
+  const enabled = (key: string) => v(key) >= 0.5;
+  const PANE = { pane: "pane" as const, format: "plain" as const };
+  const comm = (x: number | null | undefined): x is number => x != null && Number.isFinite(x);
+  const clean = (values: SeriesValues): SeriesValues =>
+    values.map((x) => (comm(x) ? x : null));
+
+  const lengthM = Math.round(v("lengthM"));
+  const length = Math.round(v("length"));
+  const multKC = v("multKC");
+  const scale = Math.max(1, v("scale"));
+  const adxLen = Math.round(v("adxLen"));
+  const keyLevel = v("keyLevel");
+  const rsiLen = Math.round(v("rsiLen"));
+  const rsiApart = v("rsiApart");
+
+  const lines: LineSpec[] = [];
+
+  /* Squeeze Momentum (LazyBear): linreg(close − avg(avg(highest, lowest), sma), lengthM, 0) */
+  const midline = zip(highestSeries(HI, lengthM), lowestSeries(LO, lengthM), (h, l) => (h + l) / 2);
+  const avgM = zip(midline, smaSeries(CL, lengthM), (a, b) => (a + b) / 2);
+  const sz = linreg(zip(CL, avgM, (c, a) => c - a), lengthM).line;
+
+  // ni = máximo acumulado del Squeeze (biggest() en el Pine original). Se usa |ni| para
+  // que la escala no se invierta si todo el histórico de momentum fuera negativo.
+  const ni: SeriesValues = emptySeries(n);
+  let runningMax: number | null = null;
+  for (let i = 0; i < n; i += 1) {
+    const value = sz[i];
+    if (comm(value)) runningMax = runningMax == null ? value : Math.max(runningMax, value);
+    ni[i] = runningMax;
+  }
+  const unitAt = (i: number): number => {
+    const value = ni[i];
+    return comm(value) && value !== 0 ? Math.abs(value) / scale : 0;
+  };
+
+  const szColors: Array<string | null> = new Array<string | null>(n).fill(null);
+  for (let i = 0; i < n; i += 1) {
+    const value = sz[i];
+    if (!comm(value)) continue;
+    const previous = sz[i - 1];
+    const rising = !comm(previous) || value >= previous;
+    if (value >= 0) szColors[i] = rising ? "#00FF00" : "#008000";
+    else szColors[i] = rising ? "#800000" : "#FF0000";
+  }
+  lines.push(
+    Ls("lpwn-sqz", "Squeeze Mom.", "#00FF00", sz, {
+      ...PANE,
+      kind: "area",
+      colors: szColors,
+      width: 1,
+      fillTop: 0.24,
+      fillBottom: 0.02,
+      showLast: true,
+      digits: 2,
+    }),
+  );
+
+  /* Estado de compresión: cruces en cero (azul = sin compresión, blanco = comprimido, gris = fuera) */
+  const basis = smaSeries(CL, length);
+  const bbDev = mapS(stdevSeries(CL, length), (d) => multKC * d);
+  const upperBB = zip(basis, bbDev, (b, d) => b + d);
+  const lowerBB = zip(basis, bbDev, (b, d) => b - d);
+  const rangeAvg = smaSeries(trSeries(HI, LO, CL), length);
+  const upperKC = zip(basis, rangeAvg, (m, r) => m + r * multKC);
+  const lowerKC = zip(basis, rangeAvg, (m, r) => m - r * multKC);
+  const squeezeCross = emptySeries(n);
+  const squeezeColors: Array<string | null> = new Array<string | null>(n).fill(null);
+  for (let i = 0; i < n; i += 1) {
+    const lb = lowerBB[i];
+    const ub = upperBB[i];
+    const lk = lowerKC[i];
+    const uk = upperKC[i];
+    if (!comm(lb) || !comm(ub) || !comm(lk) || !comm(uk)) continue;
+    const sqzOn = lb > lk && ub < uk;
+    const sqzOff = lb < lk && ub > uk;
+    squeezeCross[i] = 0;
+    // El script pinta el cruce en negro cuando hay compresión; sobre fondo oscuro se
+    // usa blanco translúcido para conservar el contraste y mantener azul/gris para el resto.
+    squeezeColors[i] = sqzOn
+      ? "rgba(241,245,249,0.62)"
+      : sqzOff
+        ? "rgba(148,163,184,0.8)"
+        : "#3B82F6";
+  }
+  if (squeezeColors.some((color) => color != null)) {
+    lines.push(
+      Ls("lpwn-sqz-state", "Estado de compresión", "#3B82F6", squeezeCross, {
+        ...PANE,
+        dots: true,
+        dotRadius: 2,
+        colors: squeezeColors,
+        aux: true,
+      }),
+    );
+  }
+
+  /* ADX con escala: (ADX − nivel) × ni/scale × 2; blanco si sube, gris si baja */
+  if (enabled("showAdx")) {
+    const tr = trSeries(HI, LO, CL);
+    const plusDm = emptySeries(n);
+    const minusDm = emptySeries(n);
+    for (let i = 1; i < n; i += 1) {
+      const up = HI[i] - HI[i - 1];
+      const down = LO[i - 1] - LO[i];
+      plusDm[i] = up > down && up > 0 ? up : 0;
+      minusDm[i] = down > up && down > 0 ? down : 0;
+    }
+    const trSmooth = rmaSeries(tr, adxLen);
+    const diPlus = zip(rmaSeries(plusDm, adxLen), trSmooth, (p, t) => (t > 0 ? (100 * p) / t : 0));
+    const diMinus = zip(rmaSeries(minusDm, adxLen), trSmooth, (m, t) => (t > 0 ? (100 * m) / t : 0));
+    const dx = zip(diPlus, diMinus, (p, m) => (p + m > 0 ? (100 * Math.abs(p - m)) / (p + m) : 0));
+    const adxValue = rmaSeries(dx, adxLen);
+    const adxScaled = emptySeries(n);
+    const adxColors: Array<string | null> = new Array<string | null>(n).fill(null);
+    const diPlusScaled = emptySeries(n);
+    const diMinusScaled = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const value = adxValue[i];
+      const unit = unitAt(i);
+      if (!comm(value) || unit === 0) continue;
+      adxScaled[i] = (value - keyLevel) * unit * 2;
+      const previous = adxValue[i - 1];
+      adxColors[i] = comm(previous) && value <= previous ? "#A09A9A" : "#FFFFFF";
+      const plus = diPlus[i];
+      const minus = diMinus[i];
+      if (comm(plus)) diPlusScaled[i] = (plus - keyLevel) * unit * 2;
+      if (comm(minus)) diMinusScaled[i] = (minus - keyLevel) * unit * 2;
+    }
+    lines.push(
+      Ls("lpwn-adx", "ADX", "#FFFFFF", adxScaled, { ...PANE, width: 2, colors: adxColors, digits: 2 }),
+    );
+    if (enabled("showDi")) {
+      lines.push(
+        Ls("lpwn-di-plus", "+DI", "#22C55E", diPlusScaled, { ...PANE, width: 1, aux: true, digits: 2 }),
+      );
+      lines.push(
+        Ls("lpwn-di-minus", "−DI", "#F87171", diMinusScaled, { ...PANE, width: 1, aux: true, digits: 2 }),
+      );
+    }
+  }
+
+  /* RSI: (RSI + separación) × ni/scale; verde ≤ 30, rojo ≥ 70, magenta en zona media */
+  const rsiScaled = emptySeries(n);
+  if (enabled("showRsi")) {
+    const rsi = rsiSeries(CL, rsiLen);
+    const rsiColors: Array<string | null> = new Array<string | null>(n).fill(null);
+    for (let i = 0; i < n; i += 1) {
+      const value = rsi[i];
+      const unit = unitAt(i);
+      if (!comm(value) || unit === 0) continue;
+      rsiScaled[i] = (value + rsiApart) * unit;
+      rsiColors[i] = value <= 30 ? "#22C55E" : value >= 70 ? "#EF4444" : "#DA00FF";
+    }
+    lines.push(
+      Ls("lpwn-rsi", "RSI", "#DA00FF", rsiScaled, { ...PANE, width: 1, colors: rsiColors, digits: 2 }),
+    );
+    const rsiBand = (level: number): SeriesValues => {
+      const out = emptySeries(n);
+      for (let i = 0; i < n; i += 1) {
+        const unit = unitAt(i);
+        if (unit > 0) out[i] = (level + rsiApart) * unit;
+      }
+      return out;
+    };
+    lines.push(
+      Ls("lpwn-rsi-up", "Banda 70", "rgba(255,255,255,0.34)", rsiBand(70), {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+      Ls("lpwn-rsi-mid", "Banda 50", "rgba(255,255,255,0.16)", rsiBand(50), {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+      Ls("lpwn-rsi-low", "Banda 30", "rgba(255,255,255,0.34)", rsiBand(30), {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+    );
+  } else if (enabled("showRsi2")) {
+    // Con el RSI oculto, el script pinta la divergencia RSI rápida (5) − lenta (14) desplazada 70.
+    const fast = rsiSeries(CL, 5);
+    const slow = rsiSeries(CL, 14);
+    const values = emptySeries(n);
+    const colors: Array<string | null> = new Array<string | null>(n).fill(null);
+    for (let i = 0; i < n; i += 1) {
+      const f = fast[i];
+      const s = slow[i];
+      const unit = unitAt(i);
+      if (!comm(f) || !comm(s) || unit === 0) continue;
+      const divergence = f - s;
+      values[i] = (divergence + 70) * unit;
+      colors[i] = divergence > 0 ? "#00FF00" : "#FF0000";
+    }
+    lines.push(
+      Ls("lpwn-rsi-div", "Diverg. RSI", "#00FF00", values, {
+        ...PANE,
+        width: 1,
+        colors,
+        digits: 2,
+      }),
+    );
+  }
+
+  /* RSI + MFI (Cipher): sma(((close − open) / (high − low)) × 150, 60) − 2.5, como área */
+  if (enabled("showMfi")) {
+    const raw = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const range = HI[i] - LO[i];
+      if (!comm(range) || range === 0) continue;
+      raw[i] = ((CL[i] - OP[i]) / range) * 150;
+    }
+    const avg = smaSeries(raw, 60);
+    const values = emptySeries(n);
+    const colors: Array<string | null> = new Array<string | null>(n).fill(null);
+    for (let i = 0; i < n; i += 1) {
+      const value = avg[i];
+      const unit = unitAt(i);
+      if (!comm(value) || unit === 0) continue;
+      const osc = value - 2.5;
+      values[i] = osc * unit;
+      colors[i] = osc >= 0 ? "#F8FAFC" : "#CBD5E1";
+    }
+    lines.push(
+      Ls("lpwn-mfi", "RSI+MFI", "#F8FAFC", values, {
+        ...PANE,
+        kind: "area",
+        colors,
+        width: 1,
+        fillTop: 0.2,
+        fillBottom: 0.02,
+        digits: 2,
+      }),
+    );
+  }
+
+  /* Cipher (WaveTrend 9, 12, 3): puntos sobre el Squeeze cuando la onda cruza cero */
+  if (enabled("showCipher")) {
+    const esa = emaSeries(HLC3, 9);
+    const dw = emaSeries(zip(HLC3, esa, (a, e) => Math.abs(a - e)), 9);
+    const ci = clean(
+      zip(
+        zip(HLC3, esa, (a, e) => a - e),
+        dw,
+        (num, den) => (den !== 0 ? num / (0.015 * den) : NaN),
+      ),
+    );
+    const tci = emaSeries(ci, 12);
+    const wt2 = smaSeries(tci, 3);
+    const wave = zip(tci, wt2, (a, b) => a - b);
+    const values = emptySeries(n);
+    const colors: Array<string | null> = new Array<string | null>(n).fill(null);
+    for (let i = 1; i < n; i += 1) {
+      const current = wave[i];
+      const previous = wave[i - 1];
+      const base = sz[i];
+      if (!comm(current) || !comm(previous) || !comm(base)) continue;
+      const crossed = (previous <= 0 && current > 0) || (previous >= 0 && current < 0);
+      if (!crossed) continue;
+      values[i] = base;
+      colors[i] = current >= 0 ? "#00FF00" : "#FF0000";
+    }
+    lines.push(
+      Ls("lpwn-cipher", "Cipher", "#00FF00", values, {
+        ...PANE,
+        dots: true,
+        dotRadius: 3.5,
+        colors,
+        aux: true,
+      }),
+    );
+  }
+
+  /* Divergencias de pivotes (izquierda 1, derecha 1, rango 1–60 velas) */
+  if (enabled("showDiv")) {
+    const addDivergences = (key: string, title: string, osc: SeriesValues) => {
+      const values = emptySeries(n);
+      const colors: Array<string | null> = new Array<string | null>(n).fill(null);
+      let prevLowIdx = -1;
+      let prevLowOsc = 0;
+      let prevHighIdx = -1;
+      let prevHighOsc = 0;
+      for (let i = 2; i < n; i += 1) {
+        const c = i - 1;
+        const center = osc[c];
+        const left = osc[c - 1];
+        const right = osc[i];
+        if (!comm(center) || !comm(left) || !comm(right)) continue;
+        if (center < left && center < right) {
+          if (prevLowIdx >= 0) {
+            const gap = c - prevLowIdx - 1;
+            if (gap >= 1 && gap <= 60) {
+              const oscHigher = center > prevLowOsc;
+              const oscLower = center < prevLowOsc;
+              const priceLower = LO[c] < LO[prevLowIdx];
+              const priceHigher = LO[c] > LO[prevLowIdx];
+              if (priceLower && oscHigher) {
+                values[c] = center;
+                colors[c] = "#1BFF00";
+              } else if (priceHigher && oscLower) {
+                values[c] = center;
+                colors[c] = "#A4FF99";
+              }
+            }
+          }
+          prevLowIdx = c;
+          prevLowOsc = center;
+        }
+        if (center > left && center > right) {
+          if (prevHighIdx >= 0) {
+            const gap = c - prevHighIdx - 1;
+            if (gap >= 1 && gap <= 60) {
+              const oscLower = center < prevHighOsc;
+              const oscHigher = center > prevHighOsc;
+              const priceHigher = HI[c] > HI[prevHighIdx];
+              const priceLower = HI[c] < HI[prevHighIdx];
+              if (priceHigher && oscLower) {
+                values[c] = center;
+                colors[c] = "#FF0000";
+              } else if (priceLower && oscHigher) {
+                values[c] = center;
+                colors[c] = "#FF9E9E";
+              }
+            }
+          }
+          prevHighIdx = c;
+          prevHighOsc = center;
+        }
+      }
+      if (colors.some((color) => color != null)) {
+        lines.push(
+          Ls(key, title, "#FFFFFF", values, {
+            ...PANE,
+            dots: true,
+            dotRadius: 3,
+            colors,
+            aux: true,
+          }),
+        );
+      }
+    };
+    addDivergences("lpwn-div-sz", "Divergencias Squeeze", sz);
+    if (enabled("showRsi")) addDivergences("lpwn-div-rsi", "Divergencias RSI", rsiScaled);
+  }
+
+  /* ----- Módulos opcionales (apagados por defecto, como en el script original) ----- */
+
+  if (enabled("showStoch")) {
+    const hh = highestSeries(HI, 14);
+    const ll = lowestSeries(LO, 14);
+    const k = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const top = hh[i];
+      const bot = ll[i];
+      if (!comm(top) || !comm(bot) || top === bot) continue;
+      k[i] = (100 * (CL[i] - bot)) / (top - bot);
+    }
+    const d = smaSeries(k, 3);
+    const kScaled = emptySeries(n);
+    const dScaled = emptySeries(n);
+    const upBand = emptySeries(n);
+    const lowBand = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const unit = unitAt(i);
+      if (unit === 0) continue;
+      const kv = k[i];
+      if (comm(kv)) kScaled[i] = kv * unit;
+      const dv = d[i];
+      if (comm(dv)) dScaled[i] = dv * unit;
+      upBand[i] = 80 * unit;
+      lowBand[i] = 20 * unit;
+    }
+    lines.push(
+      Ls("lpwn-stoch-k", "%K", "#2962FF", kScaled, { ...PANE, width: 1, digits: 2 }),
+      Ls("lpwn-stoch-d", "%D", "#FF6D00", dScaled, { ...PANE, width: 1, digits: 2, showLast: false }),
+      Ls("lpwn-stoch-up", "Banda 80", "rgba(255,255,255,0.28)", upBand, {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+      Ls("lpwn-stoch-low", "Banda 20", "rgba(255,255,255,0.28)", lowBand, {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+    );
+  }
+
+  if (enabled("showAo")) {
+    const ao = zip(smaSeries(HL2, 5), smaSeries(HL2, 34), (a, b) => a - b);
+    const farAO = -30;
+    const values = emptySeries(n);
+    const colors: Array<string | null> = new Array<string | null>(n).fill(null);
+    const baseLine = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const value = ao[i];
+      const unit = unitAt(i);
+      if (!comm(value) || unit === 0) continue;
+      values[i] = value + farAO * unit;
+      baseLine[i] = farAO * unit;
+      const previous = ao[i - 1];
+      if (value >= 0) colors[i] = comm(previous) && previous < value ? "#26A69A" : "#B2DFDB";
+      else colors[i] = comm(previous) && previous < value ? "#FFCDD2" : "#EF5350";
+    }
+    lines.push(
+      Ls("lpwn-ao", "AO", "#26A69A", values, { ...PANE, width: 1, colors, digits: 2 }),
+      Ls("lpwn-ao-band", "Nivel AO", "rgba(255,255,255,0.32)", baseLine, {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+    );
+  }
+
+  if (enabled("showMacd")) {
+    const fast = emaSeries(CL, 12);
+    const slow = emaSeries(CL, 26);
+    const macd1 = zip(fast, slow, (a, b) => a - b);
+    const signal = emaSeries(macd1, 9);
+    const hist = zip(macd1, signal, (a, b) => a - b);
+    const macdF = -30;
+    const macdScale = 2;
+    const values = emptySeries(n);
+    const colors: Array<string | null> = new Array<string | null>(n).fill(null);
+    const baseLine = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const value = hist[i];
+      const unit = unitAt(i);
+      if (!comm(value) || unit === 0) continue;
+      values[i] = value * macdScale + macdF * unit;
+      baseLine[i] = macdF * unit;
+      const previous = hist[i - 1];
+      if (value >= 0) colors[i] = comm(previous) && previous < value ? "#26A69A" : "#B2DFDB";
+      else colors[i] = comm(previous) && previous < value ? "#FFCDD2" : "#EF5350";
+    }
+    lines.push(
+      Ls("lpwn-macd", "MACD histor.", "#26A69A", values, { ...PANE, width: 1, colors, digits: 2 }),
+      Ls("lpwn-macd-band", "Nivel MACD", "rgba(255,255,255,0.32)", baseLine, {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+    );
+    if (enabled("showMacdLines")) {
+      const macdLine = emptySeries(n);
+      const signalLine = emptySeries(n);
+      const lineColors: Array<string | null> = new Array<string | null>(n).fill(null);
+      for (let i = 0; i < n; i += 1) {
+        const unit = unitAt(i);
+        if (unit === 0) continue;
+        const m = macd1[i];
+        const s = signal[i];
+        if (comm(m)) macdLine[i] = m * macdScale + macdF * unit;
+        if (comm(s)) signalLine[i] = s * macdScale + macdF * unit;
+        if (comm(m) && comm(s)) lineColors[i] = m > s ? "#22C55E" : "#EF4444";
+      }
+      lines.push(
+        Ls("lpwn-macd-line", "MACD", "#22C55E", macdLine, {
+          ...PANE,
+          width: 1,
+          colors: lineColors,
+          digits: 2,
+          showLast: false,
+        }),
+        Ls("lpwn-macd-signal", "Señal", "#FB923C", signalLine, {
+          ...PANE,
+          width: 1,
+          digits: 2,
+          showLast: false,
+        }),
+      );
+    }
+  }
+
+  if (enabled("showKoncorde")) {
+    const expLen = 15;
+    const buildPviNvi = (negative: boolean): SeriesValues => {
+      const out = emptySeries(n);
+      let acc = 1000;
+      if (n > 0) out[0] = acc;
+      for (let i = 1; i < n; i += 1) {
+        const c = CL[i];
+        const pc = CL[i - 1];
+        const vol = VOL[i];
+        const pv = VOL[i - 1];
+        if (!comm(c) || !comm(pc) || !comm(vol) || !comm(pv)) {
+          out[i] = acc;
+          continue;
+        }
+        const change = negative ? vol < pv : vol > pv;
+        if (change && pc !== 0) acc *= 1 + (c - pc) / pc;
+        out[i] = acc;
+      }
+      return out;
+    };
+    const oscOf = (series: SeriesValues, len: number): SeriesValues => {
+      const m = emaSeries(series, expLen);
+      const hi = highestSeries(m, len);
+      const lo = lowestSeries(m, len);
+      const out = emptySeries(n);
+      for (let i = 0; i < n; i += 1) {
+        const s = series[i];
+        const mm = m[i];
+        const h = hi[i];
+        const l = lo[i];
+        if (!comm(s) || !comm(mm) || !comm(h) || !comm(l) || h === l) continue;
+        out[i] = ((s - mm) * 100) / (h - l);
+      }
+      return out;
+    };
+    const oscp = oscOf(buildPviNvi(false), 90);
+    const azulRaw = oscOf(buildPviNvi(true), 90);
+    const xmf = emptySeries(n);
+    for (let i = 14; i < n; i += 1) {
+      let positive = 0;
+      let negative = 0;
+      let ok = true;
+      for (let k = i - 13; k <= i; k += 1) {
+        const t = HLC3[k];
+        const tp = HLC3[k - 1];
+        const vol = VOL[k];
+        if (!comm(t) || !comm(tp) || !comm(vol)) {
+          ok = false;
+          break;
+        }
+        const flow = t * vol;
+        if (t > tp) positive += flow;
+        else if (t < tp) negative += flow;
+      }
+      if (!ok) continue;
+      xmf[i] = negative === 0 ? (positive === 0 ? 50 : 100) : 100 - 100 / (1 + positive / negative);
+    }
+    const basisT = smaSeries(OHLC4, 25);
+    const devT = mapS(stdevSeries(OHLC4, 25), (d) => 2 * d);
+    const bollOsc = clean(
+      zip(
+        zip(OHLC4, basisT, (p, b) => p - b),
+        devT,
+        (num, d) => (d !== 0 ? (num / (2 * d)) * 100 : NaN),
+      ),
+    );
+    const xrsi = rsiSeries(OHLC4, 14);
+    const ll21 = lowestSeries(LO, 21);
+    const hh21 = highestSeries(HI, 21);
+    const stocRaw = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const tp = OHLC4[i];
+      const l = ll21[i];
+      const h = hh21[i];
+      if (!comm(tp) || !comm(l) || !comm(h) || h === l) continue;
+      stocRaw[i] = (100 * (tp - l)) / (h - l);
+    }
+    const stoc = smaSeries(stocRaw, 3);
+    const marron = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const a = xrsi[i];
+      const b = xmf[i];
+      const c = bollOsc[i];
+      const d = stoc[i];
+      if (!comm(a) || !comm(b) || !comm(c) || !comm(d)) continue;
+      marron[i] = (a + b + c + d / 3) / 2;
+    }
+    const verde = zip(marron, oscp, (a, b) => a + b);
+    const media = emaSeries(marron, expLen);
+    const scaleK = 8;
+    const fark = -30;
+    const scaleKLine = (series: SeriesValues): SeriesValues => {
+      const out = emptySeries(n);
+      for (let i = 0; i < n; i += 1) {
+        const value = series[i];
+        const unit = unitAt(i);
+        if (!comm(value) || unit === 0) continue;
+        out[i] = (value / scaleK + fark) * unit;
+      }
+      return out;
+    };
+    const baseLine = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const unit = unitAt(i);
+      if (unit > 0) baseLine[i] = fark * unit;
+    }
+    lines.push(
+      Ls("lpwn-k-marron", "Koncorde marrón", "#FFCC99", scaleKLine(marron), {
+        ...PANE,
+        width: 2,
+        digits: 2,
+      }),
+      Ls("lpwn-k-verde", "Koncorde verde", "#66FF66", scaleKLine(verde), {
+        ...PANE,
+        width: 2,
+        digits: 2,
+        showLast: false,
+      }),
+      Ls("lpwn-k-azul", "Koncorde azul", "#38BDF8", scaleKLine(azulRaw), {
+        ...PANE,
+        width: 1,
+        digits: 2,
+        showLast: false,
+      }),
+      Ls("lpwn-k-media", "Koncorde media", "#F87171", scaleKLine(media), {
+        ...PANE,
+        width: 2,
+        digits: 2,
+        showLast: false,
+      }),
+      Ls("lpwn-k-band", "Nivel Koncorde", "rgba(255,255,255,0.32)", baseLine, {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+    );
+    const diamonds = emptySeries(n);
+    const diamondColors: Array<string | null> = new Array<string | null>(n).fill(null);
+    for (let i = 1; i < n; i += 1) {
+      const m0 = marron[i - 1];
+      const m1 = marron[i];
+      const e0 = media[i - 1];
+      const e1 = media[i];
+      const unit = unitAt(i);
+      if (!comm(m0) || !comm(m1) || !comm(e0) || !comm(e1) || unit === 0) continue;
+      if (m0 <= e0 && m1 > e1) {
+        diamonds[i] = 30 * unit;
+        diamondColors[i] = "#A3E635";
+      } else if (m0 >= e0 && m1 < e1) {
+        diamonds[i] = -30 * unit;
+        diamondColors[i] = "#FB7185";
+      }
+    }
+    if (diamondColors.some((color) => color != null)) {
+      lines.push(
+        Ls("lpwn-k-diamonds", "Diamantes Koncorde", "#A3E635", diamonds, {
+          ...PANE,
+          dots: true,
+          dotRadius: 3,
+          colors: diamondColors,
+          aux: true,
+        }),
+      );
+    }
+  }
+
+  if (enabled("showCci")) {
+    const cciLen = 14;
+    const mean = smaSeries(CL, cciLen);
+    const cci = emptySeries(n);
+    for (let i = cciLen - 1; i < n; i += 1) {
+      const current = mean[i];
+      if (current == null) continue;
+      let dev = 0;
+      for (let k = i - cciLen + 1; k <= i; k += 1) dev += Math.abs(CL[k] - current);
+      if (dev === 0) continue;
+      cci[i] = (CL[i] - current) / (0.015 * (dev / cciLen));
+    }
+    const values = emptySeries(n);
+    const upper = emptySeries(n);
+    const lower = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const value = cci[i];
+      const unit = unitAt(i);
+      if (unit === 0) continue;
+      if (comm(value)) values[i] = value * unit * 0.3;
+      upper[i] = 100 * unit * 0.3;
+      lower[i] = -100 * unit * 0.3;
+    }
+    lines.push(
+      Ls("lpwn-cci", "CCI", "#3B82F6", values, { ...PANE, width: 2, digits: 2 }),
+      Ls("lpwn-cci-up", "Banda CCI +100", "rgba(59,130,246,0.5)", upper, {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+      Ls("lpwn-cci-low", "Banda CCI −100", "rgba(59,130,246,0.5)", lower, {
+        ...PANE,
+        width: 1,
+        dashed: true,
+        aux: true,
+      }),
+    );
+  }
+
+  if (enabled("showWhale")) {
+    // xsa(src, len, wei): suma deslizante de len términos y suavizado (src·wei + out·(len−wei))/len.
+    const xsa = (src: SeriesValues, len: number, wei: number): SeriesValues => {
+      const out = emptySeries(n);
+      let sumf = 0;
+      let previous: number | null = null;
+      for (let i = 0; i < n; i += 1) {
+        const cur = src[i] ?? 0;
+        const leaving = i - len >= 0 ? (src[i - len] ?? 0) : 0;
+        sumf = sumf - leaving + cur;
+        const lag = i - len >= 0 ? src[i - len] : null;
+        const ma = lag == null ? null : sumf / len;
+        if (previous == null) {
+          if (ma != null) {
+            previous = ma;
+            out[i] = ma;
+          }
+        } else {
+          previous = (cur * wei + previous * (len - wei)) / len;
+          out[i] = previous;
+        }
+      }
+      return out;
+    };
+    const var2 = emptySeries(n);
+    for (let i = 0; i < n; i += 1) var2[i] = i > 0 ? LO[i - 1] : LO[i];
+    const lowDiff = zip(LO, var2, (l, p) => l - p);
+    const var3 = clean(
+      zip(xsa(mapS(lowDiff, Math.abs), 3, 1), xsa(mapS(lowDiff, (d) => Math.max(d, 0)), 3, 1), (a, b) =>
+        b !== 0 ? (a / b) * 100 : NaN,
+      ),
+    );
+    // iff(close*1.2, var3*10, var3/10): close*1.2 es distinto de cero, así que siempre toma var3*10.
+    const var4 = emaSeries(mapS(var3, (x) => x * 10), 3);
+    const var5 = lowestSeries(LO, 30);
+    const var6 = highestSeries(var4, 30);
+    const var58 = lowestSeries(LO, 58);
+    const raw = emptySeries(n);
+    for (let i = 0; i < n; i += 1) {
+      const v4 = var4[i];
+      const v6 = var6[i];
+      const v5 = var5[i];
+      if (!comm(v4) || !comm(v6) || !comm(v5)) continue;
+      raw[i] = LO[i] <= v5 ? (v4 + v6 * 2) / 2 : 0;
+    }
+    const var8 = emaSeries(raw, 3);
+    const values = emptySeries(n);
+    const colors: Array<string | null> = new Array<string | null>(n).fill(null);
+    for (let i = 0; i < n; i += 1) {
+      const value = var8[i];
+      const unit = unitAt(i);
+      const v7 = comm(var58[i]) && var58[i] !== 0 ? 1 : 0;
+      if (!comm(value) || unit === 0) continue;
+      values[i] = (value / 618) * v7 * unit;
+      colors[i] = "rgba(253,224,71,0.45)";
+    }
+    lines.push(
+      Ls("lpwn-whale", "Ballena", "#FDE047", values, {
+        ...PANE,
+        kind: "histogram",
+        colors,
+        aux: true,
+      }),
+    );
+  }
+
+  return lines;
+}
+
 export function computeIndicator(
   config: IndicatorConfig,
   bars: ChartBar[],
@@ -626,6 +1471,9 @@ export function computeIndicator(
   const PANE = { pane: "pane" as const, format: "plain" as const };
 
   switch (config.kind) {
+    /* ---------- Estrategias ---------- */
+    case "lupown":
+      return lupownLines(config, bars);
     /* ---------- Medias ---------- */
     case "sma": {
       const length = v("length");

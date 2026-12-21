@@ -218,7 +218,7 @@ function Segmented<T extends string>({
           aria-pressed={value === option.value}
           onClick={() => onChange(option.value)}
           className={cn(
-            "h-7 min-w-0 flex-1 truncate rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+            "h-7 min-w-0 flex-1 truncate rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-9",
             value === option.value
               ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
               : "text-muted hover:text-fg",
@@ -664,7 +664,7 @@ function AlertEditorForm({
           }}
           noValidate
         >
-          <div className="max-h-[min(64vh,600px)] space-y-4 overflow-y-auto px-5 py-4">
+          <div className="max-h-[min(64vh,600px)] space-y-4 overflow-y-auto px-5 py-4 max-sm:px-4">
             {errors.form ? (
               <p
                 role="alert"
@@ -708,7 +708,7 @@ function AlertEditorForm({
                       type="button"
                       onClick={useCurrentPrice}
                       disabled={quotePrice == null}
-                      className="rounded text-[10px] normal-case tracking-normal text-muted underline-offset-2 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:opacity-40"
+                      className="rounded px-0.5 py-0.5 text-[10px] normal-case tracking-normal text-muted underline-offset-2 transition-colors hover:text-fg hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:opacity-40 max-lg:px-1.5 max-lg:py-1.5"
                     >
                       Usar precio actual
                     </button>
@@ -1072,7 +1072,7 @@ function AlertEditorForm({
                       }
                       onClick={() => toggleChannel(channel)}
                       className={cn(
-                        "flex items-center gap-2 rounded-[9px] border px-2 py-1.5 text-left text-[11.5px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                        "flex items-center gap-2 rounded-[9px] border px-2 py-1.5 text-left text-[11.5px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:py-2.5",
                         checked
                           ? "border-brand/35 bg-brand/10 text-fg"
                           : "border-line bg-panel-2 text-muted hover:border-line-strong hover:text-fg",
@@ -1105,7 +1105,7 @@ function AlertEditorForm({
             </div>
           </div>
 
-          <DialogFooter className="border-t border-line px-5 pb-4 pt-3">
+          <DialogFooter className="border-t border-line px-5 pb-4 pt-3 max-sm:px-4">
             <Button
               type="button"
               variant="ghost"

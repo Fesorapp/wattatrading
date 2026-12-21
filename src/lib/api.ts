@@ -1,6 +1,15 @@
 import { invoke } from "@tauri-apps/api/core";
 import { demoCall } from "@/lib/demo";
+import type {
+  AccountStatus,
+  AccountUser,
+  AuthOutcome,
+  LinkPollOutcome,
+  LinkStart,
+  SyncRow,
+} from "@/lib/accounts";
 import type { AssetCategory, ExchangeId } from "@/lib/catalog";
+import type { UpdateInstallOutcome, UpdateStatus } from "@/lib/update";
 import type {
   AppInfo,
   AppStateData,
@@ -135,5 +144,41 @@ export const api = {
   },
   saveExport(fileName: string, content: string): Promise<ExportResult> {
     return call<ExportResult>("save_export", { fileName, content });
+  },
+  accountStatus(): Promise<AccountStatus> {
+    return call<AccountStatus>("account_status");
+  },
+  accountSignUp(email: string, password: string, username: string): Promise<AuthOutcome> {
+    return call<AuthOutcome>("account_sign_up", { email, password, username });
+  },
+  accountSignIn(email: string, password: string): Promise<AccountUser> {
+    return call<AccountUser>("account_sign_in", { email, password });
+  },
+  accountSignOut(): Promise<null> {
+    return call<null>("account_sign_out");
+  },
+  accountDeleteCloudData(): Promise<null> {
+    return call<null>("account_delete_cloud_data");
+  },
+  accountLinkStart(): Promise<LinkStart> {
+    return call<LinkStart>("account_link_start");
+  },
+  accountLinkPoll(code: string): Promise<LinkPollOutcome> {
+    return call<LinkPollOutcome>("account_link_poll", { code });
+  },
+  accountLinkApprove(code: string): Promise<null> {
+    return call<null>("account_link_approve", { code });
+  },
+  syncPull(): Promise<SyncRow[]> {
+    return call<SyncRow[]>("sync_pull");
+  },
+  syncPush(rows: SyncRow[]): Promise<null> {
+    return call<null>("sync_push", { rows });
+  },
+  updateCheck(): Promise<UpdateStatus> {
+    return call<UpdateStatus>("update_check");
+  },
+  updateInstall(): Promise<UpdateInstallOutcome> {
+    return call<UpdateInstallOutcome>("update_install");
   },
 };

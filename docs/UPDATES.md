@@ -1,0 +1,134 @@
+# Actualizaciones de WATATRADING
+
+Guía del sistema de actualizaciones de la app de Windows y del APK de Android: qué ve el usuario, cómo se firma y se publica una versión y cómo se comprueba que llega.
+
+## Estado (2026-12-21)
+
+- **Versión 0.3.0:** primera versión con actualizador. La 0.2.0 no lo traía, así que para pasar de la 0.2.0 a la 0.3.0 hay que instalar una vez a mano. A partir de la 0.3.0 las siguientes llegan solas en Windows y con aviso + instalador en Android.
+- **Canal:** GitHub Releases del repositorio `Fesorapp/wattatrading` (público). Cada release `vX.Y.Z` lleva el instalador de Windows (firmado con minisign para el actualizador), el APK de Android y los dos manifiestos (`latest.json` y `latest-android.json`).
+- **Windows:** actualizador oficial de Tauri (`tauri-plugin-updater` 2.14.1) con firma minisign.
+- **Android:** sin Play Store: la app descarga el APK del release, comprueba su SHA-256 y abre el instalador del sistema.
+
+## Qué ve el usuario
+
+### Aviso en la app (igual en Windows y Android)
+
+- Al abrirse (a los 6 s) y cada 6 horas la app consulta si hay versión nueva. No interrumpe: mientras no haya nada, no se ve nada.
+- Si hay versión nueva aparece un **botón cian «Actualizar»** en la barra de título (en el móvil, icono; también está en el menú «Más» como **Actualizar a X.Y.Z**).
+- En **Cuenta y sincronización** (botón de cuenta de la barra de título), el pie muestra la versión instalada (`WATATRADING 0.3.0`), el enlace **Buscar actualizaciones** (responde «Estás al día.» o el error si no hay conexión) y, si existe una nueva, el botón cian **Nueva versión X.Y.Z · Actualizar**.
+- Cualquiera de esos botones abre el diálogo **Actualización disponible**: salto de versión (`0.3.0 → 0.3.1`), las novedades de la versión, **Actualizar ahora** y **Luego**. «Luego» oculta el aviso para esa versión concreta (en `localStorage`, clave `wata.update.dismissed.v1`); cuando salga otra versión, el aviso vuelve.
+
+### Windows
+
+1. **Actualizar ahora** descarga el instalador NSIS de la versión nueva (el mismo `.exe` de la release) con barra de progreso y porcentaje (`Descargando actualización… 3,2 MB de 7,9 MB · 45 %`).
+2. El plugin oficial verifica la firma minisign del `.exe` (el `.sig` que Tauri genera junto al instalador) contra la clave pública del proyecto; si no coincide, no instala.
+3. Ejecuta el instalador NSIS en modo pasivo (`/P`): una ventana pequeña muestra el progreso y la app se cierra.
+4. La app se vuelve a abrir sola ya con la versión nueva (`0.3.1`). Cartera, listas, gráficos e indicadores se conservan: el instalador va por usuario (`%LOCALAPPDATA%\WATATRADING`, sin administrador) y no toca `%APPDATA%\com.wattatrading.desktop`.
+
+### Android
+
+1. **Actualizar ahora** descarga el APK del release con barra de progreso, comprueba el SHA-256 publicado y lo guarda en la caché de la app (`wattatrading-update.apk`).
+2. Abre el instalador del sistema con el APK (vía `FileProvider`). Android pide confirmar **Instalar**; los datos se conservan porque es la misma app firmada con la misma clave.
+3. **Primera vez:** Android exige permitir «Instalar apps desconocidas» para WATATRADING. La app abre la pantalla del ajuste y el diálogo lo explica («Android necesita permiso para instalar apps desconocidas…»). Al volver y pulsar **Ya lo permití: instalar**, no se vuelve a descargar el APK: se reutiliza el de la caché (comprobado por hash).
+4. Si el APK descargado no coincide con el SHA-256 del manifiesto, se borra y se avisa («El archivo descargado no coincide con el publicado. Inténtalo de nuevo.»).
+
+## Cómo funciona por dentro
+
+| Pieza | Dónde | Qué hace |
+| --- | --- | --- |
+| Manifiesto Windows | `latest.json` en cada release | `version`, `notes`, `pub_date` y `platforms.windows-x86_64` con `signature` (contenido del `.exe.sig`) y `url` del instalador `.exe`. Endpoint fijo: `https://github.com/Fesorapp/wattatrading/releases/latest/download/latest.json`. |
+| Manifiesto Android | `latest-android.json` en cada release | `version`, `versionCode`, `url` del APK, `notes`, `pubDate`, `sha256` y `size`. Endpoint fijo: `releases/latest/download/latest-android.json`. |
+| Backend Rust | `src-tauri/src/updates.rs` | Comandos `update_check` y `update_install`. En escritorio usa `tauri-plugin-updater` (`UpdaterExt`: `check`, `download_and_install`, `app.restart()`). En Android descarga con `reqwest` por trozos, calcula SHA-256 con `sha2` y llama al plugin Kotlin. |
+| Configuración | `src-tauri/tauri.conf.json` | `bundle.createUpdaterArtifacts: true` y `plugins.updater` con `pubkey` y `endpoints`; `windows.installMode: "passive"`. |
+| Plugin Kotlin | `src-tauri/gen/android/app/src/main/java/com/wattatrading/desktop/UpdaterPlugin.kt` | Comando `installApk`: si Android 8+ no permite instalar apps desconocidas abre `ACTION_MANAGE_UNKNOWN_APP_SOURCES` y devuelve `permission_required`; si no, abre el instalador con `ACTION_VIEW` + `FileProvider`. |
+| Puente del plugin | `updates::android_installer_plugin()` | Plugin Tauri `wata-updater` que registra `UpdaterPlugin` (`register_android_plugin`) y guarda el `PluginHandle` en el estado. Solo se engancha en Android (`#[cfg(target_os = "android")]`). |
+| Permiso Android | `AndroidManifest.xml` | `android.permission.REQUEST_INSTALL_PACKAGES`. El `FileProvider` (`${applicationId}.fileprovider`) y `res/xml/file_paths.xml` ya existían y cubren `cache-path`. |
+| ProGuard | `app/proguard-rules.pro` | Conserva `UpdaterPlugin` e `InstallApkArgs` (R8 está activo en release y se instancian por nombre/reflexión). |
+| Frontend | `src/lib/update.ts`, `src/lib/useAppUpdate.ts` | Tipos (`UpdateStatus`, `UpdateInstallOutcome`, `UpdateProgress`, `UpdatePhase`), `parseNotes`, `formatBytes`, `progressPercent` y el hook `useAppUpdate` (auto-comprobación a los 6 s y cada 6 h, «Luego» en `localStorage`, escucha de eventos). |
+| Interfaz | `src/components/UpdateDialog.tsx`, `TitleBar.tsx`, `AccountDialog.tsx`, `App.tsx` | Diálogo, botón cian de la barra de título (y entrada del menú «Más» en móvil) y pie de versión en Cuenta y sincronización. |
+| Publicación | `scripts/release.mjs` (`npm run release`) | Compila ambas plataformas, genera los manifiestos, prepara `release-out/` y crea/publica la release en GitHub. |
+
+### Eventos y comandos IPC
+
+| Comando | Argumentos | Devuelve |
+| --- | --- | --- |
+| `update_check` | — | `UpdateStatus { currentVersion, available, latestVersion, notes, pubDate }`. |
+| `update_install` | — | `InstallOutcome { status, message }`: `installing` (escritorio; la app se reinicia), `started` (Android abrió el instalador), `permission_required` (Android pidió el permiso de apps desconocidas). |
+
+Eventos que emite el backend durante `update_install`:
+
+- `update-progress` → `{ downloaded, total }` (`total` puede ser `null` si el servidor no da tamaño).
+- `update-installing` → se emitió cuando la descarga y la verificación terminaron y empieza la instalación.
+
+En el navegador (modo demostración, sin Tauri) `update_check` responde «sin actualizaciones» y `update_install` lanza «Las actualizaciones solo están disponibles en la app instalada.».
+
+## Claves y firma
+
+| Clave | Ubicación | Para qué |
+| --- | --- | --- |
+| Clave privada del actualizador (minisign) | `%USERPROFILE%\.tauri\wattatrading-updater.key` (contraseña en `wattatrading-updater.pass`) | Firmar el instalador NSIS de cada build de Windows (genera el `.exe.sig`). **Fuera de git.** |
+| Clave pública del actualizador | `plugins.updater.pubkey` en `src-tauri/tauri.conf.json` | La app la incrusta y verifica con ella cada actualización antes de instalar. |
+| Keystore de Android | `src-tauri/gen/android/wattatrading-release.jks` + `keystore.properties` (ver [ANDROID.md](ANDROID.md)) | Firmar el APK. **Fuera de git.** Android solo instala encima si la firma es la misma. |
+| Token de GitHub | `GH_TOKEN` / `GITHUB_TOKEN` o el ayudante de credenciales de git | Crear la release y subir los archivos. |
+
+- **Copia de seguridad obligatoria** de `wattatrading-updater.key` y `.pass`: sin la clave privada no se pueden firmar actualizaciones que acepten las instalaciones existentes (habría que publicar con otra clave y pedir reinstalación manual). Si se filtra, cualquiera podría firmar un paquete que la app aceptaría.
+- El `.key.pub` (texto `dW50cnVzdGVk…`) es el mismo valor que `plugins.updater.pubkey`; no es secreto.
+- La clave privada nunca se guarda en el repositorio. `scripts/release.mjs` la busca en `%USERPROFILE%\.tauri\` o en `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
+
+## Publicar una versión
+
+1. **Sube la versión** en los tres sitios (deben coincidir; el script lo comprueba):
+   - `package.json` → `"version"`.
+   - `src-tauri/tauri.conf.json` → `"version"`.
+   - `src-tauri/Cargo.toml` → `version` (y `Cargo.lock` se actualiza al compilar).
+   - El `versionCode` de Android lo calcula Tauri CLI a partir de la versión (`0.3.0` → `3000`, `0.3.1` → `3010`); siempre crece.
+2. **Añade la sección al `CHANGELOG.md`**: `## [X.Y.Z] — fecha` con viñetas `- ` y subtítulos `### `. De ahí salen dos textos:
+   - el cuerpo de la release en GitHub (sección completa);
+   - las notas del diálogo de actualización (los subtítulos y hasta 10 viñetas de primer nivel, recortadas a ~230 caracteres).
+3. **Confirma y sube el código** a `main` (`git push origin main`). Si la etiqueta `vX.Y.Z` no existe, GitHub la crea al publicar la release apuntando a `main`; si prefieres controlarla, créala tú antes (`git tag vX.Y.Z && git push origin vX.Y.Z`).
+4. **Ejecuta `npm run release`**: compila Windows (con firma) y Android, genera `latest.json` y `latest-android.json`, copia los archivos a `release-out/`, crea el borrador de la release, sube los archivos y la publica.
+5. **Comprueba** la página de Releases: deben estar `WATATRADING_X.Y.Z_x64-setup.exe`, `WATATRADING_X.Y.Z_android-arm64.apk`, `latest.json` y `latest-android.json`. Las URLs `releases/latest/download/latest.json` y `latest-android.json` deben devolver el manifiesto nuevo.
+
+### Opciones de `npm run release`
+
+| Opción | Efecto |
+| --- | --- |
+| `--no-build` | No compila; reutiliza los artefactos de `src-tauri/target/release/bundle/nsis/` y del proyecto Android. |
+| `--no-publish` | Hace todo en local y deja `release-out/` listo, sin tocar GitHub. |
+| `--skip-android` | Release solo para Windows (no sube APK ni `latest-android.json`). |
+| `--skip-windows` | Release solo para Android. |
+| `--notes-file ruta.md` | Usa esas notas en lugar de la sección del `CHANGELOG`. |
+
+Si un intento falla después de crear el borrador, volver a ejecutarlo reutiliza ese borrador y reemplaza los archivos con el mismo nombre. Si la etiqueta ya está publicada, el script se niega: hay que subir la versión.
+
+### Compilación manual
+
+El build de Windows necesita la clave de firma en el entorno (si no, `createUpdaterArtifacts` falla):
+
+```powershell
+$env:TAURI_SIGNING_PRIVATE_KEY = Get-Content "$env:USERPROFILE\.tauri\wattatrading-updater.key" -Raw
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = Get-Content "$env:USERPROFILE\.tauri\wattatrading-updater.pass" -Raw
+Remove-Item Env:CI -ErrorAction SilentlyContinue
+npm run app:build
+```
+
+Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.Y.Z_x64-setup.exe` y su firma minisign `WATATRADING_X.Y.Z_x64-setup.exe.sig` (si faltara la clave, el build falla o no aparece el `.sig`). El APK sale de `npx tauri android build --apk --target aarch64 --ci` como siempre (ver [ANDROID.md](ANDROID.md)).
+
+## Probar actualizaciones
+
+- **En la app:** **Cuenta y sincronización → Buscar actualizaciones** comprueba al momento; si hay release nueva, aparece el botón cian **Nueva versión … · Actualizar**. El botón cian de la barra de título sale tras la comprobación automática (6 s desde el arranque).
+- **Sin publicar:** `node scripts/release.mjs --no-publish` deja en `release-out/latest.json` y `release-out/latest-android.json` lo que se subiría; revisa ahí `version`, `url`, tamaño y `sha256`.
+- **Prueba de extremo a extremo en Windows sin tocar a los usuarios:** con una versión `A` ya publicada e instalada (NSIS silencioso: `WATATRADING_A_x64-setup.exe /S`), sube la versión a `B`, publica `vB` y abre la app instalada: en unos segundos aparece el botón **Actualizar**; al pulsarlo se descarga, se instala en pasivo y la app se reabre sola en `B`.
+- **Android en móvil físico:** instala el APK de la versión `A`, publica `B` y abre la app: el aviso aparece; **Actualizar ahora** descarga, pide instalar y conserva los datos. La primera vez pedirá activar «Instalar apps desconocidas».
+
+## Verificación
+
+_(Pendiente de completar con la prueba real de esta sesión.)_
+
+## Límites conocidos
+
+- **SmartScreen:** el instalador `.exe` no tiene certificado de firma de código (Authenticode), así que Windows puede avisar al abrirlo a mano. La firma minisign del actualizador es otra cosa: protege las actualizaciones automáticas, no quita el aviso de SmartScreen en la primera instalación.
+- **Sin Play Store:** Android siempre pide confirmar la instalación del APK; la primera vez también activar «Instalar apps desconocidas».
+- **Repositorio público:** los manifiestos se descargan sin autenticación desde `github.com/.../releases/latest/download/...`. Si el repositorio pasara a privado, este flujo dejaría de funcionar.
+- **Sin retrocesos:** solo se ofrece una versión si es mayor que la instalada (`version_is_newer` en Android; el plugin lo comprueba en escritorio).
+- **`app:dev`:** en desarrollo la comprobación funciona, pero instalar una actualización dentro de `tauri dev` ejecuta el instalador real; para probar el ciclo completo usa la app instalada.

@@ -1,3 +1,4 @@
+mod accounts;
 mod cache;
 mod exchanges;
 mod extras;
@@ -7,6 +8,7 @@ pub mod market;
 pub mod mcp;
 pub mod models;
 mod storage;
+mod updates;
 mod upstream;
 
 use std::sync::Arc;
@@ -135,7 +137,28 @@ fn app_info(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
+        .on_permission_request(|webview, kind| {
+            // Cámara para leer el QR de vinculación: en escritorio se concede solo a
+            // la propia app (scanner del diálogo de cuenta). En Android se devuelve
+            // Default para que wry pida el permiso nativo en tiempo de ejecución.
+            #[cfg(not(target_os = "android"))]
+            {
+                if matches!(kind, tauri::webview::PermissionKind::Camera) {
+                    let own_page = webview
+                        .url()
+                        .map(|url| {
+                            matches!(url.host_str(), Some("tauri.localhost") | Some("localhost"))
+                        })
+                        .unwrap_or(false);
+                    if own_page {
+                        return tauri::webview::PermissionResponse::Allow;
+                    }
+                }
+            }
+            let _ = (webview, kind);
+            tauri::webview::PermissionResponse::Default
+        })
         .setup(|app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
@@ -148,12 +171,17 @@ pub fn run() {
             let storage = storage::Storage::new(data_dir.clone())
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             let market = Arc::new(market::MarketService::new());
+            let accounts = Arc::new(
+                accounts::Accounts::new(data_dir.clone(), accounts::SupabaseConfig::from_env())
+                    .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?,
+            );
             let bridge = bridge::Bridge::start(
                 app.handle().clone(),
                 data_dir,
                 Arc::clone(&market),
             )
             .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
+            app.manage(accounts);
             app.manage(Arc::new(Backend {
                 market,
                 storage,
@@ -180,8 +208,30 @@ pub fn run() {
             extras::fetch_screener,
             extras::fetch_market_movers,
             extras::send_webhook,
-            extras::save_export
-        ])
+            extras::save_export,
+            accounts::account_status,
+            accounts::account_sign_up,
+            accounts::account_sign_in,
+            accounts::account_sign_out,
+            accounts::account_delete_cloud_data,
+            accounts::sync_pull,
+            accounts::sync_push,
+            accounts::account_link_start,
+            accounts::account_link_poll,
+            accounts::account_link_approve,
+            updates::update_check,
+            updates::update_install
+        ]);
+
+    // Actualizador oficial de Tauri (solo escritorio; Android no lo admite).
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+
+    // Puente con el plugin Kotlin que abre el instalador del APK en Android.
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(updates::android_installer_plugin());
+
+    builder
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

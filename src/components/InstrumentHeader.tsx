@@ -168,11 +168,11 @@ export function InstrumentHeader({
       initial={{ opacity: 0, y: 8 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.18, ease: [0.2, 0, 0, 1] }}
-      className="spotlight panel relative shrink-0 overflow-hidden px-4 pb-3 pt-3.5"
+      className="spotlight panel relative shrink-0 overflow-hidden px-4 pb-3 pt-3.5 max-lg:px-3 max-lg:pb-2.5 max-lg:pt-3"
       onMouseMove={handleMove}
     >
-      <div className="relative flex flex-wrap items-start justify-between gap-x-6 gap-y-2.5">
-        <div className="min-w-0">
+      <div className="relative flex flex-wrap items-start justify-between gap-x-6 gap-y-2.5 max-lg:gap-x-0 max-lg:gap-y-2">
+        <div className="min-w-0 max-lg:w-full">
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
             <h1 className="num text-[19px] font-semibold leading-none tracking-[-0.01em] text-fg">
               {displaySymbol}
@@ -185,7 +185,7 @@ export function InstrumentHeader({
             {!tradable ? <Badge variant="warn">Solo seguimiento</Badge> : null}
           </div>
           <div className="mt-2.5 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-            <span className="num text-[30px] font-semibold leading-none tracking-[-0.02em] text-fg">
+            <span className="num text-[30px] font-semibold leading-none tracking-[-0.02em] text-fg max-sm:text-[26px]">
               {formatQuotePrice(symbol, price)}
             </span>
             <span
@@ -215,10 +215,10 @@ export function InstrumentHeader({
           </div>
         </div>
 
-        <div className="ml-auto flex flex-col items-end gap-2">
-          <div className="flex flex-wrap items-center justify-end gap-1.5">
+        <div className="ml-auto flex flex-col items-end gap-2 max-lg:ml-0 max-lg:w-full max-lg:items-stretch max-lg:gap-1.5">
+          <div className="flex flex-wrap items-center justify-end gap-1.5 max-lg:justify-start max-lg:gap-1">
             <div
-              className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5"
+              className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5 max-lg:max-w-full max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:[scrollbar-width:none] max-lg:[&::-webkit-scrollbar]:hidden"
               role="group"
               aria-label="Intervalo de las velas"
             >
@@ -230,7 +230,7 @@ export function InstrumentHeader({
                   aria-pressed={interval === intervalKey}
                   title={INTERVAL_LABELS[interval]}
                   className={cn(
-                    "num h-7 min-w-[26px] rounded-[8px] px-1.5 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "num h-7 min-w-[26px] shrink-0 rounded-[8px] px-1.5 text-[11px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:min-w-[34px]",
                     interval === intervalKey
                       ? "bg-brand/15 text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                       : "text-muted hover:text-fg",
@@ -241,7 +241,7 @@ export function InstrumentHeader({
               ))}
             </div>
             <div
-              className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5"
+              className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5 max-lg:max-w-full max-lg:flex-nowrap max-lg:overflow-x-auto max-lg:[scrollbar-width:none] max-lg:[&::-webkit-scrollbar]:hidden"
               role="group"
               aria-label="Rango temporal"
             >
@@ -252,7 +252,7 @@ export function InstrumentHeader({
                   onClick={() => onRange(r.key)}
                   aria-pressed={r.key === rangeKey}
                   className={cn(
-                    "h-7 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "h-7 shrink-0 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:px-2.5",
                     r.key === rangeKey
                       ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
                       : "text-muted hover:text-fg",
@@ -281,16 +281,18 @@ export function InstrumentHeader({
               size="sm"
               onClick={onExpand}
               title="Abrir visor ampliado con dibujos, indicadores y métricas"
+              className="max-lg:h-8"
             >
               <Maximize2 className="h-3 w-3" />
               Visor
             </Button>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5">
             <Button
               variant="ghost"
               size="icon-sm"
               onClick={onToggleWatchlist}
+              className="max-lg:h-8 max-lg:w-8"
               aria-label={
                 inWatchlist
                   ? `Quitar ${displaySymbol} de la lista`
@@ -310,6 +312,7 @@ export function InstrumentHeader({
               size="sm"
               disabled={!tradable}
               onClick={() => onTrade("buy")}
+              className="max-lg:h-9"
               title={!tradable ? "Los índices son solo de seguimiento" : undefined}
             >
               Comprar
@@ -319,6 +322,7 @@ export function InstrumentHeader({
               size="sm"
               disabled={!tradable}
               onClick={() => onTrade("sell")}
+              className="max-lg:h-9"
               title={!tradable ? "Los índices son solo de seguimiento" : undefined}
             >
               Vender
@@ -329,7 +333,7 @@ export function InstrumentHeader({
 
       <Separator className="my-3" />
 
-      <div className="relative flex flex-wrap items-center gap-x-5 gap-y-1.5">
+      <div className="relative flex flex-wrap items-center gap-x-5 gap-y-1.5 max-lg:gap-x-4 max-lg:gap-y-1">
         <Stat label="Cierre ant.">{formatQuotePrice(symbol, previousClose)}</Stat>
         <Stat label="Rango día">
           {formatQuotePrice(symbol, dayLow)} – {formatQuotePrice(symbol, dayHigh)}

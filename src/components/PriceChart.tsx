@@ -1,5 +1,6 @@
 import * as React from "react";
 import {
+  AreaSeries,
   ColorType,
   CrosshairMode,
   HistogramSeries,
@@ -7,8 +8,10 @@ import {
   LineStyle,
   createChart,
   createSeriesMarkers,
+  type AreaData,
   type HistogramData,
   type IChartApi,
+  type LineData,
   type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
@@ -84,6 +87,10 @@ export interface ChartHoverInfo {
     value: number | null;
     format: "price" | "plain";
     digits?: number;
+    /** Id del indicador o script al que pertenece el valor. */
+    owner: string;
+    /** Clave de la línea dentro de su indicador. */
+    key: string;
   }>;
 }
 
@@ -115,6 +122,20 @@ export interface PriceChartHandle {
   setExternalCrosshair(time: number, price?: number | null): void;
   /** Oculta el crosshair colocado desde fuera sin reenviar el evento. */
   clearExternalCrosshair(): void;
+  /** Termina el borrador actual (p. ej. una polilínea) con los puntos ya colocados. */
+  finishDraft(): void;
+}
+
+/** Posición de un panel de indicador dentro del gráfico, para superponer su leyenda. */
+export interface IndicatorPaneLayout {
+  /** Índice del panel en lightweight-charts (0 es el principal). */
+  paneIndex: number;
+  /** Id del indicador que se dibuja en el panel. */
+  indicatorId: string;
+  /** Distancia en píxeles desde el borde superior del gráfico. */
+  top: number;
+  /** Altura del panel en píxeles. */
+  height: number;
 }
 
 /**
@@ -190,9 +211,11 @@ export interface PriceChartProps {
   onDrawingComplete?: () => void;
   /** Avisa del crosshair movido por el usuario para sincronizarlo con otros paneles. */
   onCrosshairSync?: (point: CrosshairSyncPoint | null) => void;
+  /** Avisa de la posición de los paneles de indicadores para colocar sus leyendas encima. */
+  onPaneLayout?: (layout: IndicatorPaneLayout[]) => void;
 };
 
-type IndicatorSeries = ISeriesApi<"Line"> | ISeriesApi<"Histogram">;
+type IndicatorSeries = ISeriesApi<"Line"> | ISeriesApi<"Histogram"> | ISeriesApi<"Area">;
 
 type MarkerSlot = {
   series: ISeriesApi<SeriesType>;
@@ -276,6 +299,7 @@ export function PriceChart({
   magnet = false,
   onDrawingComplete,
   onCrosshairSync,
+  onPaneLayout,
 }: PriceChartProps) {
   const containerRef = React.useRef<HTMLDivElement>(null);
   const chartRef = React.useRef<IChartApi | null>(null);
@@ -298,6 +322,8 @@ export function PriceChart({
       values: SeriesValues;
       format: "price" | "plain";
       digits?: number;
+      owner: string;
+      key: string;
     }>
   >([]);
   const indicatorSeriesRef = React.useRef<IndicatorSeries[]>([]);
@@ -307,6 +333,7 @@ export function PriceChart({
   const eventsPluginRef = React.useRef<MarkerSlot | null>(null);
   const primitiveRef = React.useRef<DrawingsPrimitive | null>(null);
   const draftRef = React.useRef<DraftState | null>(null);
+  const finishDraftRef = React.useRef<(() => void) | null>(null);
   const themeRef = React.useRef<ChartTheme>(DEFAULT_CHART_THEME);
   const dataRef = React.useRef<ChartResponse>(data);
   dataRef.current = data;
@@ -322,6 +349,11 @@ export function PriceChart({
   onVisibleRangeChangeRef.current = onVisibleRangeChange;
   const onChartHandleRef = React.useRef(onChartHandle);
   onChartHandleRef.current = onChartHandle;
+  const onPaneLayoutRef = React.useRef(onPaneLayout);
+  onPaneLayoutRef.current = onPaneLayout;
+  const paneOwnersRef = React.useRef<Record<number, string>>({});
+  const paneResizeObserverRef = React.useRef<ResizeObserver | null>(null);
+  const paneLayoutRafRef = React.useRef(0);
   const onCrosshairSyncRef = React.useRef(onCrosshairSync);
   React.useEffect(() => {
     onCrosshairSyncRef.current = onCrosshairSync;
@@ -395,6 +427,46 @@ export function PriceChart({
     if (!force && key === lastRangeKeyRef.current) return;
     lastRangeKeyRef.current = key;
     onVisibleRangeChangeRef.current?.(range);
+  };
+
+  /** Mide los paneles de indicadores y avisa al visor para colocar sus leyendas encima. */
+  const emitPaneLayout = (): void => {
+    const callback = onPaneLayoutRef.current;
+    if (!callback) return;
+    const chart = chartRef.current;
+    const container = containerRef.current;
+    if (!chart || !container) {
+      callback([]);
+      return;
+    }
+    const containerRect = container.getBoundingClientRect();
+    const owners = paneOwnersRef.current;
+    const observer = paneResizeObserverRef.current;
+    const layout: IndicatorPaneLayout[] = [];
+    chart.panes().forEach((pane, index) => {
+      if (index === 0) return;
+      const indicatorId = owners[index];
+      if (!indicatorId) return;
+      const element = pane.getHTMLElement();
+      if (!element) return;
+      observer?.observe(element);
+      const rect = element.getBoundingClientRect();
+      layout.push({
+        paneIndex: index,
+        indicatorId,
+        top: Math.round(rect.top - containerRect.top),
+        height: Math.round(rect.height),
+      });
+    });
+    callback(layout);
+  };
+
+  const schedulePaneLayout = (): void => {
+    if (paneLayoutRafRef.current) return;
+    paneLayoutRafRef.current = requestAnimationFrame(() => {
+      paneLayoutRafRef.current = 0;
+      emitPaneLayout();
+    });
   };
 
   const clearExternalCrosshair = (): void => {
@@ -831,12 +903,20 @@ export function PriceChart({
           value: entry.values[index] ?? null,
           format: entry.format,
           digits: entry.digits,
+          owner: entry.owner,
+          key: entry.key,
         })),
       });
     });
 
     chartRef.current = chart;
     volumeRef.current = volumeSeries;
+    const paneObserver =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver(() => schedulePaneLayout());
+    paneResizeObserverRef.current = paneObserver;
+    paneObserver?.observe(container);
 
     const onLogicalRangeChange = (): void => {
       if (visibleRangeRafRef.current) return;
@@ -861,6 +941,7 @@ export function PriceChart({
       setExternalCrosshair: (time: number, price?: number | null) =>
         applyExternalCrosshair(time, price),
       clearExternalCrosshair: () => clearExternalCrosshair(),
+      finishDraft: () => finishDraftRef.current?.(),
     };
     onChartHandleRef.current?.(handle);
 
@@ -901,6 +982,14 @@ export function PriceChart({
       primitiveRef.current = null;
       draftRef.current = null;
       lastRangeKeyRef.current = "";
+      paneObserver?.disconnect();
+      paneResizeObserverRef.current = null;
+      if (paneLayoutRafRef.current) {
+        cancelAnimationFrame(paneLayoutRafRef.current);
+        paneLayoutRafRef.current = 0;
+      }
+      paneOwnersRef.current = {};
+      onPaneLayoutRef.current?.([]);
       chart.remove();
     };
     // El tipo de serie y el tipo de tiempo se fijan al crear el gráfico:
@@ -1079,6 +1168,7 @@ export function PriceChart({
       }
     }
     indicatorSeriesRef.current = [];
+    paneOwnersRef.current = {};
     while (chart.panes().length > 1) {
       chart.removePane(chart.panes().length - 1);
     }
@@ -1086,10 +1176,16 @@ export function PriceChart({
     const theme = themeRef.current;
     strategyMarkersRef.current = [];
     syncMarkers();
-    if (!activeIndicators && !activeScripts) return;
+    if (!activeIndicators && !activeScripts) {
+      schedulePaneLayout();
+      return;
+    }
 
     const bars = barsRef.current;
-    if (bars.length === 0) return;
+    if (bars.length === 0) {
+      schedulePaneLayout();
+      return;
+    }
     const lastClose = bars[bars.length - 1].close;
     const precision = Math.min(6, Math.max(2, priceDigits(data.symbol, lastClose)));
     const priceFormat = {
@@ -1108,9 +1204,11 @@ export function PriceChart({
       values: SeriesValues;
       format: "price" | "plain";
       digits?: number;
+      owner: string;
+      key: string;
     }> = [];
 
-    const addSeriesSpec = (spec: LineSpec, paneIndex: number): void => {
+    const addSeriesSpec = (spec: LineSpec, paneIndex: number, owner: string): void => {
       const format = paneIndex === 0 && spec.format === "price" ? priceFormat : plainFormat;
       if (spec.kind === "histogram") {
         const series = chart.addSeries(
@@ -1133,11 +1231,12 @@ export function PriceChart({
             time: bars[index].time,
             value,
             color:
-              spec.key === "volume"
+              spec.colors?.[index] ??
+              (spec.key === "volume"
                 ? volumeColor
                 : value >= 0
                   ? withAlpha(theme.up, 0.55)
-                  : withAlpha(theme.down, 0.55),
+                  : withAlpha(theme.down, 0.55)),
           });
         });
         series.setData(points);
@@ -1157,23 +1256,75 @@ export function PriceChart({
           });
         }
         indicatorSeriesRef.current.push(series);
+      } else if (spec.kind === "area") {
+        const lineWidth = Math.min(4, Math.max(1, spec.width ?? 1)) as 1 | 2 | 3 | 4;
+        const fillTop = spec.fillTop ?? 0.22;
+        const fillBottom = spec.fillBottom ?? 0.02;
+        const series = chart.addSeries(
+          AreaSeries,
+          {
+            lineColor: spec.color,
+            topColor: withAlpha(spec.color, fillTop),
+            bottomColor: withAlpha(spec.color, fillBottom),
+            lineWidth,
+            priceFormat: format,
+            priceLineVisible: false,
+            lastValueVisible: spec.showLast ?? false,
+            crosshairMarkerVisible: false,
+          },
+          paneIndex,
+        );
+        const points: AreaData<Time>[] = [];
+        spec.values.forEach((value, index) => {
+          if (value == null || !Number.isFinite(value) || !bars[index]) return;
+          const color = spec.colors?.[index] ?? spec.color;
+          points.push({
+            time: bars[index].time,
+            value,
+            lineColor: color,
+            topColor: withAlpha(color, fillTop),
+            bottomColor: withAlpha(color, fillBottom),
+          });
+        });
+        series.setData(points);
+        for (const line of spec.priceLines ?? []) {
+          series.createPriceLine({
+            price: line.price,
+            color: line.color,
+            lineWidth: 1,
+            lineStyle: LineStyle.Dashed,
+            axisLabelVisible: false,
+            title: "",
+          });
+        }
+        indicatorSeriesRef.current.push(series);
       } else {
+        const dots = Boolean(spec.dots);
         const series = chart.addSeries(
           LineSeries,
           {
             color: spec.color,
             lineWidth: Math.min(4, Math.max(1, spec.width ?? 2)) as 1 | 2 | 3 | 4,
+            lineVisible: !dots,
+            pointMarkersVisible: dots,
+            ...(dots ? { pointMarkersRadius: spec.dotRadius ?? 2.5 } : {}),
+            lineStyle: spec.dashed ? LineStyle.Dashed : LineStyle.Solid,
             priceFormat: format,
             priceLineVisible: false,
-            lastValueVisible: true,
+            lastValueVisible: dots ? false : (spec.showLast ?? !spec.aux),
             crosshairMarkerVisible: false,
           },
           paneIndex,
         );
-        const points: Array<{ time: Time; value: number }> = [];
+        const points: LineData<Time>[] = [];
         spec.values.forEach((value, index) => {
           if (value == null || !Number.isFinite(value) || !bars[index]) return;
-          points.push({ time: bars[index].time, value });
+          const pointColor = spec.colors?.[index];
+          points.push(
+            pointColor
+              ? { time: bars[index].time, value, color: pointColor }
+              : { time: bars[index].time, value },
+          );
         });
         series.setData(points);
         for (const line of spec.priceLines ?? []) {
@@ -1188,13 +1339,17 @@ export function PriceChart({
         }
         indicatorSeriesRef.current.push(series);
       }
-      hoverEntries.push({
-        title: spec.title,
-        color: spec.color,
-        values: spec.values,
-        format: spec.format,
-        digits: spec.digits,
-      });
+      if (!spec.aux) {
+        hoverEntries.push({
+          title: spec.title,
+          color: spec.color,
+          values: spec.values,
+          format: spec.format,
+          digits: spec.digits,
+          owner,
+          key: spec.key,
+        });
+      }
     };
 
     let nextPane = 1;
@@ -1205,9 +1360,10 @@ export function PriceChart({
       if (lines[0]?.pane === "pane") {
         while (chart.panes().length <= nextPane) chart.addPane();
         paneIndex = nextPane;
+        paneOwnersRef.current[paneIndex] = config.id;
         nextPane += 1;
       }
-      for (const line of lines) addSeriesSpec(line, paneIndex);
+      for (const line of lines) addSeriesSpec(line, paneIndex, config.id);
       if (paneIndex > 0) chart.panes()[paneIndex]?.setHeight(118);
     }
 
@@ -1238,6 +1394,7 @@ export function PriceChart({
             width: plot.width,
           },
           paneIndex,
+          script.id,
         );
       });
     }
@@ -1277,6 +1434,7 @@ export function PriceChart({
       chart.panes()[index].priceScale("right").applyOptions({ borderColor: theme.line });
     }
     hoverValuesRef.current = hoverEntries;
+    schedulePaneLayout();
   }, [
     activeIndicators,
     activeScripts,
@@ -1307,6 +1465,7 @@ export function PriceChart({
     );
     container.classList.toggle("chart-tool-erase", activeTool === "eraser");
     draftRef.current = null;
+    finishDraftRef.current = null;
     primitiveRef.current?.requestUpdate();
     if (activeTool === "cursor") {
       return () => {
@@ -1357,7 +1516,22 @@ export function PriceChart({
         ? JSON.stringify(x.time) === JSON.stringify(y.time)
         : x.time === y.time);
 
+    const finishActiveDraft = () => {
+      const draft = draftRef.current;
+      if (!draft) return;
+      // El doble toque/clic añade puntos repetidos: se descartan los duplicados del final.
+      const points = [...draft.points];
+      while (points.length > 1 && samePoint(points[points.length - 1], points[points.length - 2])) {
+        points.pop();
+      }
+      if (points.length >= 2) finishDraft(draft.kind, points, draft.color);
+      draftRef.current = null;
+      primitiveRef.current?.requestUpdate();
+    };
+    finishDraftRef.current = finishActiveDraft;
+
     let lastFree: { x: number; y: number } | null = null;
+    let lastTap: { at: number; x: number; y: number } | null = null;
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
@@ -1387,6 +1561,25 @@ export function PriceChart({
         return;
       }
       const existing = draftRef.current;
+      // En táctil no hay dblclick fiable: un segundo toque rápido termina la polilínea.
+      if (event.pointerType !== "mouse") {
+        const now = performance.now();
+        const isDoubleTap =
+          lastTap != null &&
+          now - lastTap.at < 350 &&
+          Math.hypot(hit.x - lastTap.x, hit.y - lastTap.y) < 24;
+        lastTap = { at: now, x: hit.x, y: hit.y };
+        if (
+          isDoubleTap &&
+          count === "many" &&
+          existing &&
+          existing.kind === activeTool &&
+          existing.points.length >= 2
+        ) {
+          finishActiveDraft();
+          return;
+        }
+      }
       if (existing && existing.kind === activeTool) {
         existing.points.push(hit.point);
         existing.cursor = null;
@@ -1413,7 +1606,7 @@ export function PriceChart({
       const hit = toPanePoint(event.clientX, event.clientY, isFreehandKind(activeTool));
       if (!hit) return;
       if (isFreehandKind(activeTool)) {
-        if (event.buttons !== 1) return;
+        if (event.pointerType === "mouse" && event.buttons !== 1) return;
         if (lastFree && Math.hypot(hit.x - lastFree.x, hit.y - lastFree.y) < 3) return;
         lastFree = { x: hit.x, y: hit.y };
         if (draft.points.length < 400) draft.points.push(hit.point);
@@ -1439,14 +1632,7 @@ export function PriceChart({
       if (activeTool === "polyline") {
         event.preventDefault();
         event.stopPropagation();
-        // El doble clic añade puntos repetidos: se descartan los duplicados del final.
-        const points = [...draft.points];
-        while (points.length > 1 && samePoint(points[points.length - 1], points[points.length - 2])) {
-          points.pop();
-        }
-        if (points.length >= 2) finishDraft(activeTool, points, draft.color);
-        draftRef.current = null;
-        primitiveRef.current?.requestUpdate();
+        finishActiveDraft();
       }
     };
 
@@ -1461,6 +1647,7 @@ export function PriceChart({
       window.removeEventListener("pointerup", onPointerUp, true);
       container.classList.remove("chart-tool-draw", "chart-tool-erase");
       draftRef.current = null;
+      finishDraftRef.current = null;
       primitiveRef.current?.requestUpdate();
     };
   }, [activeTool, display.chartType]);
@@ -1589,7 +1776,7 @@ export function PriceChart({
           loading ? "opacity-40" : "opacity-100",
         )}
       >
-        <div ref={containerRef} className="absolute inset-0" />
+        <div ref={containerRef} className="absolute inset-0 touch-none select-none" />
       </div>
 
       {loading ? (

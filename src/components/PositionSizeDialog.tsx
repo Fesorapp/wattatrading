@@ -219,7 +219,7 @@ export function PositionSizeDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-3 px-5 pb-5">
+        <div className="space-y-3 px-5 pb-5 max-sm:px-4">
           <div className="grid grid-cols-2 gap-2.5">
             <label className="block">
               <span className="mb-1 block text-[10px] font-medium uppercase tracking-[0.09em] text-dim">
@@ -253,7 +253,7 @@ export function PositionSizeDialog({
                       onClick={() => switchRiskMode(mode)}
                       aria-pressed={riskMode === mode}
                       className={cn(
-                        "h-[18px] rounded-[5px] px-2 text-[10px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                        "h-[18px] rounded-[5px] px-2 text-[10px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-7 max-lg:px-2.5",
                         riskMode === mode
                           ? "bg-white/[0.09] text-fg"
                           : "text-muted hover:text-fg",
@@ -296,7 +296,7 @@ export function PositionSizeDialog({
                 onClick={() => setSide(value)}
                 aria-pressed={side === value}
                 className={cn(
-                  "h-7 rounded-[8px] text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                  "h-7 rounded-[8px] text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-9",
                   side === value
                     ? value === "long"
                       ? "bg-up/15 text-up"
@@ -451,7 +451,8 @@ export function PositionSizeDialog({
                   : "Sin distancia de stop"}
               </span>
             </div>
-            <table className="w-full text-[11.5px]">
+            <div className="overflow-x-auto">
+            <table className="w-full min-w-[320px] text-[11.5px]">
               <thead>
                 <tr className="text-left text-[10px] uppercase tracking-[0.08em] text-dim">
                   <th className="px-3 py-1.5 font-medium">Contrato</th>
@@ -481,6 +482,7 @@ export function PositionSizeDialog({
                 ))}
               </tbody>
             </table>
+            </div>
           </div>
 
           <p className="flex items-start gap-1.5 text-[10.5px] leading-relaxed text-dim">

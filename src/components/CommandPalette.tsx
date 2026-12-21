@@ -467,7 +467,7 @@ export function CommandPalette({
         aria-label={`Filtrar por ${option.label}`}
         onClick={() => handleExchange(option.id)}
         className={cn(
-          "flex w-full items-start gap-2 rounded-[8px] border px-2 py-1.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+          "flex w-full items-start gap-2 rounded-[8px] border px-2 py-1.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-md:w-auto max-md:shrink-0 max-md:whitespace-nowrap max-md:px-2.5 max-md:py-2",
           active
             ? "border-brand/40 bg-white/[0.06] text-fg"
             : "border-transparent text-muted hover:bg-white/[0.04] hover:text-fg",
@@ -484,7 +484,7 @@ export function CommandPalette({
           <span className="block truncate text-[11.5px] font-medium leading-tight">
             {option.label}
           </span>
-          <span className="mt-0.5 block text-[9.5px] leading-[1.4] text-dim">
+          <span className="mt-0.5 block text-[9.5px] leading-[1.4] text-dim max-md:hidden">
             {option.subtitle}
           </span>
         </span>
@@ -518,7 +518,7 @@ export function CommandPalette({
         <Command
           shouldFilter={false}
           loop
-          className="h-[560px] max-h-[calc(100vh-2rem)] rounded-[14px]"
+          className="h-[560px] max-h-[calc(100vh-2rem)] rounded-[14px] max-md:h-[min(560px,calc(100dvh-3rem))]"
         >
           <CommandInput
             ref={inputRef}
@@ -534,7 +534,7 @@ export function CommandPalette({
           {/* Pestañas de categoría */}
           <div
             onKeyDown={stopCommandKeys}
-            className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-line px-3 py-2"
+            className="flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-line px-3 py-2 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
           >
             {ASSET_CATEGORIES.map((cat) => {
               const active = category === cat.id;
@@ -546,7 +546,7 @@ export function CommandPalette({
                   aria-label={`Categoría: ${cat.label}`}
                   onClick={() => handleCategory(cat.id)}
                   className={cn(
-                    "shrink-0 rounded-full border px-2.5 py-1 text-[11px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "shrink-0 rounded-full border px-2.5 py-1 text-[11px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-md:py-1.5",
                     active
                       ? "border-brand/50 bg-brand/10 text-fg"
                       : "border-line text-muted hover:text-fg",
@@ -568,16 +568,16 @@ export function CommandPalette({
             ) : null}
           </div>
 
-          <div className="grid min-h-0 flex-1 grid-cols-[190px_minmax(0,1fr)]">
+          <div className="grid min-h-0 flex-1 grid-cols-[190px_minmax(0,1fr)] max-md:grid-cols-1 max-md:grid-rows-[auto_minmax(0,1fr)]">
             {/* Columna de exchanges y exploración */}
             <aside
               onKeyDown={stopCommandKeys}
-              className="flex min-h-0 flex-col overflow-y-auto border-r border-line p-2"
+              className="flex min-h-0 flex-col overflow-y-auto border-r border-line p-2 max-md:flex-row max-md:items-center max-md:gap-1 max-md:overflow-x-auto max-md:overflow-y-hidden max-md:border-b max-md:border-r-0 max-md:p-1.5 max-md:[scrollbar-width:none] max-md:[&::-webkit-scrollbar]:hidden"
             >
-              <div className="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-[0.1em] text-dim">
+              <div className="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-[0.1em] text-dim max-md:hidden">
                 Exchanges
               </div>
-              <div className="flex flex-col gap-0.5">
+              <div className="flex flex-col gap-0.5 max-md:flex-row max-md:gap-1">
                 {renderExchangeButton({
                   id: "todos",
                   label: "Todos los exchanges",
@@ -594,10 +594,10 @@ export function CommandPalette({
                 )}
               </div>
 
-              <div className="mt-3 px-2 pb-1 text-[10px] font-medium uppercase tracking-[0.1em] text-dim">
+              <div className="mt-3 px-2 pb-1 text-[10px] font-medium uppercase tracking-[0.1em] text-dim max-md:hidden">
                 Explorar
               </div>
-              <div className="flex flex-col gap-0.5">
+              <div className="flex flex-col gap-0.5 max-md:flex-row max-md:gap-1">
                 <button
                   type="button"
                   aria-pressed={onlyWatchlist}
@@ -608,7 +608,7 @@ export function CommandPalette({
                     focusInput();
                   }}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-[8px] border px-2 py-1.5 text-left text-[11.5px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "flex w-full items-center gap-2 rounded-[8px] border px-2 py-1.5 text-left text-[11.5px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-md:w-auto max-md:shrink-0 max-md:whitespace-nowrap max-md:px-2.5 max-md:py-2",
                     onlyWatchlist
                       ? "border-brand/40 bg-white/[0.06] text-fg"
                       : "border-transparent text-muted hover:bg-white/[0.04] hover:text-fg",
@@ -629,7 +629,7 @@ export function CommandPalette({
                     focusInput();
                   }}
                   className={cn(
-                    "flex w-full items-center gap-2 rounded-[8px] border px-2 py-1.5 text-left text-[11.5px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "flex w-full items-center gap-2 rounded-[8px] border px-2 py-1.5 text-left text-[11.5px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-md:w-auto max-md:shrink-0 max-md:whitespace-nowrap max-md:px-2.5 max-md:py-2",
                     showCommands
                       ? "border-brand/40 bg-white/[0.06] text-fg"
                       : "border-transparent text-muted hover:bg-white/[0.04] hover:text-fg",
@@ -640,7 +640,7 @@ export function CommandPalette({
                 </button>
               </div>
 
-              <div className="mt-auto px-2 pt-3 text-[9.5px] leading-relaxed text-dim">
+              <div className="mt-auto px-2 pt-3 text-[9.5px] leading-relaxed text-dim max-md:hidden">
                 Datos públicos: Yahoo, Binance, Coinbase, Bybit
               </div>
             </aside>
@@ -659,7 +659,7 @@ export function CommandPalette({
                         value={`asset-${item.symbol}`}
                         onSelect={() => run(() => onSelectSymbol(item.symbol))}
                       >
-                        <span className="num w-[96px] shrink-0 truncate text-[12px] font-semibold text-fg">
+                        <span className="num w-[96px] shrink-0 truncate text-[12px] font-semibold text-fg max-md:w-[72px]">
                           {prettySymbol(item.symbol)}
                         </span>
                         <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted">
@@ -672,7 +672,7 @@ export function CommandPalette({
                             </span>
                             <span
                               className={cn(
-                                "num w-[58px] shrink-0 text-right text-[11px]",
+                                "num w-[58px] shrink-0 text-right text-[11px] max-md:w-[50px]",
                                 toneClass(quote.changePercent),
                               )}
                             >
@@ -722,7 +722,7 @@ export function CommandPalette({
                               aria-hidden="true"
                             />
                             <span
-                              className="num w-[92px] shrink-0 truncate text-[12px] font-semibold text-fg"
+                              className="num w-[92px] shrink-0 truncate text-[12px] font-semibold text-fg max-md:w-[68px]"
                               title={result.symbol}
                             >
                               {display}
@@ -730,10 +730,10 @@ export function CommandPalette({
                             <span className="min-w-0 flex-1 truncate text-[11.5px] text-muted">
                               {result.name}
                             </span>
-                            <span className="shrink-0 rounded-full border border-line px-1.5 py-px text-[9.5px] text-muted">
+                            <span className="shrink-0 rounded-full border border-line px-1.5 py-px text-[9.5px] text-muted max-md:hidden">
                               {categoryLabel(cat)}
                             </span>
-                            <span className="max-w-[110px] shrink-0 truncate rounded-full border border-line px-1.5 py-px text-[9.5px] text-dim">
+                            <span className="max-w-[110px] shrink-0 truncate rounded-full border border-line px-1.5 py-px text-[9.5px] text-dim max-md:hidden">
                               {badge}
                             </span>
                             {quote ? (
@@ -743,7 +743,7 @@ export function CommandPalette({
                                 </span>
                                 <span
                                   className={cn(
-                                    "num w-[54px] shrink-0 text-right text-[11px]",
+                                    "num w-[54px] shrink-0 text-right text-[11px] max-md:w-[46px]",
                                     toneClass(quote.changePercent),
                                   )}
                                 >
@@ -798,7 +798,7 @@ export function CommandPalette({
                           {action.label}
                         </span>
                         {action.hint ? (
-                          <span className="max-w-[180px] shrink-0 truncate text-[10.5px] text-dim">
+                          <span className="max-w-[180px] shrink-0 truncate text-[10.5px] text-dim max-md:hidden">
                             {action.hint}
                           </span>
                         ) : null}
@@ -810,7 +810,7 @@ export function CommandPalette({
             </CommandList>
           </div>
 
-          <div className="flex shrink-0 items-center justify-between border-t border-line px-4 py-2 text-[10px] text-dim">
+          <div className="flex shrink-0 items-center justify-between border-t border-line px-4 py-2 text-[10px] text-dim max-md:hidden">
             <div className="flex items-center gap-3">
               <span className="flex items-center gap-1">
                 <span className="kbd">↑</span>

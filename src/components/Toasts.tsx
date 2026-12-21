@@ -44,7 +44,7 @@ export function Toasts({
 }) {
   return (
     <div
-      className="pointer-events-none fixed bottom-4 left-4 z-[90] flex w-[330px] max-w-[calc(100vw-2rem)] flex-col gap-2"
+      className="pointer-events-none fixed bottom-4 left-4 z-[90] flex w-[330px] max-w-[calc(100vw-2rem)] flex-col gap-2 max-lg:bottom-[64px] max-lg:left-3 max-lg:right-3 max-lg:w-auto max-lg:max-w-none"
       role="region"
       aria-label="Notificaciones"
       aria-live="polite"
@@ -81,9 +81,9 @@ export function Toasts({
                 type="button"
                 onClick={() => onDismiss(toast.id)}
                 aria-label="Descartar notificación"
-                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-dim transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-[6px] text-dim transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:w-8"
               >
-                <X className="h-3 w-3" />
+                <X className="h-3 w-3 max-lg:h-3.5 max-lg:w-3.5" />
               </button>
             </motion.div>
           );

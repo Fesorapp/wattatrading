@@ -179,9 +179,9 @@ export function BackupDialog({
         role="dialog"
         aria-modal="true"
         aria-label="Respaldo y datos"
-        className="relative flex w-full max-w-[460px] flex-col overflow-hidden rounded-[14px] border border-line bg-panel shadow-[0_30px_80px_-20px_rgba(0,0,0,0.85)]"
+        className="relative flex max-h-[calc(100dvh-2rem)] w-full max-w-[460px] flex-col overflow-hidden rounded-[14px] border border-line bg-panel shadow-[0_30px_80px_-20px_rgba(0,0,0,0.85)] max-sm:max-h-[calc(100dvh-1.5rem)]"
       >
-        <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
+        <header className="flex shrink-0 items-center gap-2.5 border-b border-line px-4 py-3 max-lg:px-3">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border border-brand/30 bg-brand/10 text-brand">
             <DatabaseBackup className="h-4 w-4" />
           </span>
@@ -195,13 +195,13 @@ export function BackupDialog({
             type="button"
             onClick={() => onOpenChange(false)}
             aria-label="Cerrar"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-9 max-lg:w-9"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
 
-        <div className="flex flex-col gap-3 p-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4 max-lg:p-3">
           <div className="rounded-[10px] border border-line bg-panel-2/60 p-3">
             <p className="text-[10px] uppercase tracking-[0.14em] text-muted">
               Contenido actual
@@ -215,7 +215,13 @@ export function BackupDialog({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={handleExport} disabled={exporting}>
+            <Button
+              variant="outline"
+              size="sm"
+              className="max-lg:h-9 max-sm:w-full"
+              onClick={handleExport}
+              disabled={exporting}
+            >
               <Download className="h-3.5 w-3.5" />
               {exporting ? "Exportando…" : "Exportar respaldo (JSON)"}
             </Button>
@@ -224,6 +230,7 @@ export function BackupDialog({
               size="sm"
               onClick={() => inputRef.current?.click()}
               disabled={reading}
+              className="max-lg:h-9 max-sm:w-full"
             >
               <DatabaseBackup className="h-3.5 w-3.5" />
               {reading ? "Leyendo…" : "Elegir respaldo para importar…"}
@@ -258,16 +265,18 @@ export function BackupDialog({
                   Respaldo listo para importar
                 </p>
                 <p className="text-[11.5px] leading-relaxed text-fg/85">{preview.summary}</p>
-                <div className="flex items-center justify-end gap-2">
+                <div className="flex flex-wrap items-center justify-end gap-2">
                   <Button
                     variant="ghost"
                     size="sm"
+                    className="max-lg:h-9"
                     onClick={() => setPreview(null)}
                   >
                     Cancelar
                   </Button>
                   <Button
                     size="sm"
+                    className="max-lg:h-9"
                     onClick={() => {
                       onImportState(preview.next);
                       pushToast?.("success", "Respaldo importado correctamente.");

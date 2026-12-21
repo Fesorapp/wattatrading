@@ -181,6 +181,7 @@ export interface ChartPref {
 }
 
 export type IndicatorKind =
+  | "lupown"
   | "sma"
   | "ema"
   | "boll"

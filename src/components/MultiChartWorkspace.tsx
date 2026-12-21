@@ -368,7 +368,7 @@ function MultiPane({
               event.currentTarget.blur();
             }
           }}
-          className="h-6 w-[94px] rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide text-fg outline-none transition-colors placeholder:text-muted focus:border-brand/60"
+          className="h-6 w-[94px] rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide text-fg outline-none transition-colors placeholder:text-muted focus:border-brand/60 max-lg:h-8 max-lg:w-[86px]"
           placeholder="SÍMBOLO"
         />
         <select
@@ -378,7 +378,7 @@ function MultiPane({
           onChange={(event) =>
             onIntervalChange(pane.id, event.target.value as IntervalKey)
           }
-          className="h-6 rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[10.5px] text-fg outline-none transition-colors [color-scheme:dark] focus:border-brand/60"
+          className="h-6 rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[10.5px] text-fg outline-none transition-colors [color-scheme:dark] focus:border-brand/60 max-lg:h-8 max-lg:px-2"
         >
           {INTERVAL_BAR.map((item) => (
             <option key={item} value={item}>
@@ -393,7 +393,7 @@ function MultiPane({
           onChange={(event) =>
             onRangeChange(pane.id, event.target.value as RangeKey)
           }
-          className="h-6 rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[10.5px] text-fg outline-none transition-colors [color-scheme:dark] focus:border-brand/60"
+          className="h-6 rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[10.5px] text-fg outline-none transition-colors [color-scheme:dark] focus:border-brand/60 max-lg:h-8 max-lg:px-2"
         >
           {RANGES.map((item) => (
             <option key={item.key} value={item.key}>
@@ -428,13 +428,14 @@ function MultiPane({
             onClick={reload}
             aria-label={`Recargar panel ${index + 1}`}
             title="Recargar"
+            className="max-lg:h-8 max-lg:w-8"
           >
             <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} />
           </Button>
           <Button
             variant="default"
             size="sm"
-            className="h-6 gap-1 px-2 text-[10.5px]"
+            className="h-6 gap-1 px-2 text-[10.5px] max-lg:h-8"
             onClick={() => onOpenSymbol(pane.symbol)}
             title={`Abrir ${pane.symbol} en el gráfico principal`}
           >
@@ -466,7 +467,7 @@ function ToggleChip({
       onClick={onClick}
       title={title}
       className={cn(
-        "inline-flex h-7 items-center gap-1.5 rounded-[8px] border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+        "inline-flex h-7 items-center gap-1.5 rounded-[8px] border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8",
         active
           ? "border-brand/60 bg-brand/10 text-brand"
           : "border-line bg-panel-2 text-muted hover:border-line-strong hover:text-fg",
@@ -940,7 +941,7 @@ export function MultiChartWorkspace({
             </div>
           </div>
 
-          <div className="mx-0.5 h-5 w-px bg-line" aria-hidden="true" />
+          <div className="mx-0.5 h-5 w-px bg-line max-sm:hidden" aria-hidden="true" />
 
           <div
             className="flex items-center gap-1"
@@ -959,7 +960,7 @@ export function MultiChartWorkspace({
                   aria-pressed={active}
                   onClick={() => chooseLayout(option.id)}
                   className={cn(
-                    "inline-flex h-7 w-7 items-center justify-center rounded-[8px] border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "inline-flex h-7 w-7 items-center justify-center rounded-[8px] border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:w-8",
                     active
                       ? "border-brand/60 bg-brand/10 text-brand"
                       : "border-line bg-panel-2 text-muted hover:border-line-strong hover:text-fg",
@@ -971,7 +972,7 @@ export function MultiChartWorkspace({
             })}
           </div>
 
-          <div className="mx-0.5 h-5 w-px bg-line" aria-hidden="true" />
+          <div className="mx-0.5 h-5 w-px bg-line max-sm:hidden" aria-hidden="true" />
 
           <div
             className="flex items-center gap-1"
@@ -1001,7 +1002,7 @@ export function MultiChartWorkspace({
               onClick={toggleMultiTimeframe}
               title="Aplica 1d/1A, 1wk/1A, 60m/5D y 5m/1D a los paneles disponibles con el mismo símbolo"
               className={cn(
-                "inline-flex h-7 items-center gap-1.5 rounded-[8px] border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                "inline-flex h-7 items-center gap-1.5 rounded-[8px] border px-2.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8",
                 multiTimeframe
                   ? "border-brand/60 bg-brand/10 text-brand"
                   : "border-line bg-panel-2 text-muted hover:border-line-strong hover:text-fg",
@@ -1014,7 +1015,7 @@ export function MultiChartWorkspace({
           <Button
             variant="ghost"
             size="sm"
-            className="ml-auto h-7"
+            className="ml-auto h-7 max-lg:h-8"
             onClick={() => onOpenChange(false)}
           >
             <X className="h-3.5 w-3.5" />
@@ -1031,7 +1032,7 @@ export function MultiChartWorkspace({
             aria-label="Diseños guardados"
             disabled={savedLayouts.length === 0}
             onChange={(event) => setSelectedSavedId(event.target.value)}
-            className="h-7 w-[180px] rounded-[8px] border border-line bg-panel-2 px-2 font-mono text-[11px] text-fg outline-none transition-colors [color-scheme:dark] focus:border-brand/60 disabled:opacity-50"
+            className="h-7 w-[180px] rounded-[8px] border border-line bg-panel-2 px-2 font-mono text-[11px] text-fg outline-none transition-colors [color-scheme:dark] focus:border-brand/60 disabled:opacity-50 max-lg:h-8 max-lg:w-[150px]"
           >
             {savedLayouts.length === 0 ? (
               <option value="">Sin diseños guardados</option>
@@ -1047,7 +1048,7 @@ export function MultiChartWorkspace({
           <Button
             variant="secondary"
             size="sm"
-            className="h-7 gap-1 px-2.5 text-[11px]"
+            className="h-7 gap-1 px-2.5 text-[11px] max-lg:h-8"
             disabled={!selectedSaved}
             onClick={() => {
               if (selectedSaved) handleApply(selectedSaved);
@@ -1059,7 +1060,7 @@ export function MultiChartWorkspace({
           <Button
             variant="ghost"
             size="sm"
-            className="h-7 gap-1 px-2.5 text-[11px] text-muted hover:text-[var(--down)]"
+            className="h-7 gap-1 px-2.5 text-[11px] text-muted hover:text-[var(--down)] max-lg:h-8"
             disabled={!selectedSaved}
             onClick={() => {
               if (selectedSaved) handleDelete(selectedSaved);
@@ -1069,7 +1070,7 @@ export function MultiChartWorkspace({
             Eliminar
           </Button>
 
-          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
+          <span className="mx-0.5 h-4 w-px bg-line max-sm:hidden" aria-hidden="true" />
 
           <input
             value={draftName}
@@ -1088,12 +1089,12 @@ export function MultiChartWorkspace({
                 event.currentTarget.blur();
               }
             }}
-            className="h-7 w-[200px] rounded-[8px] border border-line bg-panel-2 px-2 text-[11px] text-fg outline-none transition-colors placeholder:text-muted focus:border-brand/60"
+            className="h-7 w-[200px] rounded-[8px] border border-line bg-panel-2 px-2 text-[11px] text-fg outline-none transition-colors placeholder:text-muted focus:border-brand/60 max-lg:h-8 max-lg:w-[170px]"
           />
           <Button
             variant="primary"
             size="sm"
-            className="h-7 gap-1 px-2.5 text-[11px]"
+            className="h-7 gap-1 px-2.5 text-[11px] max-lg:h-8"
             onClick={handleSave}
           >
             <Save className="h-3 w-3" />
@@ -1121,7 +1122,7 @@ export function MultiChartWorkspace({
 
       <div
         className={cn(
-          "grid min-h-0 flex-1 gap-1.5 overflow-hidden p-1.5",
+          "grid min-h-0 flex-1 gap-1.5 overflow-hidden p-1.5 max-lg:flex max-lg:flex-col max-lg:gap-2 max-lg:overflow-y-auto",
           LAYOUT_GRID[layout],
         )}
       >
@@ -1131,6 +1132,8 @@ export function MultiChartWorkspace({
             className={cn(
               "h-full min-h-0 min-w-0",
               layout === "one_two" && index === 0 && "col-span-2",
+              layout !== "single" &&
+                "max-lg:h-[52vh] max-lg:min-h-[300px] max-lg:shrink-0",
             )}
           >
             <MultiPane

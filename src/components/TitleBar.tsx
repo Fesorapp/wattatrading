@@ -1,17 +1,23 @@
+import * as React from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { Popover as PopoverPrimitive } from "radix-ui";
 import {
   BarChart3,
   Bell,
   Check,
   DatabaseBackup,
+  Download,
   Keyboard,
   LayoutGrid,
   Minus,
+  MoreHorizontal,
   Search,
   Square,
+  UserRound,
   X,
 } from "lucide-react";
 import { AppearanceMenu } from "@/components/AppearanceMenu";
+import type { AccountStatus } from "@/lib/accounts";
 import type { AppearanceSettings } from "@/lib/types";
 import { formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -37,6 +43,10 @@ const LABEL: Record<FeedStatus["tone"], string> = {
   muted: "text-muted",
 };
 
+/** Botón de las acciones secundarias del menú "Más" en móvil. */
+const MORE_ITEM =
+  "flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2.5 text-left text-[12.5px] font-medium text-fg/90 transition-colors duration-150 hover:bg-white/[0.06] active:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20";
+
 export function TitleBar({
   feed,
   savedAt,
@@ -50,6 +60,10 @@ export function TitleBar({
   onOpenResearch,
   onOpenMultiChart,
   onOpenBackup,
+  account,
+  onOpenAccount,
+  updateVersion,
+  onOpenUpdate,
 }: {
   feed: FeedStatus;
   savedAt: number | null;
@@ -63,10 +77,16 @@ export function TitleBar({
   onOpenResearch?: () => void;
   onOpenMultiChart?: () => void;
   onOpenBackup?: () => void;
+  account?: AccountStatus | null;
+  onOpenAccount?: () => void;
+  /** Última versión publicada cuando hay una actualización disponible. */
+  updateVersion?: string | null;
+  onOpenUpdate?: () => void;
 }) {
   const win = desktop ? getCurrentWindow() : null;
   const isMac =
     typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
+  const [moreOpen, setMoreOpen] = React.useState(false);
 
   const minimize = () => {
     if (win) void win.minimize();
@@ -78,6 +98,14 @@ export function TitleBar({
     if (win) void win.close();
   };
 
+  const hasMoreTools = Boolean(
+    onOpenMultiChart ||
+      onOpenResearch ||
+      onOpenBackup ||
+      onOpenShortcuts ||
+      (updateVersion && onOpenUpdate),
+  );
+
   return (
     <header
       data-tauri-drag-region
@@ -85,11 +113,13 @@ export function TitleBar({
     >
       <div
         data-tauri-drag-region
-        className="pointer-events-none flex items-center gap-2"
+        className="pointer-events-none flex min-w-0 items-center gap-2 max-sm:gap-1.5"
       >
-        <WattMark className="h-[25px] w-[25px] rounded-[6px] shadow-[0_0_22px_-3px_rgba(34,211,238,0.65)]" />
-        <span className="brand-wordmark text-[16.5px] leading-none">WATATRADING</span>
-        <span className="ml-1 rounded-[6px] border border-[#22D3EE]/25 bg-[#22D3EE]/[0.06] px-1.5 py-[2px] text-[9px] font-medium uppercase tracking-[0.16em] text-[#8BE9FD]/80">
+        <WattMark className="h-[25px] w-[25px] shrink-0 rounded-[6px] shadow-[0_0_22px_-3px_rgba(34,211,238,0.65)] max-sm:h-[22px] max-sm:w-[22px]" />
+        <span className="brand-wordmark whitespace-nowrap text-[16.5px] leading-none max-sm:text-[13px]">
+          WATATRADING
+        </span>
+        <span className="ml-1 hidden rounded-[6px] border border-[#22D3EE]/25 bg-[#22D3EE]/[0.06] px-1.5 py-[2px] text-[9px] font-medium uppercase tracking-[0.16em] text-[#8BE9FD]/80 sm:inline-block">
           Terminal
         </span>
       </div>
@@ -97,7 +127,7 @@ export function TitleBar({
       <button
         type="button"
         onClick={onOpenPalette}
-        className="group absolute left-1/2 top-1/2 hidden h-[26px] w-[320px] -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-[9px] border border-line bg-white/[0.03] px-2.5 text-[11.5px] text-muted transition-colors duration-150 hover:border-line-strong hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/15 md:flex"
+        className="group absolute left-1/2 top-1/2 hidden h-[26px] w-[320px] -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-[9px] border border-line bg-white/[0.03] px-2.5 text-[11.5px] text-muted transition-colors duration-150 hover:border-line-strong hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/15 lg:flex"
         aria-label="Abrir búsqueda y comandos"
       >
         <Search className="h-3.5 w-3.5 text-dim transition-colors group-hover:text-muted" />
@@ -105,8 +135,18 @@ export function TitleBar({
         <span className="kbd ml-auto">{isMac ? "⌘K" : "Ctrl K"}</span>
       </button>
 
-      <div className="flex h-full items-center">
-        <div className="mr-1.5 flex items-center gap-1">
+      <div className="flex h-full min-w-0 items-center">
+        <div className="mr-1.5 flex items-center gap-1 max-sm:mr-1 max-sm:gap-0.5">
+          {/* En móvil/tablet no hay barra central: búsqueda compacta siempre visible. */}
+          <button
+            type="button"
+            onClick={onOpenPalette}
+            title="Buscar activo o comando"
+            aria-label="Abrir búsqueda y comandos"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 lg:hidden"
+          >
+            <Search className="h-4 w-4" />
+          </button>
           {appearance && onAppearanceChange ? (
             <AppearanceMenu appearance={appearance} onChange={onAppearanceChange} />
           ) : null}
@@ -116,7 +156,7 @@ export function TitleBar({
               onClick={onOpenMultiChart}
               title="Multi-gráfico"
               aria-label="Abrir multi-gráfico"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:inline-flex lg:h-7 lg:w-7"
             >
               <LayoutGrid className="h-3.5 w-3.5" />
             </button>
@@ -127,9 +167,46 @@ export function TitleBar({
               onClick={onOpenResearch}
               title="Centro de análisis: detalles, rendimiento, noticias, opciones, notas…"
               aria-label="Abrir centro de análisis"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:inline-flex lg:h-7 lg:w-7"
             >
               <BarChart3 className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {updateVersion && onOpenUpdate ? (
+            <button
+              type="button"
+              onClick={onOpenUpdate}
+              title={`Nueva versión ${updateVersion} disponible`}
+              aria-label={`Nueva versión ${updateVersion} disponible: actualizar`}
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-[8px] border border-[#22D3EE]/35 bg-[#22D3EE]/10 px-2 text-[10.5px] font-semibold text-[#8BE9FD] transition-colors duration-150 hover:bg-[#22D3EE]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 lg:h-7"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Actualizar</span>
+            </button>
+          ) : null}
+          {onOpenAccount ? (
+            <button
+              type="button"
+              onClick={onOpenAccount}
+              title={
+                account?.signedIn && account.user
+                  ? `Cuenta: ${account.user.username ?? account.user.email}`
+                  : "Cuenta y sincronización"
+              }
+              aria-label={
+                account?.signedIn && account.user
+                  ? `Abrir cuenta de ${account.user.username ?? account.user.email}`
+                  : "Abrir cuenta y sincronización"
+              }
+              className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 lg:h-7 lg:w-7"
+            >
+              <UserRound className="h-3.5 w-3.5" />
+              {account?.signedIn ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-brand shadow-[0_0_6px_rgba(34,197,94,0.9)] lg:right-0.5 lg:top-0.5"
+                />
+              ) : null}
             </button>
           ) : null}
           {onOpenAlerts ? (
@@ -138,11 +215,11 @@ export function TitleBar({
               onClick={onOpenAlerts}
               title={alertCount > 0 ? `${alertCount} alertas activas` : "Alertas"}
               aria-label={alertCount > 0 ? `Abrir alertas, ${alertCount} activas` : "Abrir alertas"}
-              className="relative inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              className="relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 lg:h-7 lg:w-7"
             >
               <Bell className="h-3.5 w-3.5" />
               {alertCount > 0 ? (
-                <span className="num absolute -right-0.5 -top-0.5 min-w-[14px] rounded-full bg-brand/90 px-1 text-[9px] font-semibold leading-[14px] text-[#061016]">
+                <span className="num absolute right-0 top-0 min-w-[14px] rounded-full bg-brand/90 px-1 text-[9px] font-semibold leading-[14px] text-[#061016] lg:-right-0.5 lg:-top-0.5">
                   {alertCount > 99 ? "99+" : alertCount}
                 </span>
               ) : null}
@@ -154,7 +231,7 @@ export function TitleBar({
               onClick={onOpenBackup}
               title="Respaldo y datos"
               aria-label="Abrir respaldo y datos"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:inline-flex lg:h-7 lg:w-7"
             >
               <DatabaseBackup className="h-3.5 w-3.5" />
             </button>
@@ -165,26 +242,119 @@ export function TitleBar({
               onClick={onOpenShortcuts}
               title="Atajos de teclado (?)"
               aria-label="Ver atajos de teclado"
-              className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:inline-flex lg:h-7 lg:w-7"
             >
               <Keyboard className="h-3.5 w-3.5" />
             </button>
           ) : null}
+
+          {/* Teléfono: las acciones secundarias viven en un menú "Más" para que la cabecera respire. */}
+          {hasMoreTools ? (
+            <PopoverPrimitive.Root open={moreOpen} onOpenChange={setMoreOpen}>
+              <PopoverPrimitive.Trigger asChild>
+                <button
+                  type="button"
+                  title="Más herramientas"
+                  aria-label="Más herramientas"
+                  className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:hidden"
+                >
+                  <MoreHorizontal className="h-4 w-4" />
+                </button>
+              </PopoverPrimitive.Trigger>
+              <PopoverPrimitive.Portal>
+                <PopoverPrimitive.Content
+                  side="bottom"
+                  align="end"
+                  sideOffset={8}
+                  collisionPadding={12}
+                  aria-label="Más herramientas"
+                  className="panel z-[70] flex w-[232px] max-w-[calc(100vw-1.5rem)] origin-[var(--radix-popover-content-transform-origin)] flex-col gap-0.5 p-1.5 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:duration-100 data-[state=open]:duration-150"
+                >
+                  {updateVersion && onOpenUpdate ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenUpdate();
+                      }}
+                      className={MORE_ITEM}
+                    >
+                      <Download className="h-4 w-4 shrink-0 text-[#8BE9FD]" />
+                      Actualizar a {updateVersion}
+                    </button>
+                  ) : null}
+                  {onOpenMultiChart ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenMultiChart();
+                      }}
+                      className={MORE_ITEM}
+                    >
+                      <LayoutGrid className="h-4 w-4 shrink-0 text-muted" />
+                      Multi-gráfico
+                    </button>
+                  ) : null}
+                  {onOpenResearch ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenResearch();
+                      }}
+                      className={MORE_ITEM}
+                    >
+                      <BarChart3 className="h-4 w-4 shrink-0 text-muted" />
+                      Centro de análisis
+                    </button>
+                  ) : null}
+                  {onOpenBackup ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenBackup();
+                      }}
+                      className={MORE_ITEM}
+                    >
+                      <DatabaseBackup className="h-4 w-4 shrink-0 text-muted" />
+                      Respaldo y datos
+                    </button>
+                  ) : null}
+                  {onOpenShortcuts ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenShortcuts();
+                      }}
+                      className={MORE_ITEM}
+                    >
+                      <Keyboard className="h-4 w-4 shrink-0 text-muted" />
+                      Atajos de teclado
+                    </button>
+                  ) : null}
+                </PopoverPrimitive.Content>
+              </PopoverPrimitive.Portal>
+            </PopoverPrimitive.Root>
+          ) : null}
         </div>
         <div
-          className="mr-2 flex items-center gap-1.5"
+          className="mr-2 flex items-center gap-1.5 max-sm:mr-1.5"
           title={feed.detail}
         >
           {savedAt ? (
-            <span className="mr-1 hidden items-center gap-1 text-[10px] text-dim sm:inline-flex">
+            <span className="mr-1 hidden items-center gap-1 text-[10px] text-dim lg:inline-flex">
               <Check className="h-3 w-3 text-up/70" />
               <span className="num">{formatTime(savedAt)}</span>
             </span>
           ) : null}
           <span
-            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.03] px-2 py-[3px]"
+            className="inline-flex items-center gap-1.5 rounded-full border border-line bg-white/[0.03] px-2 py-[3px] max-sm:px-1.5 max-sm:py-1"
             role="status"
             aria-live="polite"
+            aria-label={feed.label}
           >
             <span className="relative flex h-1.5 w-1.5">
               {feed.tone === "up" ? (
@@ -205,7 +375,7 @@ export function TitleBar({
             </span>
             <span
               className={cn(
-                "text-[9.5px] font-semibold uppercase tracking-[0.12em]",
+                "text-[9.5px] font-semibold uppercase tracking-[0.12em] max-sm:hidden",
                 LABEL[feed.tone],
               )}
             >
@@ -214,35 +384,34 @@ export function TitleBar({
           </span>
         </div>
 
-        <div className="flex h-full items-stretch">
-          <button
-            type="button"
-            onClick={minimize}
-            aria-label="Minimizar"
-            className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
-            tabIndex={desktop ? 0 : -1}
-          >
-            <Minus className="h-3.5 w-3.5" strokeWidth={1.6} />
-          </button>
-          <button
-            type="button"
-            onClick={toggleMaximize}
-            aria-label="Maximizar o restaurar"
-            className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
-            tabIndex={desktop ? 0 : -1}
-          >
-            <Square className="h-3 w-3" strokeWidth={1.6} />
-          </button>
-          <button
-            type="button"
-            onClick={close}
-            aria-label="Cerrar"
-            className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-[#E81123] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
-            tabIndex={desktop ? 0 : -1}
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={1.6} />
-          </button>
-        </div>
+        {desktop ? (
+          <div className="flex h-full items-stretch">
+            <button
+              type="button"
+              onClick={minimize}
+              aria-label="Minimizar"
+              className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
+            >
+              <Minus className="h-3.5 w-3.5" strokeWidth={1.6} />
+            </button>
+            <button
+              type="button"
+              onClick={toggleMaximize}
+              aria-label="Maximizar o restaurar"
+              className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
+            >
+              <Square className="h-3 w-3" strokeWidth={1.6} />
+            </button>
+            <button
+              type="button"
+              onClick={close}
+              aria-label="Cerrar"
+              className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-[#E81123] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.6} />
+            </button>
+          </div>
+        ) : null}
       </div>
     </header>
   );

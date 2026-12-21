@@ -38,7 +38,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "dialog-content fixed left-1/2 top-1/2 z-50 w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2 -translate-y-1/2 rounded-[14px] border border-line-strong bg-panel shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] outline-none",
+          "dialog-content fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[14px] border border-line-strong bg-panel shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] outline-none max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:w-[calc(100%-1.25rem)]",
           className,
         )}
         {...props}
@@ -46,10 +46,10 @@ function DialogContent({
         {children}
         {showClose && (
           <DialogPrimitive.Close
-            className="absolute right-3 top-3 inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            className="absolute right-3 top-3 inline-flex h-7 w-7 items-center justify-center rounded-lg text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:right-2 max-lg:top-2 max-lg:h-8 max-lg:w-8"
             aria-label="Cerrar"
           >
-            <X className="h-3.5 w-3.5" />
+            <X className="h-3.5 w-3.5 max-lg:h-4 max-lg:w-4" />
           </DialogPrimitive.Close>
         )}
       </DialogPrimitive.Content>
@@ -71,7 +71,7 @@ function DialogFooter({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="dialog-footer"
-      className={cn("flex justify-end gap-2 px-5 pb-4", className)}
+      className={cn("flex flex-wrap justify-end gap-2 px-5 pb-4", className)}
       {...props}
     />
   );

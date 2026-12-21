@@ -25,6 +25,11 @@ pnpm-debug.log*
 !.env.example
 *.local
 
+# Claves de firma Android (fuera de git)
+*.jks
+*.keystore
+keystore.properties
+
 # Editores y sistema
 .vscode/*
 !.vscode/extensions.json
@@ -39,3 +44,6 @@ Thumbs.db
 
 # Metadatos de agentes
 .nyxs/
+
+# Salida del script de publicación (npm run release)
+release-out/

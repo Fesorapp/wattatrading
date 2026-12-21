@@ -214,7 +214,7 @@ function ScopeChip({
       type="button"
       aria-pressed={active}
       className={cn(
-        "inline-flex h-7 items-center rounded-[8px] px-2.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-45",
+        "inline-flex h-7 items-center rounded-[8px] px-2.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-45 max-lg:h-8",
         active ? "bg-white/[0.08] text-fg" : "text-muted hover:text-fg",
         className,
       )}
@@ -609,18 +609,18 @@ function ExplorerBody({
 
   return (
     <TooltipProvider delayDuration={200}>
-      <DialogHeader className="shrink-0 border-b border-line px-5 pb-3 pt-4 pr-12">
+      <DialogHeader className="shrink-0 border-b border-line px-5 pb-3 pt-4 pr-12 max-sm:pl-4">
         <DialogTitle>Explorador de datos · {symbol}</DialogTitle>
         <DialogDescription>{subtitleParts.join(" · ")}</DialogDescription>
       </DialogHeader>
-      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 max-sm:px-4">
         <Tabs
           value={tab}
           onValueChange={(value) => setTab(value === "local" ? "local" : "chart")}
         >
           <TabsList aria-label="Secciones del explorador de datos">
-            <TabsTrigger value="chart">Del gráfico</TabsTrigger>
-            <TabsTrigger value="local">CSV local</TabsTrigger>
+            <TabsTrigger value="chart" className="max-lg:h-9">Del gráfico</TabsTrigger>
+            <TabsTrigger value="local" className="max-lg:h-9">CSV local</TabsTrigger>
           </TabsList>
 
           <TabsContent value="chart" className="mt-4 space-y-3">

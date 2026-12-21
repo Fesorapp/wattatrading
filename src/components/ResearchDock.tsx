@@ -188,16 +188,16 @@ export function ResearchDock({
             onClick={() => onOpenChange(false)}
             aria-label="Cerrar"
             title="Cerrar (Esc)"
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-9 max-lg:w-9"
           >
             <X className="h-4 w-4" />
           </button>
         </header>
 
-        <div className="flex min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
           <nav
             aria-label="Secciones de análisis"
-            className="flex w-[86px] shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-line bg-panel-2/40 p-1.5"
+            className="flex w-full shrink-0 flex-row gap-0.5 overflow-x-auto border-b border-line bg-panel-2/40 p-1.5 max-lg:[scrollbar-width:none] max-lg:[&::-webkit-scrollbar]:hidden lg:w-[86px] lg:flex-col lg:overflow-x-hidden lg:overflow-y-auto lg:border-b-0 lg:border-r"
           >
             {TABS.map((item) => {
               const Icon = item.icon;
@@ -209,7 +209,7 @@ export function ResearchDock({
                   onClick={() => setTab(item.id)}
                   aria-current={active ? "page" : undefined}
                   className={cn(
-                    "flex flex-col items-center gap-1 rounded-[9px] px-1 py-2 text-[9.5px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                    "flex shrink-0 flex-row items-center gap-1.5 rounded-[9px] px-2.5 py-2 text-[10.5px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 lg:w-full lg:flex-col lg:gap-1 lg:px-1 lg:py-2 lg:text-[9.5px]",
                     active
                       ? "bg-brand/12 text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.05)]"
                       : "text-muted hover:bg-white/[0.05] hover:text-fg",

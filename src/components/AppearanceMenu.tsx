@@ -58,7 +58,7 @@ export function AppearanceMenu({
           type="button"
           aria-label="Tema y apariencia"
           title="Tema y apariencia"
-          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/15"
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] border border-line bg-white/[0.03] text-muted transition-colors duration-150 hover:border-line-strong hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/15 lg:h-7 lg:w-7"
         >
           <Palette className="h-3.5 w-3.5" />
         </button>
@@ -72,7 +72,7 @@ export function AppearanceMenu({
           sideOffset={8}
           collisionPadding={12}
           aria-label="Tema y apariencia"
-          className="panel z-[70] flex max-h-[min(86vh,680px)] w-[332px] origin-[var(--radix-popover-content-transform-origin)] flex-col overflow-hidden outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:duration-100 data-[state=open]:duration-150"
+          className="panel z-[70] flex max-h-[min(86vh,680px)] w-[332px] max-w-[calc(100vw-1.5rem)] origin-[var(--radix-popover-content-transform-origin)] flex-col overflow-hidden outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:duration-100 data-[state=open]:duration-150"
         >
           <div className="flex items-start gap-2.5 border-b border-line px-3.5 py-3">
             <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border border-line bg-white/[0.03] text-brand">

@@ -75,7 +75,7 @@ function KpiCard({
             <button
               type="button"
               aria-label={`Información sobre ${title}`}
-              className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-dim/80 transition-colors hover:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              className="relative inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full text-dim/80 transition-colors hover:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:after:absolute max-lg:after:-inset-2.5 max-lg:after:content-['']"
             >
               <Info className="h-3 w-3" />
             </button>
@@ -134,7 +134,7 @@ export function KpiCards({
   const exposure = Math.min(100, Math.max(0, metrics.exposurePercent));
 
   return (
-    <div className="grid shrink-0 grid-cols-2 gap-3 xl:grid-cols-4">
+    <div className="grid shrink-0 grid-cols-2 gap-3 max-sm:gap-2 xl:grid-cols-4">
       <KpiCard
         title="Patrimonio"
         info="Patrimonio total: efectivo disponible más el valor de mercado de todas tus posiciones."

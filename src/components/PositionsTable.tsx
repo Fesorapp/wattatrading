@@ -42,7 +42,7 @@ export function PositionsTable({
 }: PositionsTableProps) {
   return (
     <section className="panel shrink-0 overflow-hidden">
-      <div className="flex items-center justify-between gap-3 px-4 pb-1 pt-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 pb-1 pt-3 max-lg:px-3">
         <div className="flex items-center gap-2">
           <h2 className="text-[10.5px] font-semibold uppercase tracking-[0.11em] text-muted">
             Posiciones
@@ -50,7 +50,7 @@ export function PositionsTable({
           <Badge variant="neutral">{positions.length}</Badge>
         </div>
         {positions.length > 0 ? (
-          <div className="flex items-center gap-4 text-[10.5px] text-dim">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[10.5px] text-dim">
             <span>
               Valor{" "}
               <span className="num text-fg/85">
@@ -68,7 +68,7 @@ export function PositionsTable({
       </div>
 
       {positions.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-1.5 px-6 py-9 text-center">
+        <div className="flex flex-col items-center justify-center gap-1.5 px-6 py-9 text-center max-lg:px-4">
           <span className="flex h-9 w-9 items-center justify-center rounded-full border border-line bg-white/[0.03]">
             <Briefcase className="h-4 w-4 text-dim" />
           </span>
@@ -181,7 +181,7 @@ export function PositionsTable({
                           onTrade(position.symbol, "sell");
                         }}
                         aria-label={`Vender ${position.symbol}`}
-                        className="inline-flex h-6 items-center rounded-[7px] border border-line bg-white/[0.03] px-2 text-[10.5px] font-medium text-muted opacity-0 transition-[opacity,color,border-color] duration-150 hover:border-down/40 hover:text-down focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover:opacity-100"
+                        className="inline-flex h-6 items-center rounded-[7px] border border-line bg-white/[0.03] px-2 text-[10.5px] font-medium text-muted opacity-0 transition-[opacity,color,border-color] duration-150 hover:border-down/40 hover:text-down focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover:opacity-100 max-lg:h-8 max-lg:px-2.5 max-lg:opacity-100"
                       >
                         Vender
                       </button>
