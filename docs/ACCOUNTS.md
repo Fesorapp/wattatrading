@@ -538,8 +538,9 @@ Rust devuelve siempre un string en español listo para mostrar; nunca el texto c
 | Username inválido | El nombre de usuario debe tener entre 3 y 24 caracteres y solo puede usar letras, números, puntos, guiones y guiones bajos. |
 | Código de vinculación mal formado (validación de cliente) | El código no es válido. Revísalo e inténtalo de nuevo. |
 | Código de vinculación inexistente, caducado o ya usado (`approve`/`poll` responden `expired`) | El código ha caducado o ya se usó. Genera uno nuevo en el otro dispositivo. |
-| Código de recuperación mal formado (validación de cliente: 6 dígitos) o incorrecto/caducado (`verify` recovery 400/401/403) | El código no es válido o ha caducado. Pide uno nuevo. |
+| Código de recuperación mal formado (validación de cliente: 6 a 10 dígitos) o incorrecto/caducado (`verify` recovery 400/401/403) | El código no es válido o ha caducado. Pide uno nuevo. |
 | Límite de envío de correos (`over_email_send_rate_limit`, `over_request_rate_limit`, 429) | Demasiados intentos seguidos. Espera unos minutos y vuelve a probar. |
+| Contraseña nueva igual a la actual (`same_password`, 422) | La contraseña nueva no puede ser igual a la actual. Escribe una diferente. |
 | Cualquier otro error (incluidos 5xx) | No se pudo completar la operación con la cuenta. Inténtalo de nuevo. |
 
 ### Validaciones de cliente antes de llamar

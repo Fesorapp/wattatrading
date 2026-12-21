@@ -7,7 +7,7 @@
 
 Terminal de trading para Windows y Android: gráfico de velas con visor de análisis estilo TradingView, centro de análisis, alertas, cartera de práctica y cartera contable, lista de seguimiento con cribador, órdenes a mercado y límite, multi-gráfico y cuenta con sincronización en la nube. Nativa con **Tauri 2** (WebView2 en Windows, WebView de Android) y backend de datos en **Rust**, sin Electron ni servidor propio.
 
-> **Estado:** `v0.3.4` — funcional y empaquetada (instalador NSIS para Windows 64 bits y APK firmado para Android arm64), con cuentas, vinculación por QR y actualizaciones automáticas en ambas plataformas. En desarrollo activo: ver [CHANGELOG.md](CHANGELOG.md) y [ROADMAP.md](ROADMAP.md).
+> **Estado:** `v0.3.5` — funcional y empaquetada (instalador NSIS para Windows 64 bits y APK firmado para Android arm64), con cuentas, vinculación por QR y actualizaciones automáticas en ambas plataformas. En desarrollo activo: ver [CHANGELOG.md](CHANGELOG.md) y [ROADMAP.md](ROADMAP.md).
 
 ## Capturas
 

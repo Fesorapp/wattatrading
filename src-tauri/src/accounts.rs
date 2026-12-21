@@ -29,6 +29,7 @@ pub const ERR_LINK_INVALID: &str = "El código no es válido. Revísalo e intén
 pub const ERR_LINK_EXPIRED: &str = "El código ha caducado o ya se usó. Genera uno nuevo en el otro dispositivo.";
 pub const ERR_RESET_CODE_INVALID: &str = "El código no es válido o ha caducado. Pide uno nuevo.";
 pub const ERR_RATE_LIMIT: &str = "Demasiados intentos seguidos. Espera unos minutos y vuelve a probar.";
+pub const ERR_PASSWORD_SAME: &str = "La contraseña nueva no puede ser igual a la actual. Escribe una diferente.";
 const ERR_INVALID_SYNC: &str = "Los datos de sincronización no son válidos.";
 
 const LINK_PATH: &str = "/functions/v1/device-link";
@@ -421,6 +422,9 @@ fn map_error(body: &str, profile_context: bool) -> String {
         || has("password is too short")
     {
         return ERR_WEAK_PASSWORD.into();
+    }
+    if has("same_password") || has("should be different from the old password") {
+        return ERR_PASSWORD_SAME.into();
     }
     if has("email_address_invalid")
         || has("unable to validate email")
@@ -1305,6 +1309,10 @@ mod tests {
         assert_eq!(
             map_error(r#"{"code":422,"error_code":"weak_password","msg":"Password should be at least 6 characters"}"#, false),
             ERR_WEAK_PASSWORD
+        );
+        assert_eq!(
+            map_error(r#"{"code":422,"error_code":"same_password","msg":"New password should be different from the old password."}"#, false),
+            ERR_PASSWORD_SAME
         );
         assert_eq!(
             map_error(r#"{"error_code":"email_address_invalid","msg":"Email address is invalid"}"#, false),

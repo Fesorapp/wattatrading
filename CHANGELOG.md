@@ -4,7 +4,7 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
-## [Unreleased]
+## [0.3.5] — 2026-12-21
 
 ### Configurado — Recuperación real por Gmail (2026-12-21)
 
@@ -23,7 +23,11 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 - **«Cambiar contraseña»** desde la cuenta abierta (`PasswordChange.tsx`, `account_change_password`): sirve para quien entró por QR y no recuerda la clave anterior; no pide la actual porque la sesión ya está verificada.
 - **Configuración:** la recuperación por correo necesita SMTP propio y la plantilla «Reset Password» con `{{ .Token }}`; con Gmail es gratis (contraseña de aplicación) y los pasos exactos están en `docs/ACCOUNTS.md` (sección 2, paso 7).
 - **Rust:** `normalize_reset_code` (6 a 10 dígitos), `request_password_reset`, `reset_password`, `change_password`, comandos registrados en `lib.rs`, mapeo de `over_email_send_rate_limit`/429 a «Demasiados intentos seguidos…» y dos pruebas nuevas (60 en verde).
-- **Verificado (2026-12-21):** typecheck y oxlint sin errores; 60 pruebas Rust en verde; comprobado en la app real por CDP: PC logueado → «Mostrar QR para entrar en el móvil» (QR nítido, código, cuenta atrás 2:00 y «Generar otro QR» que da un código nuevo) y canje real contra la Edge Function (`status: session` con la cuenta real); login sin sesión en vista móvil 390×844 con «Escanear QR del PC», «Mostrar QR desde este dispositivo» y «¿Olvidaste tu contraseña?»; recuperación con un correo inexistente (aviso de envío, paso 2 con código y contraseña nueva) y con código falso contra Supabase real («El código no es válido o ha caducado. Pide uno nuevo.»); canje desde el móvil escribiendo el código del PC → sesión iniciada como fesor y sincronizado. **Pendiente de configuración:** SMTP de Gmail y plantilla «Reset Password» con `{{ .Token }}` en Supabase para que llegue el código real (pasos en `docs/ACCOUNTS.md`, sección 2, paso 7).
+- **Verificado (2026-12-21):** typecheck y oxlint sin errores; 60 pruebas Rust en verde; comprobado en la app real por CDP: PC logueado → «Mostrar QR para entrar en el móvil» (QR nítido, código, cuenta atrás 2:00 y «Generar otro QR» que da un código nuevo) y canje real contra la Edge Function (`status: session` con la cuenta real); login sin sesión en vista móvil 390×844 con «Escanear QR del PC», «Mostrar QR desde este dispositivo» y «¿Olvidaste tu contraseña?»; recuperación con un correo inexistente (aviso de envío, paso 2 con código y contraseña nueva) y con código falso contra Supabase real («El código no es válido o ha caducado. Pide uno nuevo.»); canje desde el móvil escribiendo el código del PC → sesión iniciada como fesor y sincronizado. Configurado en Supabase (2026-12-21): SMTP de Gmail y plantilla «Reset Password» con `{{ .Token }}`; el código real (8 dígitos) llega a `iasor76@gmail.com` sin rebote.
+
+### Corregido — Mensaje claro si la contraseña nueva es igual a la actual (2026-12-21)
+
+- Al recuperar la contraseña, si la nueva coincide con la que ya tenía, Supabase responde 422 `same_password` («New password should be different from the old password») y la app mostraba el error genérico. Ahora `map_error` lo traduce a «La contraseña nueva no puede ser igual a la actual. Escribe una diferente.» (`ERR_PASSWORD_SAME`), con prueba nueva. Reproducido con una cuenta desechable contra el Supabase real: `verify` 200 → `PUT /auth/v1/user` 200 con contraseña distinta y 422 `same_password` con la misma.
 
 ## [0.3.4] — 2026-12-21
 
