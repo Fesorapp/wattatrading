@@ -203,6 +203,7 @@ pub fn run() {
             extras::fetch_fundamentals,
             extras::fetch_financials,
             extras::fetch_news,
+            extras::fetch_market_news,
             extras::fetch_calendar,
             extras::fetch_options,
             extras::fetch_screener,

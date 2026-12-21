@@ -404,6 +404,23 @@ pub struct NewsItem {
     pub thumbnail: Option<String>,
 }
 
+/// Noticia de mercado de un feed RSS externo (CoinDesk, Investing.com, FXStreet).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketNewsItem {
+    pub id: String,
+    /// Identificador de la fuente: "coindesk", "investing" o "fxstreet".
+    pub source: String,
+    pub title: String,
+    pub link: String,
+    /// Instante en ms.
+    pub published_at: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CalendarEvent {

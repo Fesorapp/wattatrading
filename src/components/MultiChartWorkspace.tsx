@@ -1,7 +1,9 @@
 import * as React from "react";
+import { Popover as PopoverPrimitive } from "radix-ui";
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
   Columns2,
   Grid2X2,
   Layers,
@@ -10,7 +12,9 @@ import {
   RefreshCw,
   Rows2,
   Save,
+  Search,
   Square,
+  Star,
   Trash2,
   X,
 } from "lucide-react";
@@ -21,7 +25,12 @@ import {
 } from "@/components/PriceChart";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
-import { formatQuotePrice } from "@/lib/format";
+import { exchangeLabelForSymbol, filterPopular, prettySymbol } from "@/lib/catalog";
+import {
+  formatQuotePrice,
+  formatSignedPercent,
+  toneClass,
+} from "@/lib/format";
 import {
   INTERVAL_BAR,
   INTERVAL_SHORT_LABELS,
@@ -37,7 +46,9 @@ import type {
   PaneLayoutId,
   Quote,
   RangeKey,
+  SearchResult,
   Settings,
+  WatchItem,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -181,7 +192,11 @@ interface MultiPaneProps {
   settings: Settings;
   appearanceKey?: string;
   quote?: Quote;
-  symbolListId: string;
+  quotes: Record<string, Quote>;
+  watchlist: WatchItem[];
+  paneCount: number;
+  syncAll: boolean;
+  onToggleSyncAll: () => void;
   onSymbolChange: (id: string, symbol: string) => void;
   onIntervalChange: (id: string, interval: IntervalKey) => void;
   onRangeChange: (id: string, range: RangeKey) => void;
@@ -196,7 +211,11 @@ function MultiPane({
   settings,
   appearanceKey,
   quote,
-  symbolListId,
+  quotes,
+  watchlist,
+  paneCount,
+  syncAll,
+  onToggleSyncAll,
   onSymbolChange,
   onIntervalChange,
   onRangeChange,
@@ -208,15 +227,10 @@ function MultiPane({
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [nonce, setNonce] = React.useState(0);
-  const [draftSymbol, setDraftSymbol] = React.useState(pane.symbol);
   const previousSymbolRef = React.useRef(pane.symbol);
 
   const extendedHours = settings.chartDisplay.extendedHours;
   const fetchKey = `${pane.symbol}|${pane.range}|${pane.interval}|${extendedHours}|${nonce}`;
-
-  React.useEffect(() => {
-    setDraftSymbol(pane.symbol);
-  }, [pane.symbol]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -255,16 +269,6 @@ function MultiPane({
   const reload = React.useCallback(() => {
     setNonce((value) => value + 1);
   }, []);
-
-  const commitSymbol = React.useCallback(() => {
-    const next = draftSymbol.trim().toUpperCase();
-    if (!next) {
-      setDraftSymbol(pane.symbol);
-      return;
-    }
-    if (next !== pane.symbol) onSymbolChange(pane.id, next);
-    setDraftSymbol(next);
-  }, [draftSymbol, pane.id, pane.symbol, onSymbolChange]);
 
   const registerChart = React.useCallback(
     (handle: PriceChartHandle | null) => {
@@ -347,29 +351,15 @@ function MultiPane({
         <span className="flex h-5 min-w-5 items-center justify-center rounded-[6px] border border-line bg-panel px-1 font-mono text-[10px] font-semibold tabular-nums text-muted">
           {String(index + 1).padStart(2, "0")}
         </span>
-        <input
-          value={draftSymbol}
-          list={symbolListId}
-          spellCheck={false}
-          autoComplete="off"
-          aria-label={`Símbolo del panel ${index + 1}`}
-          onChange={(event) =>
-            setDraftSymbol(event.target.value.toUpperCase())
-          }
-          onBlur={commitSymbol}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault();
-              commitSymbol();
-              event.currentTarget.blur();
-            } else if (event.key === "Escape") {
-              event.stopPropagation();
-              setDraftSymbol(pane.symbol);
-              event.currentTarget.blur();
-            }
-          }}
-          className="h-6 w-[94px] rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide text-fg outline-none transition-colors placeholder:text-muted focus:border-brand/60 max-lg:h-8 max-lg:w-[86px]"
-          placeholder="SÍMBOLO"
+        <PaneSymbolPicker
+          symbol={pane.symbol}
+          index={index}
+          watchlist={watchlist}
+          quotes={quotes}
+          paneCount={paneCount}
+          syncAll={syncAll}
+          onToggleSyncAll={onToggleSyncAll}
+          onSelect={(nextSymbol) => onSymbolChange(pane.id, nextSymbol)}
         />
         <select
           value={pane.interval}
@@ -486,6 +476,455 @@ function ToggleChip({
 }
 
 /* ------------------------------------------------------------------ */
+/* Selector de activo por panel                                        */
+/* ------------------------------------------------------------------ */
+
+type PickerTab = "favorites" | "all";
+
+const HIDDEN_EXCHANGE_TAGS = new Set(["Yahoo Finance", "CCC", "CCY"]);
+
+/** Etiqueta del exchange para distinguir variantes del mismo activo. */
+function exchangeTag(result: {
+  symbol: string;
+  exchange?: string | null;
+}): string | null {
+  const raw = result.exchange?.trim();
+  if (raw && !HIDDEN_EXCHANGE_TAGS.has(raw)) return raw;
+  return result.symbol.includes(":") ? exchangeLabelForSymbol(result.symbol) : null;
+}
+
+function PaneSymbolPicker({
+  symbol,
+  index,
+  watchlist,
+  quotes,
+  paneCount,
+  syncAll,
+  onToggleSyncAll,
+  onSelect,
+}: {
+  symbol: string;
+  index: number;
+  watchlist: WatchItem[];
+  quotes: Record<string, Quote>;
+  paneCount: number;
+  syncAll: boolean;
+  onToggleSyncAll: () => void;
+  onSelect: (symbol: string) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const [tab, setTab] = React.useState<PickerTab>("favorites");
+  const [query, setQuery] = React.useState("");
+  const [remote, setRemote] = React.useState<SearchResult[]>([]);
+  const [searching, setSearching] = React.useState(false);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+
+  React.useEffect(() => {
+    if (!open) {
+      setQuery("");
+      setRemote([]);
+      setSearching(false);
+      return;
+    }
+    setTab(watchlist.length > 0 ? "favorites" : "all");
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- solo al abrir el desplegable
+  }, [open]);
+
+  const trimmed = query.trim();
+  const q = trimmed.toLowerCase();
+
+  // Búsqueda en el mercado: popular al instante sin texto, con debounce si se escribe.
+  React.useEffect(() => {
+    if (!open || tab !== "all") return;
+    let cancelled = false;
+    setRemote([]);
+    setSearching(true);
+
+    const load = async () => {
+      try {
+        const results = await api.searchSymbols(trimmed, "todas", "todos");
+        if (!cancelled) setRemote(Array.isArray(results) ? results : []);
+      } catch {
+        if (!cancelled) setRemote([]);
+      } finally {
+        if (!cancelled) setSearching(false);
+      }
+    };
+
+    if (!trimmed) {
+      void load();
+      return () => {
+        cancelled = true;
+      };
+    }
+
+    const timer = window.setTimeout(() => {
+      void load();
+    }, 220);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [open, tab, trimmed]);
+
+  const favorites = React.useMemo(() => {
+    if (!q) return watchlist;
+    return watchlist.filter((item) => {
+      const display = prettySymbol(item.symbol).toLowerCase();
+      return (
+        item.symbol.toLowerCase().includes(q) ||
+        item.name.toLowerCase().includes(q) ||
+        display.includes(q)
+      );
+    });
+  }, [watchlist, q]);
+
+  const favoritesSet = React.useMemo(
+    () => new Set(watchlist.map((item) => item.symbol.toUpperCase())),
+    [watchlist],
+  );
+
+  const allResults = React.useMemo<SearchResult[]>(() => {
+    const local = filterPopular(trimmed, "todas", "todos") ?? [];
+    const merged: SearchResult[] = [];
+    const seen = new Set<string>();
+    for (const item of [...local, ...remote]) {
+      if (!item || !item.symbol) continue;
+      const key = item.symbol.toUpperCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      merged.push(item);
+    }
+    return merged;
+  }, [trimmed, remote]);
+
+  const choose = (next: string) => {
+    const clean = next.trim().toUpperCase();
+    if (!clean) return;
+    setOpen(false);
+    onSelect(clean);
+  };
+
+  const handleEnter = () => {
+    if (tab === "favorites") {
+      const first = favorites[0];
+      if (first) choose(first.symbol);
+      return;
+    }
+    const first = allResults[0];
+    if (first) choose(first.symbol);
+    else if (trimmed) choose(trimmed);
+  };
+
+  return (
+    <PopoverPrimitive.Root open={open} onOpenChange={setOpen}>
+      <PopoverPrimitive.Trigger asChild>
+        <button
+          type="button"
+          title={`Cambiar activo del panel ${index + 1} (ahora ${symbol})`}
+          aria-label={`Elegir activo del panel ${index + 1} (ahora ${prettySymbol(symbol)})`}
+          className={cn(
+            "inline-flex h-6 min-w-[94px] max-w-[136px] items-center justify-between gap-1 rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[11px] font-semibold uppercase tracking-wide text-fg outline-none transition-colors hover:border-line-strong focus-visible:border-brand/60 max-lg:h-8 max-lg:min-w-[96px]",
+            open && "border-brand/60",
+          )}
+        >
+          <span className="truncate">{prettySymbol(symbol)}</span>
+          <ChevronDown
+            className={cn(
+              "h-3 w-3 shrink-0 text-muted transition-transform duration-150",
+              open && "rotate-180",
+            )}
+          />
+        </button>
+      </PopoverPrimitive.Trigger>
+      <PopoverPrimitive.Portal>
+        <PopoverPrimitive.Content
+          side="bottom"
+          align="start"
+          sideOffset={6}
+          collisionPadding={12}
+          aria-label={`Elegir activo del panel ${index + 1}`}
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            inputRef.current?.focus();
+          }}
+          className="panel z-[90] flex w-[320px] max-w-[calc(100vw-1.5rem)] origin-[var(--radix-popover-content-transform-origin)] flex-col overflow-hidden p-0 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:duration-100 data-[state=open]:duration-150"
+        >
+          <div className="flex items-center gap-2 border-b border-line px-2.5 py-2">
+            <Search className="h-3.5 w-3.5 shrink-0 text-dim" />
+            <input
+              ref={inputRef}
+              value={query}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={`Buscar activo para el panel ${index + 1}`}
+              placeholder="Buscar activo o símbolo…"
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  handleEnter();
+                }
+              }}
+              className="min-w-0 flex-1 bg-transparent text-[12px] text-fg outline-none placeholder:text-muted"
+            />
+            {query ? (
+              <button
+                type="button"
+                aria-label="Limpiar búsqueda"
+                onClick={() => {
+                  setQuery("");
+                  inputRef.current?.focus();
+                }}
+                className="rounded-[6px] p-0.5 text-muted transition-colors hover:bg-white/[0.06] hover:text-fg"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            ) : null}
+          </div>
+
+          <div
+            role="tablist"
+            aria-label="Origen de los activos"
+            className="flex items-center gap-1 border-b border-line px-2 py-1.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "favorites"}
+              onClick={() => setTab("favorites")}
+              className={cn(
+                "inline-flex flex-1 items-center justify-center gap-1.5 rounded-[8px] border px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                tab === "favorites"
+                  ? "border-brand/60 bg-brand/10 text-brand"
+                  : "border-transparent text-muted hover:bg-white/[0.05] hover:text-fg",
+              )}
+            >
+              <Star
+                className={cn(
+                  "h-3 w-3 shrink-0",
+                  tab === "favorites" && "fill-current",
+                )}
+              />
+              Favoritos
+              <span className="num text-[10px] opacity-70">{watchlist.length}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={tab === "all"}
+              onClick={() => setTab("all")}
+              className={cn(
+                "inline-flex flex-1 items-center justify-center gap-1.5 rounded-[8px] border px-2 py-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                tab === "all"
+                  ? "border-brand/60 bg-brand/10 text-brand"
+                  : "border-transparent text-muted hover:bg-white/[0.05] hover:text-fg",
+              )}
+            >
+              Todos los activos
+            </button>
+          </div>
+
+          <div
+            className="max-h-[min(56vh,340px)] overflow-y-auto p-1.5"
+            role="listbox"
+            aria-label={
+              tab === "favorites"
+                ? "Activos favoritos"
+                : "Todos los activos"
+            }
+          >
+            {tab === "favorites" ? (
+              favorites.length > 0 ? (
+                favorites.map((item) => {
+                  const quote = quotes[item.symbol];
+                  const active = item.symbol === symbol;
+                  return (
+                    <button
+                      key={item.symbol}
+                      type="button"
+                      role="option"
+                      aria-selected={active}
+                      onClick={() => choose(item.symbol)}
+                      className={cn(
+                        "flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.06] active:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                        active && "bg-white/[0.07]",
+                      )}
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5">
+                          <span className="num text-[12px] font-semibold leading-tight text-fg">
+                            {prettySymbol(item.symbol)}
+                          </span>
+                          {active ? (
+                            <Check className="h-3 w-3 shrink-0 text-brand" />
+                          ) : null}
+                        </span>
+                        <span className="block truncate text-[10px] leading-tight text-muted">
+                          {quote?.name ?? item.name}
+                          {(() => {
+                            const tag = exchangeTag({ symbol: item.symbol });
+                            return tag ? (
+                              <span className="text-dim">{" · "}{tag}</span>
+                            ) : null;
+                          })()}
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 flex-col items-end gap-px">
+                        <span className="num text-[11px] leading-tight text-fg/90">
+                          {quote
+                            ? formatQuotePrice(item.symbol, quote.price)
+                            : "—"}
+                        </span>
+                        <span
+                          className={cn(
+                            "num text-[10px] leading-tight",
+                            quote ? toneClass(quote.changePercent) : "text-dim",
+                          )}
+                        >
+                          {quote ? formatSignedPercent(quote.changePercent) : ""}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })
+              ) : watchlist.length === 0 ? (
+                <p className="px-2 py-3 text-[11px] leading-relaxed text-muted">
+                  No tienes favoritos. Añade activos con la estrella de la
+                  cabecera o elige en «Todos los activos».
+                </p>
+              ) : (
+                <p className="px-2 py-3 text-[11px] text-muted">
+                  Ningún favorito coincide con «{trimmed}».
+                </p>
+              )
+            ) : allResults.length > 0 ? (
+              allResults.map((result) => {
+                const quote = quotes[result.symbol];
+                const display = result.display ?? prettySymbol(result.symbol);
+                const active = result.symbol === symbol;
+                const inFavorites = favoritesSet.has(
+                  result.symbol.toUpperCase(),
+                );
+                return (
+                  <button
+                    key={result.symbol}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => choose(result.symbol)}
+                    title={result.symbol}
+                    className={cn(
+                      "flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left transition-colors duration-150 hover:bg-white/[0.06] active:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                      active && "bg-white/[0.07]",
+                    )}
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5">
+                        <span className="num text-[12px] font-semibold leading-tight text-fg">
+                          {display}
+                        </span>
+                        {inFavorites ? (
+                          <Star
+                            className="h-2.5 w-2.5 shrink-0 fill-current text-warn"
+                            aria-label="En favoritos"
+                          />
+                        ) : null}
+                        {active ? (
+                          <Check className="h-3 w-3 shrink-0 text-brand" />
+                        ) : null}
+                      </span>
+                      <span className="block truncate text-[10px] leading-tight text-muted">
+                        {result.name}
+                        {(() => {
+                          const tag = exchangeTag(result);
+                          return tag ? (
+                            <span className="text-dim">{" · "}{tag}</span>
+                          ) : null;
+                        })()}
+                      </span>
+                    </span>
+                    <span className="flex shrink-0 flex-col items-end gap-px">
+                      <span className="num text-[11px] leading-tight text-fg/90">
+                        {quote
+                          ? formatQuotePrice(result.symbol, quote.price)
+                          : "—"}
+                      </span>
+                      <span
+                        className={cn(
+                          "num text-[10px] leading-tight",
+                          quote ? toneClass(quote.changePercent) : "text-dim",
+                        )}
+                      >
+                        {quote ? formatSignedPercent(quote.changePercent) : ""}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })
+            ) : searching ? (
+              <p className="px-2 py-3 text-[11px] text-muted">
+                Buscando en el mercado…
+              </p>
+            ) : trimmed ? (
+              <div className="flex flex-col gap-1.5 p-1">
+                <p className="px-1 text-[11px] text-muted">
+                  Sin resultados para «{trimmed}».
+                </p>
+                <button
+                  type="button"
+                  onClick={() => choose(trimmed)}
+                  className="flex w-full items-center gap-2 rounded-[9px] border border-line bg-panel-2 px-2 py-1.5 text-left text-[11px] text-fg transition-colors hover:border-line-strong hover:bg-white/[0.06]"
+                >
+                  <span className="min-w-0 flex-1 truncate">
+                    Usar «{trimmed.toUpperCase()}» como símbolo
+                  </span>
+                  <ArrowUpRight className="h-3 w-3 shrink-0 text-muted" />
+                </button>
+              </div>
+            ) : (
+              <p className="px-2 py-3 text-[11px] text-muted">
+                No hay activos que mostrar.
+              </p>
+            )}
+          </div>
+
+          {paneCount > 1 ? (
+            <div className="border-t border-line p-1.5">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={syncAll}
+                onClick={onToggleSyncAll}
+                className="flex w-full items-center gap-2 rounded-[9px] px-2 py-1.5 text-left text-[11px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg active:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              >
+                <span
+                  className={cn(
+                    "flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[4px] border",
+                    syncAll
+                      ? "border-brand bg-brand/20 text-brand"
+                      : "border-line bg-panel",
+                  )}
+                  aria-hidden="true"
+                >
+                  {syncAll ? <Check className="h-2.5 w-2.5" /> : null}
+                </span>
+                <span className="min-w-0 flex-1">
+                  Aplicar a todos los paneles
+                  <span className="block text-[10px] text-dim">
+                    Si lo desactivas, cada panel muestra su propio activo.
+                  </span>
+                </span>
+              </button>
+            </div>
+          ) : null}
+        </PopoverPrimitive.Content>
+      </PopoverPrimitive.Portal>
+    </PopoverPrimitive.Root>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* Espacio multi-gráfico                                               */
 /* ------------------------------------------------------------------ */
 
@@ -498,7 +937,7 @@ export interface MultiChartWorkspaceProps {
   rangeKey: RangeKey;
   settings: Settings;
   onUpdateSettings: (updater: (current: Settings) => Partial<Settings>) => void;
-  watchSymbols: string[];
+  watchlist: WatchItem[];
   quotes: Record<string, Quote>;
   onOpenSymbol: (symbol: string) => void;
 }
@@ -517,7 +956,7 @@ export function MultiChartWorkspace({
   rangeKey,
   settings,
   onUpdateSettings,
-  watchSymbols,
+  watchlist,
   quotes,
   onOpenSymbol,
 }: MultiChartWorkspaceProps): React.ReactElement | null {
@@ -525,7 +964,7 @@ export function MultiChartWorkspace({
   const [panes, setPanes] = React.useState<LayoutPaneConfig[]>(() =>
     freshPanes(symbol, intervalKey, rangeKey, LAYOUT_MIN_PANES.two_cols),
   );
-  const [syncSymbol, setSyncSymbol] = React.useState(true);
+  const [syncSymbol, setSyncSymbol] = React.useState(false);
   const [syncInterval, setSyncInterval] = React.useState(false);
   const [syncCrosshair, setSyncCrosshair] = React.useState(true);
   const [syncTime, setSyncTime] = React.useState(false);
@@ -559,7 +998,7 @@ export function MultiChartWorkspace({
   React.useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onOpenChange(false);
+      if (event.key === "Escape" && !event.defaultPrevented) onOpenChange(false);
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
@@ -587,7 +1026,7 @@ export function MultiChartWorkspace({
     }
     setLayout("two_cols");
     setPanes(freshPanes(symbol, intervalKey, rangeKey, LAYOUT_MIN_PANES.two_cols));
-    setSyncSymbol(true);
+    setSyncSymbol(false);
     setSyncInterval(false);
     setSyncCrosshair(true);
     setSyncTime(false);
@@ -905,9 +1344,6 @@ export function MultiChartWorkspace({
     savedLayouts.find((item) => item.id === selectedSavedId) ??
     savedLayouts[0] ??
     null;
-  const datalistSymbols = Array.from(
-    new Set([...watchSymbols, ...panes.map((pane) => pane.symbol)]),
-  ).sort();
   const visiblePanes = panes.slice(0, LAYOUT_MIN_PANES[layout]);
 
   return (
@@ -917,12 +1353,6 @@ export function MultiChartWorkspace({
       aria-label="Multi-gráfico"
       className="fixed inset-0 z-[80] flex h-full flex-col overflow-hidden bg-bg text-fg"
     >
-      <datalist id="mcw-watch-symbols">
-        {datalistSymbols.map((item) => (
-          <option key={item} value={item} />
-        ))}
-      </datalist>
-
       <header className="flex flex-none flex-col gap-1.5 border-b border-line bg-panel px-3 py-2 shadow-[var(--shadow-panel)]">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-2">
@@ -1142,7 +1572,11 @@ export function MultiChartWorkspace({
               settings={settings}
               appearanceKey={appearanceKey}
               quote={quotes[pane.symbol]}
-              symbolListId="mcw-watch-symbols"
+              quotes={quotes}
+              watchlist={watchlist}
+              paneCount={visiblePanes.length}
+              syncAll={syncSymbol}
+              onToggleSyncAll={toggleSyncSymbol}
               onSymbolChange={setPaneSymbol}
               onIntervalChange={setPaneInterval}
               onRangeChange={setPaneRange}

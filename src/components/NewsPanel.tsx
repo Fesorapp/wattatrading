@@ -25,7 +25,7 @@ export interface NewsPanelProps {
 }
 
 /** Antigüedad relativa compacta en español ("hace 5 min", "hace 2 h", "hace 3 días"). */
-function relativeAge(at: number, now: number): string {
+export function relativeAge(at: number, now: number): string {
   if (!Number.isFinite(at)) return "";
   const diff = Math.max(0, now - at);
   const minutes = Math.floor(diff / 60_000);
@@ -35,15 +35,11 @@ function relativeAge(at: number, now: number): string {
   if (hours < 24) return `hace ${hours} h`;
   const days = Math.floor(hours / 24);
   if (days <= 30) return days === 1 ? "hace 1 día" : `hace ${days} días`;
-  return new Date(at).toLocaleDateString("es-ES", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-  });
+  return new Date(at).toLocaleDateString("es-ES", { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** Solo permite enlaces externos http(s); cualquier otro se muestra como texto. */
-function safeExternalUrl(value: string): string | null {
+export function safeExternalUrl(value: string): string | null {
   const raw = typeof value === "string" ? value.trim() : "";
   return /^https?:\/\//i.test(raw) ? raw : null;
 }

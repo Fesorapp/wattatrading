@@ -38,6 +38,7 @@ import {
   Rows3,
   Search,
   SeparatorVertical,
+  Settings as SettingsIcon,
   Settings2,
   Shapes,
   SlidersHorizontal,
@@ -94,6 +95,7 @@ import {
   computeMetrics,
   defaultIndicator,
   indicatorMeta,
+  indicatorStatus,
   indicatorTitle,
   lastValue,
   type LineSpec,
@@ -437,6 +439,11 @@ function MetricRow({
   );
 }
 
+function formatPlainValue(value: number, valueDigits?: number): string {
+  const abs = Math.abs(value);
+  return value.toFixed(valueDigits ?? (abs >= 1 ? 2 : 6));
+}
+
 interface IndicatorView {
   config: IndicatorConfig;
   title: string;
@@ -459,6 +466,8 @@ interface LegendGroup {
   /** El indicador vive en su propio panel debajo del principal. */
   separatePane: boolean;
   entries: LegendEntry[];
+  /** Texto de estado del monitor (LPWN), como la etiqueta del Pine. */
+  status?: string[];
 }
 
 /** Fila de leyenda de un indicador o script en el gráfico, con ocultar y ajustes. */
@@ -466,6 +475,7 @@ function ChartLegendRow({
   color,
   title,
   entries,
+  status,
   active,
   hideTitle,
   settingsTitle,
@@ -476,6 +486,7 @@ function ChartLegendRow({
   color: string;
   title: string;
   entries: LegendEntry[];
+  status?: string[];
   active?: boolean;
   hideTitle: string;
   settingsTitle: string;
@@ -507,9 +518,9 @@ function ChartLegendRow({
           onClick={onHide}
           title={hideTitle}
           aria-label={hideTitle}
-          className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-muted opacity-100 transition-[opacity,background-color,color] hover:bg-white/[0.1] hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover/legend:opacity-100 lg:h-[18px] lg:w-[18px] lg:opacity-60"
+          className="inline-flex h-7 w-7 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-white/[0.1] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 lg:h-5 lg:w-5"
         >
-          <Eye className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+          <Eye className="h-3.5 w-3.5" />
         </button>
         <button
           type="button"
@@ -517,11 +528,11 @@ function ChartLegendRow({
           title={settingsTitle}
           aria-label={settingsTitle}
           className={cn(
-            "inline-flex h-7 w-7 items-center justify-center rounded-[6px] transition-[opacity,background-color,color] hover:bg-white/[0.1] hover:text-fg focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 group-hover/legend:opacity-100 lg:h-[18px] lg:w-[18px]",
-            active ? "bg-brand/15 text-brand opacity-100" : "text-muted opacity-100 lg:opacity-60",
+            "inline-flex h-7 w-7 items-center justify-center rounded-[6px] transition-colors hover:bg-white/[0.1] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 lg:h-5 lg:w-5",
+            active ? "bg-brand/15 text-brand" : "text-muted",
           )}
         >
-          <Settings2 className="h-3.5 w-3.5 lg:h-3 lg:w-3" />
+          <SettingsIcon className="h-3.5 w-3.5" />
         </button>
       </span>
       {entries.length > 0 ? (
@@ -537,6 +548,14 @@ function ChartLegendRow({
               </span>
             </span>
           ))}
+        </span>
+      ) : null}
+      {status && status.length > 0 ? (
+        <span
+          className="w-full truncate text-[10px] leading-tight text-muted"
+          title={status.join(" · ")}
+        >
+          {status.join(" · ")}
         </span>
       ) : null}
     </div>
@@ -757,13 +776,16 @@ export function ChartViewer({
                 format: line.format,
                 digits: line.digits,
               }));
+      const status = indicatorStatus(view.config, bars) ?? undefined;
       groups.push({
         id: view.config.id,
         kind: "indicator",
         title: view.title,
         color: view.lines[0]?.color ?? "#3B82F6",
         separatePane: view.lines[0]?.pane === "pane",
-        entries,
+        // LPWN tiene 16 módulos: la leyenda muestra solo lo esencial (el resto está en Métricas).
+        entries: status ? entries.slice(0, 4) : entries,
+        status,
       });
     }
     for (const view of scriptViews) {
@@ -796,7 +818,7 @@ export function ChartViewer({
       });
     }
     return groups;
-  }, [activeIndicatorViews, scriptViews, hover]);
+  }, [activeIndicatorViews, scriptViews, hover, bars]);
 
   // Leyendas del panel principal: indicadores superpuestos y scripts.
   const mainLegendGroups = React.useMemo(
@@ -836,7 +858,7 @@ export function ChartViewer({
       valueDigits?: number,
     ) => {
       if (value == null || !Number.isFinite(value)) return "—";
-      if (format === "plain") return value.toFixed(valueDigits ?? 2);
+      if (format === "plain") return formatPlainValue(value, valueDigits);
       return priceText(value);
     },
     [priceText],
@@ -1130,7 +1152,7 @@ export function ChartViewer({
   );
 
   const setIndicatorParam = React.useCallback(
-    (id: string, key: string, value: number) => {
+    (id: string, key: string, value: number | string) => {
       onUpdateSettings((current) => ({
         indicators: current.indicators.map((item) =>
           item.id === id
@@ -1155,7 +1177,7 @@ export function ChartViewer({
       onUpdateSettings((current) => ({
         indicators: current.indicators.map((item) => {
           if (item.id !== id) return item;
-          const params: Record<string, number> = {};
+          const params: Record<string, number | string> = {};
           for (const param of indicatorMeta(item.kind).params) params[param.key] = param.default;
           return { ...item, params };
         }),
@@ -2341,6 +2363,7 @@ export function ChartViewer({
                           color={group.color}
                           title={group.title}
                           entries={group.entries}
+                          status={group.status}
                           active={indicatorSettingsId === group.id}
                           hideTitle="Ocultar indicador"
                           settingsTitle="Configuración del indicador"
@@ -2406,6 +2429,7 @@ export function ChartViewer({
                         color={group.color}
                         title={group.title}
                         entries={group.entries}
+                        status={group.status}
                         active={indicatorSettingsId === group.id}
                         hideTitle="Ocultar indicador"
                         settingsTitle="Configuración del indicador"
@@ -2591,7 +2615,15 @@ export function ChartViewer({
                     {activeIndicatorViews.map((view) => (
                       <div
                         key={view.config.id}
-                        className="rounded-[10px] border border-line bg-panel-2/60 px-2.5 py-2"
+                        role="group"
+                        aria-label={`${view.title}: abre la configuración`}
+                        onClick={() => openIndicatorSettings(view.config.id)}
+                        className={cn(
+                          "cursor-pointer rounded-[10px] border bg-panel-2/60 px-2.5 py-2 transition-colors hover:border-line-strong hover:bg-panel-2",
+                          indicatorSettingsId === view.config.id
+                            ? "border-brand/50"
+                            : "border-line",
+                        )}
                       >
                         <div className="flex items-center gap-1.5">
                           <span
@@ -2612,16 +2644,22 @@ export function ChartViewer({
                           ) : null}
                           <button
                             type="button"
-                            onClick={() => toggleIndicator(view.config.id)}
-                            title="Ocultar indicador"
-                            aria-label="Ocultar indicador"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              toggleIndicator(view.config.id);
+                            }}
+                            title="Ocultar todo el indicador"
+                            aria-label="Ocultar todo el indicador"
                             className={ICON_BUTTON}
                           >
                             <Eye className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => openIndicatorSettings(view.config.id)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              openIndicatorSettings(view.config.id);
+                            }}
                             title="Configuración del indicador"
                             aria-label="Configuración del indicador"
                             className={cn(
@@ -2629,11 +2667,14 @@ export function ChartViewer({
                               indicatorSettingsId === view.config.id && "bg-brand/15 text-brand",
                             )}
                           >
-                            <Settings2 className="h-3.5 w-3.5" />
+                            <SettingsIcon className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => removeIndicator(view.config.id)}
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              removeIndicator(view.config.id);
+                            }}
                             title="Quitar indicador"
                             aria-label="Quitar indicador"
                             className={ICON_BUTTON}
@@ -2834,11 +2875,12 @@ export function ChartViewer({
                       <div className="space-y-1.5">
                         {settings.indicators.map((config) => {
                           const meta = indicatorMeta(config.kind);
-                          const hasToggles = meta.params.some((param) => param.boolean);
-                          const controls = meta.params.map((param) => {
+                          const hasModules = Boolean(meta.modules?.length);
+                          const hasToggles = !hasModules && meta.params.some((param) => param.boolean);
+                          const controls = meta.params.filter((param) => !param.color).map((param) => {
                             const rawValue = config.params[param.key] ?? param.default;
                             if (param.boolean) {
-                              const active = rawValue >= 0.5;
+                              const active = typeof rawValue === "number" ? rawValue >= 0.5 : false;
                               return (
                                 <button
                                   key={param.key}
@@ -2867,7 +2909,7 @@ export function ChartViewer({
                               >
                                 {param.label}
                                 <IndicatorParamInput
-                                  value={rawValue}
+                                  value={typeof rawValue === "number" ? rawValue : 0}
                                   param={param}
                                   onChange={(value) =>
                                     setIndicatorParam(config.id, param.key, value)
@@ -2908,7 +2950,20 @@ export function ChartViewer({
                                 <span className="hidden text-[10px] text-dim sm:inline">
                                   {meta.name}
                                 </span>
-                                {hasToggles ? null : (
+                                {hasModules ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setDialogOpen(false);
+                                      openIndicatorSettings(config.id);
+                                    }}
+                                    title="Elegir un módulo y editar sus parámetros y colores"
+                                    className="inline-flex items-center gap-1 rounded-[7px] border border-brand/40 bg-brand/10 px-2 py-1 text-[10.5px] font-medium text-brand transition-colors hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:min-h-8 max-lg:px-2.5"
+                                  >
+                                    <SettingsIcon className="h-3 w-3" />
+                                    Configurar
+                                  </button>
+                                ) : hasToggles ? null : (
                                   <span className="order-last flex basis-full flex-wrap items-center gap-x-2.5 gap-y-1.5 pl-7 lg:contents">
                                     {controls}
                                   </span>

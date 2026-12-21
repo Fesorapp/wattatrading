@@ -20,6 +20,7 @@ import type {
   FredPoint,
   Fundamentals,
   MarketMovers,
+  MarketNewsItem,
   NewsItem,
   OptionsSnapshot,
   Quote,
@@ -123,6 +124,9 @@ export const api = {
   },
   fetchNews(symbols: string[]): Promise<NewsItem[]> {
     return call<NewsItem[]>("fetch_news", { symbols });
+  },
+  fetchMarketNews(force = false): Promise<MarketNewsItem[]> {
+    return call<MarketNewsItem[]>("fetch_market_news", { force });
   },
   fetchCalendar(symbols: string[]): Promise<CalendarEvent[]> {
     return call<CalendarEvent[]>("fetch_calendar", { symbols });

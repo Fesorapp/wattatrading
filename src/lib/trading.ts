@@ -1,7 +1,7 @@
 import { sanitizeChartDrawings } from "@/lib/drawings";
 import { formatMoney, formatQuantity } from "@/lib/format";
 import { sanitizeIndicators, sanitizeScripts } from "@/lib/indicators";
-import { DEFAULT_WATCHLIST, TICKER_SYMBOLS, sanitizeChartPrefs } from "@/lib/market";
+import { DEFAULT_TIMEFRAMES, DEFAULT_WATCHLIST, TICKER_SYMBOLS, sanitizeChartPrefs, sanitizeTimeframes } from "@/lib/market";
 import type {
   AlertChannel,
   AlertChannelSettings,
@@ -292,6 +292,7 @@ export function defaultSettings(): Settings {
     indicatorTemplates: [],
     drawingTools: { ...DEFAULT_DRAWING_TOOLS },
     stripSymbols: [...TICKER_SYMBOLS],
+    timeframes: [...DEFAULT_TIMEFRAMES],
   };
 }
 
@@ -393,6 +394,7 @@ export function normalizeState(raw: Partial<AppStateData>): AppStateData {
         [...TICKER_SYMBOLS],
         24,
       ),
+      timeframes: sanitizeTimeframes(raw.settings?.timeframes),
     },
   };
 }

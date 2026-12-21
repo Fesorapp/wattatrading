@@ -115,6 +115,15 @@ export const INTERVAL_BAR: IntervalKey[] = [
   "1mo",
 ];
 
+/** Temporalidades visibles por defecto en la barra de la cabecera (las cinco más usadas). */
+export const DEFAULT_TIMEFRAMES: IntervalKey[] = [
+  "5m",
+  "15m",
+  "60m",
+  "1d",
+  "1wk",
+];
+
 /** Etiquetas cortas de la barra: 1h = 60 min, D = día, S = semana, M = mes. */
 export const INTERVAL_SHORT_LABELS: Record<IntervalKey, string> = {
   "1m": "1m",
@@ -176,6 +185,20 @@ export function sanitizeChartPrefs(value: unknown): Record<string, ChartPref> {
     if (pref) prefs[symbol.toUpperCase()] = pref;
   }
   return prefs;
+}
+
+/** Selección de temporalidades de la barra: claves válidas, sin duplicados y en orden de barra. */
+export function sanitizeTimeframes(value: unknown): IntervalKey[] {
+  const picked = Array.isArray(value)
+    ? value.filter((item): item is IntervalKey => {
+        return (
+          typeof item === "string" &&
+          (INTERVAL_BAR as string[]).includes(item)
+        );
+      })
+    : [];
+  const ordered = INTERVAL_BAR.filter((key) => picked.includes(key));
+  return ordered.length > 0 ? ordered : [...DEFAULT_TIMEFRAMES];
 }
 
 export const SECTIONS = ["Favoritos", "Índices", "Cripto", "Macro"] as const;

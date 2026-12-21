@@ -1,9 +1,7 @@
 import * as React from "react";
 import {
-  AlertTriangle,
-  CandlestickChart,
   Loader2,
-  RefreshCw,
+  Newspaper,
   Star,
   Wallet,
 } from "lucide-react";
@@ -12,11 +10,9 @@ import { AlertsPanel } from "@/components/AlertsPanel";
 import { ChartViewer } from "@/components/ChartViewer";
 import { CommandPalette } from "@/components/CommandPalette";
 import { InstrumentHeader } from "@/components/InstrumentHeader";
-import { KpiCards } from "@/components/KpiCards";
+import { MarketNewsPanel } from "@/components/MarketNewsPanel";
 import { OrderPanel } from "@/components/OrderPanel";
 import { OrdersList } from "@/components/OrdersList";
-import { PositionsTable } from "@/components/PositionsTable";
-import { PriceChart } from "@/components/PriceChart";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { SummaryCard } from "@/components/SummaryCard";
 import { TickerMarquee } from "@/components/TickerMarquee";
@@ -26,7 +22,6 @@ import { UpdateDialog } from "@/components/UpdateDialog";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { WatchSidebar } from "@/components/WatchSidebar";
 import { WattMark } from "@/components/WattMark";
-import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { api } from "@/lib/api";
 import {
@@ -122,37 +117,9 @@ const MOBILE_TABS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "market", label: "Mercado", icon: Star },
-  { id: "chart", label: "Gráfico", icon: CandlestickChart },
+  { id: "chart", label: "Noticias", icon: Newspaper },
   { id: "panel", label: "Panel", icon: Wallet },
 ];
-
-function ChartSkeleton({ label }: { label: string }) {
-  return (
-    <div className="relative flex h-full min-h-[280px] flex-col justify-between p-4">
-      <div className="flex items-center gap-2 text-[11.5px] text-muted">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-brand" />
-        {label}
-      </div>
-      <div className="flex flex-1 items-end gap-1.5 px-1 pb-8 pt-6 opacity-70">
-        {Array.from({ length: 28 }).map((_, index) => {
-          const height = 22 + ((Math.sin(index * 1.7) + 1) / 2) * 52;
-          return (
-            <div
-              key={index}
-              className="skeleton flex-1 rounded-[3px]"
-              style={{ height: `${height}%` }}
-            />
-          );
-        })}
-      </div>
-      <div className="absolute bottom-4 left-4 right-4 flex justify-between">
-        {Array.from({ length: 6 }).map((_, index) => (
-          <div key={index} className="skeleton h-2.5 w-12" />
-        ))}
-      </div>
-    </div>
-  );
-}
 
 export default function App() {
   const [state, setState] = React.useState<AppStateData | null>(null);
@@ -747,8 +714,6 @@ export default function App() {
       volume: quote.volume,
     };
   }, [liveSession, quotes, quotesUpdatedAt, symbol, chartInterval]);
-  const chartViewKey = `${symbol}|${rangeKey}|${chartInterval}`;
-
   // Resincroniza el gráfico con el backend cada 20 s mientras hay mercado en vivo.
   React.useEffect(() => {
     if (!booted || !liveSession) return;
@@ -826,9 +791,6 @@ export default function App() {
   React.useEffect(() => {
     if (appearance) applyAppearanceToDocument(appearance);
   }, [appearance]);
-  const appearanceKey = appearance
-    ? `${appearance.theme}|${appearance.colorScheme}|${appearance.glow}|${appearance.density}|${appearance.radius}`
-    : undefined;
 
   // Alertas: motor compartido con el visor; los avisos externos salen por el backend.
   const alertRules = state?.settings.alerts ?? NO_ALERT_RULES;
@@ -1215,10 +1177,6 @@ export default function App() {
   const tradable = isTradable(symbol, selectedQuote ?? meta);
   const inWatchlist = watchItem != null;
   const ready = quotesUpdatedAt != null;
-  const unrealizedPnl = metrics.positions.reduce(
-    (sum, position) => sum + (position.pnl ?? 0),
-    0,
-  );
 
   let feed: FeedStatus;
   if (appInfo?.backend === "demo") {
@@ -1315,12 +1273,7 @@ export default function App() {
             />
           ) : (
             <>
-          <div
-            className={cn(
-              "shrink-0",
-              mobileTab !== "chart" && "max-lg:hidden",
-            )}
-          >
+          <div className="shrink-0 max-lg:hidden">
             <TickerMarquee
               quotes={quotes}
               ready={ready}
@@ -1414,68 +1367,17 @@ export default function App() {
                 }}
                 tradable={tradable}
                 onTrade={(side) => requestTrade(symbol, side)}
+                assets={state.watchlist}
+                quotes={quotes}
+                onOpenPalette={() => setPaletteOpen(true)}
+                onSelectSymbol={selectSymbol}
+                timeframes={state.settings.timeframes}
+                onTimeframesChange={(timeframes) =>
+                  updateSettings(() => ({ timeframes }))
+                }
               />
 
-              <div className="panel relative min-h-[280px] flex-1 overflow-hidden max-lg:h-[46vh] max-lg:min-h-[300px] max-lg:flex-none">
-                {chartError ? (
-                  <div className="flex h-full min-h-[280px] flex-col items-center justify-center gap-2.5 px-6 text-center">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-full border border-down/25 bg-down/10">
-                      <AlertTriangle className="h-4 w-4 text-down" />
-                    </span>
-                    <p className="text-[12.5px] font-medium text-fg">
-                      No se pudo cargar el gráfico de {symbol}
-                    </p>
-                    <p className="max-w-[400px] break-words text-[11px] leading-relaxed text-muted">
-                      {chartError}
-                    </p>
-                    <Button
-                      variant="default"
-                      size="sm"
-                      onClick={refreshChart}
-                      className="mt-1"
-                    >
-                      <RefreshCw className="h-3 w-3" />
-                      Reintentar
-                    </Button>
-                  </div>
-                ) : chart ? (
-                  <PriceChart
-                    data={chart}
-                    interval={chartInterval}
-                    loading={chartLoading}
-                    live={chartLive}
-                    viewKey={chartViewKey}
-                    display={state.settings.chartDisplay}
-                    appearanceKey={appearanceKey}
-                    onExpandRequest={() => setViewerOpen(true)}
-                  />
-                ) : (
-                  <ChartSkeleton
-                    label={`Cargando ${symbol} · ${rangeKey}…`}
-                  />
-                )}
-              </div>
-
-              <KpiCards
-                metrics={metrics}
-                ready={ready}
-                startingCash={state.startingCash}
-                equityHistory={state.equityHistory}
-                dayHistory={state.dayHistory}
-                selectedSymbol={symbol}
-                selectedQuote={selectedQuote}
-                selectedSpark={sparks[symbol]}
-              />
-
-              <PositionsTable
-                positions={metrics.positions}
-                totalValue={metrics.positionsValue}
-                totalPnl={unrealizedPnl}
-                selectedSymbol={symbol}
-                ready={ready}
-                onSelect={selectSymbol}
-                onTrade={requestTrade}
-              />
+              <MarketNewsPanel className="max-lg:min-h-[420px]" />
             </section>
 
             <aside
@@ -1692,7 +1594,7 @@ export default function App() {
           rangeKey={rangeKey}
           settings={state.settings}
           onUpdateSettings={updateSettings}
-          watchSymbols={state.watchlist.map((item) => item.symbol)}
+          watchlist={state.watchlist}
           quotes={quotes}
           onOpenSymbol={(nextSymbol) => {
             selectSymbol(nextSymbol);

@@ -6,6 +6,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  LineType,
   createChart,
   createSeriesMarkers,
   type AreaData,
@@ -47,6 +48,7 @@ import {
   isFreehandKind,
   nextDrawingColor,
 } from "@/lib/drawings";
+import { BandFillPrimitive, BarTintPrimitive } from "@/lib/bandFillPrimitive";
 import { DrawingsPrimitive, type DraftState } from "@/lib/drawingsPrimitive";
 import { priceDigits } from "@/lib/format";
 import { computeIndicator, type LineSpec, type SeriesValues } from "@/lib/indicators";
@@ -1208,8 +1210,90 @@ export function PriceChart({
       key: string;
     }> = [];
 
+    const indicatorMarkers: SeriesMarker<Time>[] = [];
+
     const addSeriesSpec = (spec: LineSpec, paneIndex: number, owner: string): void => {
-      const format = paneIndex === 0 && spec.format === "price" ? priceFormat : plainFormat;
+      // Marcas sobre las velas y fondo por vela que pide el propio spec (overlay LPWN).
+      if (spec.markers) {
+        for (const marker of spec.markers) {
+          const bar = bars[marker.index];
+          if (!bar) continue;
+          indicatorMarkers.push({
+            time: bar.time,
+            position: marker.position,
+            color: marker.color,
+            shape: marker.shape,
+            text: marker.text,
+          });
+        }
+      }
+      if (spec.tints && spec.tints.length > 0 && bars[0]) {
+        // Serie invisible en el panel: solo sostiene el primitive del fondo de color.
+        const tintSeries = chart.addSeries(
+          LineSeries,
+          {
+            lineVisible: false,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          paneIndex,
+        );
+        tintSeries.setData([{ time: bars[0].time, value: bars[0].close }]);
+        tintSeries.attachPrimitive(
+          new BarTintPrimitive({ times: bars.map((bar) => bar.time), tints: spec.tints }),
+        );
+        indicatorSeriesRef.current.push(tintSeries);
+      }
+      // En paneles con valores menores que 1 (LPWN en décimas de precio) el eje
+      // necesita más decimales; los osciladores clásicos siguen con 2.
+      let maxAbs = 0;
+      for (const value of spec.values) {
+        if (value != null && Number.isFinite(value)) maxAbs = Math.max(maxAbs, Math.abs(value));
+      }
+      const plainSpec = maxAbs > 0 && maxAbs < 1
+        ? { type: "price" as const, precision: 6, minMove: 0.000001 }
+        : plainFormat;
+      const format = paneIndex === 0 && spec.format === "price" ? priceFormat : plainSpec;
+      if (spec.kind === "band" && spec.lower) {
+        // Relleno entre dos series (fill() del Pine): serie invisible con primitive
+        // que pinta el área entre `lower` y `values` por detrás de las líneas.
+        const lowerValues = spec.lower;
+        const bandSeries = chart.addSeries(
+          LineSeries,
+          {
+            lineVisible: false,
+            priceFormat: format,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          paneIndex,
+        );
+        const points: LineData<Time>[] = [];
+        spec.values.forEach((upper, index) => {
+          const lower = lowerValues[index];
+          if (
+            upper == null || lower == null || !Number.isFinite(upper) || !Number.isFinite(lower) ||
+            !bars[index]
+          ) {
+            return;
+          }
+          points.push({ time: bars[index].time, value: upper });
+        });
+        bandSeries.setData(points);
+        bandSeries.attachPrimitive(
+          new BandFillPrimitive({
+            times: bars.map((bar) => bar.time),
+            upper: spec.values,
+            lower: lowerValues,
+            color: spec.color,
+            colors: spec.colors,
+          }),
+        );
+        indicatorSeriesRef.current.push(bandSeries);
+        return;
+      }
       if (spec.kind === "histogram") {
         const series = chart.addSeries(
           HistogramSeries,
@@ -1309,6 +1393,7 @@ export function PriceChart({
             pointMarkersVisible: dots,
             ...(dots ? { pointMarkersRadius: spec.dotRadius ?? 2.5 } : {}),
             lineStyle: spec.dashed ? LineStyle.Dashed : LineStyle.Solid,
+            lineType: spec.step ? LineType.WithSteps : LineType.Simple,
             priceFormat: format,
             priceLineVisible: false,
             lastValueVisible: dots ? false : (spec.showLast ?? !spec.aux),
@@ -1417,15 +1502,34 @@ export function PriceChart({
         }
       }
     }
-    const markers: SeriesMarker<Time>[] = Array.from(perBar.entries())
-      .sort((a, b) => a[0] - b[0])
-      .map(([index, entry]) => ({
+    // Un marcador por vela: la estrategia y el overlay LPWN se combinan si coinciden.
+    const markersByTime = new Map<number, SeriesMarker<Time>>();
+    const addMarker = (marker: SeriesMarker<Time>): void => {
+      const key = Number(marker.time);
+      const existing = markersByTime.get(key);
+      if (!existing) {
+        markersByTime.set(key, marker);
+        return;
+      }
+      const primary =
+        existing.position === "aboveBar" && marker.position === "belowBar" ? marker : existing;
+      const secondary = primary === existing ? marker : existing;
+      const text = [primary.text, secondary.text].filter(Boolean).join(" ");
+      markersByTime.set(key, { ...primary, text });
+    };
+    for (const [index, entry] of perBar.entries()) {
+      addMarker({
         time: bars[index].time,
         position: entry.buy ? "belowBar" : "aboveBar",
         color: entry.buy ? theme.up : theme.down,
         shape: entry.buy ? "arrowUp" : "arrowDown",
         text: entry.text.join("/"),
-      }));
+      });
+    }
+    for (const marker of indicatorMarkers) addMarker(marker);
+    const markers: SeriesMarker<Time>[] = Array.from(markersByTime.entries())
+      .sort((a, b) => a[0] - b[0])
+      .map(([, marker]) => marker);
     strategyMarkersRef.current = markers;
     syncMarkers();
 

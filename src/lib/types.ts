@@ -182,6 +182,7 @@ export interface ChartPref {
 
 export type IndicatorKind =
   | "lupown"
+  | "lpwn_overlay"
   | "sma"
   | "ema"
   | "boll"
@@ -276,7 +277,8 @@ export type IndicatorKind =
 export interface IndicatorConfig {
   id: string;
   kind: IndicatorKind;
-  params: Record<string, number>;
+  /** Números (periodos, niveles, interruptores 0/1) y colores hexadecimales. */
+  params: Record<string, number | string>;
   enabled: boolean;
 }
 
@@ -442,6 +444,8 @@ export interface Settings {
   drawingTools: DrawingToolSettings;
   /** Símbolos de la cinta superior, editables por el usuario. */
   stripSymbols: string[];
+  /** Temporalidades que se muestran en la barra de la cabecera (en orden de barra). */
+  timeframes: IntervalKey[];
 }
 
 export interface AppStateData {
@@ -939,6 +943,21 @@ export interface NewsItem {
   publishedAt: number;
   symbols: string[];
   thumbnail?: string | null;
+}
+
+/** Fuentes del visor de noticias de mercado. */
+export type MarketNewsSourceId = "coindesk" | "investing" | "fxstreet";
+
+/** Noticia de un feed RSS externo (CoinDesk, Investing.com o FXStreet). */
+export interface MarketNewsItem {
+  id: string;
+  source: MarketNewsSourceId | string;
+  title: string;
+  link: string;
+  /** Instante en ms (0 si el feed no trae fecha válida). */
+  publishedAt: number;
+  summary?: string | null;
+  image?: string | null;
 }
 
 export interface CalendarEvent {

@@ -4,7 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
 
@@ -570,6 +571,393 @@ pub async fn fetch_news(symbols: Vec<String>) -> Result<Vec<NewsItem>, String> {
     }
     items.sort_by(|a, b| b.published_at.cmp(&a.published_at));
     items.truncate(80);
+    Ok(items)
+}
+
+// ---- noticias de mercado (RSS de CoinDesk, Investing.com y FXStreet) -------------------------
+
+const MARKET_NEWS_TTL: Duration = Duration::from_secs(60);
+const MARKET_NEWS_MAX_PER_SOURCE: usize = 24;
+
+struct MarketNewsSource {
+    id: &'static str,
+    urls: &'static [&'static str],
+}
+
+const MARKET_NEWS_SOURCES: &[MarketNewsSource] = &[
+    MarketNewsSource {
+        id: "coindesk",
+        urls: &["https://feeds.feedburner.com/CoinDesk"],
+    },
+    MarketNewsSource {
+        id: "investing",
+        urls: &[
+            "https://es.investing.com/rss/news_25.rss",
+            "https://es.investing.com/rss/market_overview.rss",
+        ],
+    },
+    MarketNewsSource {
+        id: "fxstreet",
+        urls: &["https://www.fxstreet.es/rss/news"],
+    },
+];
+
+static MARKET_NEWS_CACHE: OnceLock<Mutex<Option<(Instant, Vec<MarketNewsItem>)>>> = OnceLock::new();
+
+fn month_number(name: &str) -> Option<u32> {
+    let key: String = name.chars().take(3).collect::<String>().to_ascii_lowercase();
+    match key.as_str() {
+        "jan" => Some(1),
+        "feb" => Some(2),
+        "mar" => Some(3),
+        "apr" => Some(4),
+        "may" => Some(5),
+        "jun" => Some(6),
+        "jul" => Some(7),
+        "aug" => Some(8),
+        "sep" => Some(9),
+        "oct" => Some(10),
+        "nov" => Some(11),
+        "dec" => Some(12),
+        _ => None,
+    }
+}
+
+fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = ((month + 9) % 12) as i64;
+    let doy = (153 * mp + 2) / 5 + day as i64 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn ymdhms_to_ms(y: i64, mo: u32, d: u32, h: u32, mi: u32, s: u32, offset_secs: i64) -> i64 {
+    (days_from_civil(y, mo, d) * 86_400 + h as i64 * 3600 + mi as i64 * 60 + s as i64 - offset_secs)
+        * 1000
+}
+
+fn parse_clock(text: &str) -> Option<(u32, u32, u32)> {
+    let mut parts = text.split(':');
+    let h = parts.next()?.parse().ok()?;
+    let mi = parts.next()?.parse().ok()?;
+    let s = parts.next().and_then(|v| v.parse().ok()).unwrap_or(0);
+    Some((h, mi, s))
+}
+
+fn parse_tz_offset(text: &str) -> i64 {
+    let t = text.trim().to_ascii_uppercase().replace(':', "");
+    if t.len() == 5 && (t.starts_with('+') || t.starts_with('-')) {
+        let sign = if t.starts_with('-') { -1 } else { 1 };
+        if let (Ok(h), Ok(m)) = (t[1..3].parse::<i64>(), t[3..5].parse::<i64>()) {
+            return sign * (h * 3600 + m * 60);
+        }
+    }
+    match t.as_str() {
+        "EST" => -5 * 3600,
+        "EDT" => -4 * 3600,
+        "CST" => -6 * 3600,
+        "CDT" => -5 * 3600,
+        "MST" => -7 * 3600,
+        "MDT" => -6 * 3600,
+        "PST" => -8 * 3600,
+        "PDT" => -7 * 3600,
+        _ => 0,
+    }
+}
+
+/// Fecha de un feed RSS: RFC 2822 ("Mon, 21 Dec 2026 15:00:48 GMT"), ISO
+/// ("2026-12-21 15:48:27") o "Dec 21, 2026 11:16 GMT". Devuelve ms o 0 si no se entiende.
+pub fn parse_feed_date(raw: &str) -> i64 {
+    let text = raw.trim();
+    if text.is_empty() {
+        return 0;
+    }
+    let bytes = text.as_bytes();
+    if text.len() >= 19
+        && bytes[4] == b'-'
+        && bytes[7] == b'-'
+        && (bytes[10] == b' ' || bytes[10] == b'T')
+    {
+        if let (Ok(y), Ok(mo), Ok(d), Some((h, mi, s))) = (
+            text[0..4].parse::<i64>(),
+            text[5..7].parse::<u32>(),
+            text[8..10].parse::<u32>(),
+            parse_clock(&text[11..19]),
+        ) {
+            let offset = if text.len() > 19 {
+                parse_tz_offset(&text[19..])
+            } else {
+                0
+            };
+            return ymdhms_to_ms(y, mo, d, h, mi, s, offset);
+        }
+    }
+    let cleaned = text.replace(',', " ");
+    let parts: Vec<&str> = cleaned.split_whitespace().collect();
+    let Some(index) = parts.iter().position(|part| month_number(part).is_some()) else {
+        return 0;
+    };
+    let Some(month) = month_number(parts[index]) else {
+        return 0;
+    };
+    let (day, year_index) = if index > 0 && parts[index - 1].parse::<u32>().is_ok() {
+        (parts[index - 1].parse::<u32>().unwrap_or(1), index + 1)
+    } else {
+        (
+            parts.get(index + 1).and_then(|v| v.parse::<u32>().ok()).unwrap_or(1),
+            index + 2,
+        )
+    };
+    let Some(year) = parts.get(year_index).and_then(|v| v.parse::<i64>().ok()) else {
+        return 0;
+    };
+    let Some((h, mi, s)) = parts.get(year_index + 1).and_then(|v| parse_clock(v)) else {
+        return 0;
+    };
+    let offset = parts
+        .get(year_index + 2)
+        .map(|v| parse_tz_offset(v))
+        .unwrap_or(0);
+    ymdhms_to_ms(year, month, day, h, mi, s, offset)
+}
+
+fn xml_unescape(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(pos) = rest.find('&') {
+        out.push_str(&rest[..pos]);
+        let after = &rest[pos..];
+        if let Some(end) = after.find(';').filter(|end| *end <= 10) {
+            let entity = &after[1..end];
+            let decoded = match entity {
+                "amp" => Some('&'),
+                "lt" => Some('<'),
+                "gt" => Some('>'),
+                "quot" => Some('"'),
+                "apos" => Some('\''),
+                "nbsp" => Some(' '),
+                _ => {
+                    let code = entity
+                        .strip_prefix("#x")
+                        .or_else(|| entity.strip_prefix("#X"))
+                        .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                        .or_else(|| entity.strip_prefix('#').and_then(|dec| dec.parse::<u32>().ok()));
+                    code.and_then(char::from_u32)
+                }
+            };
+            if let Some(ch) = decoded {
+                out.push(ch);
+                rest = &after[end + 1..];
+                continue;
+            }
+        }
+        out.push('&');
+        rest = &after[1..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn strip_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut in_tag = false;
+    for ch in input.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                out.push(' ');
+            }
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_chars(text: &str, max: usize) -> String {
+    let mut out = String::with_capacity(max + 4);
+    for (count, ch) in text.chars().enumerate() {
+        if count >= max {
+            out.push('…');
+            return out;
+        }
+        out.push(ch);
+    }
+    out
+}
+
+fn rss_tag(item: &str, name: &str) -> Option<String> {
+    let open = format!("<{name}");
+    let start = item.find(&open)?;
+    let after_open = &item[start + open.len()..];
+    let gt = after_open.find('>')?;
+    let end_tag = format!("</{name}>");
+    let body = &after_open[gt + 1..];
+    let end = body.find(&end_tag)?;
+    let raw = body[..end].trim();
+    let inner = raw
+        .strip_prefix("<![CDATA[")
+        .and_then(|text| text.strip_suffix("]]>"))
+        .unwrap_or(raw)
+        .trim();
+    if inner.is_empty() {
+        None
+    } else {
+        Some(xml_unescape(inner))
+    }
+}
+
+fn rss_attr(item: &str, tag: &str, attr: &str) -> Option<String> {
+    let open = format!("<{tag}");
+    let start = item.find(&open)?;
+    let after = &item[start..];
+    let close = after.find('>').map(|i| &after[..i]).unwrap_or(after);
+    let pattern = format!("{attr}=\"");
+    let idx = close.find(&pattern)?;
+    let rest = &close[idx + pattern.len()..];
+    let end = rest.find('"')?;
+    let value = xml_unescape(rest[..end].trim());
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+pub fn parse_rss_items(xml: &str, source: &str) -> Vec<MarketNewsItem> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    while let Some(start) = rest.find("<item") {
+        let after = &rest[start + 5..];
+        let Some(first) = after.chars().next() else {
+            break;
+        };
+        if first != '>' && !first.is_whitespace() {
+            rest = after;
+            continue;
+        }
+        let Some(end_rel) = after.find("</item>") else {
+            break;
+        };
+        let item = &after[..end_rel];
+        rest = &after[end_rel + 7..];
+        let Some(title) = rss_tag(item, "title") else {
+            continue;
+        };
+        let Some(link) = rss_tag(item, "link") else {
+            continue;
+        };
+        if !link.starts_with("http://") && !link.starts_with("https://") {
+            continue;
+        }
+        let published_at = rss_tag(item, "pubDate")
+            .map(|value| parse_feed_date(&value))
+            .unwrap_or(0);
+        let summary = rss_tag(item, "description")
+            .map(|value| strip_html(&value))
+            .filter(|value| !value.is_empty())
+            .map(|value| truncate_chars(&value, 240));
+        let image = rss_attr(item, "media:content", "url")
+            .or_else(|| rss_attr(item, "enclosure", "url"))
+            .filter(|url| url.starts_with("https://") || url.starts_with("http://"));
+        out.push(MarketNewsItem {
+            id: format!("mnews_{}_{:x}", source, fnv_hash(&link)),
+            source: source.to_string(),
+            title: truncate_chars(&strip_html(&title), 180),
+            link,
+            published_at,
+            summary,
+            image,
+        });
+    }
+    out
+}
+
+/// Noticias de mercado de CoinDesk, Investing.com y FXStreet, ordenadas de más reciente a más
+/// antigua. Sin `force`, reutiliza la última descarga durante 60 s.
+#[tauri::command]
+pub async fn fetch_market_news(force: Option<bool>) -> Result<Vec<MarketNewsItem>, String> {
+    let force = force.unwrap_or(false);
+    let cache = MARKET_NEWS_CACHE.get_or_init(|| Mutex::new(None));
+    if !force {
+        if let Ok(guard) = cache.lock() {
+            if let Some((at, items)) = guard.as_ref() {
+                if at.elapsed() < MARKET_NEWS_TTL && !items.is_empty() {
+                    return Ok(items.clone());
+                }
+            }
+        }
+    }
+    let client = reqwest::Client::builder()
+        .user_agent(crate::upstream::UA)
+        .connect_timeout(Duration::from_secs(6))
+        .timeout(Duration::from_secs(12))
+        .build()
+        .map_err(|e| format!("No se pudo preparar la descarga de noticias: {e}"))?;
+    let mut items: Vec<MarketNewsItem> = Vec::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut last_error: Option<String> = None;
+    for source in MARKET_NEWS_SOURCES {
+        let mut count = 0usize;
+        for url in source.urls {
+            let response = client
+                .get(*url)
+                .header(
+                    reqwest::header::ACCEPT,
+                    "application/rss+xml, application/xml, text/xml, */*",
+                )
+                .send()
+                .await;
+            match response {
+                Ok(resp) => {
+                    let status = resp.status();
+                    if !status.is_success() {
+                        if last_error.is_none() {
+                            last_error = Some(format!("{} respondió HTTP {}", source.id, status.as_u16()));
+                        }
+                        continue;
+                    }
+                    match resp.text().await {
+                        Ok(body) => {
+                            for item in parse_rss_items(&body, source.id) {
+                                if count >= MARKET_NEWS_MAX_PER_SOURCE {
+                                    break;
+                                }
+                                if seen.insert(item.link.clone()) {
+                                    items.push(item);
+                                    count += 1;
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            if last_error.is_none() {
+                                last_error = Some(error.to_string());
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    if last_error.is_none() {
+                        last_error = Some(error.to_string());
+                    }
+                }
+            }
+        }
+    }
+    if items.is_empty() {
+        if let Some(error) = last_error {
+            return Err(format!("No se pudieron cargar las noticias: {error}"));
+        }
+        return Ok(Vec::new());
+    }
+    items.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+    items.truncate(90);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((Instant::now(), items.clone()));
+    }
     Ok(items)
 }
 
@@ -1544,5 +1932,51 @@ mod tests {
         assert_eq!(sanitize_file_name("AAPL:1d/export?.csv"), "AAPL_1d_export_.csv");
         assert_eq!(sanitize_file_name("   "), "export.txt");
         assert_eq!(sanitize_file_name(".."), "export.txt");
+    }
+
+    #[test]
+    fn feed_dates_are_parsed() {
+        // 2026-12-21 15:48:27 UTC
+        let expected = 1_797_868_107_000;
+        assert_eq!(parse_feed_date("2026-12-21 15:48:27"), expected);
+        assert_eq!(parse_feed_date("Mon, 21 Dec 2026 15:48:27 +0000"), expected);
+        assert_eq!(parse_feed_date("Mon, 21 Dec 2026 15:48:27 GMT"), expected);
+        assert_eq!(parse_feed_date("Dec 21, 2026 15:48:27 GMT"), expected);
+        // Con zona: -0500 y con dos puntos.
+        assert_eq!(
+            parse_feed_date("Mon, 21 Dec 2026 10:48:27 -0500"),
+            expected
+        );
+        assert_eq!(parse_feed_date("2026-12-21T10:48:27-05:00"), expected);
+        assert_eq!(parse_feed_date("no es una fecha"), 0);
+    }
+
+    #[test]
+    fn rss_items_are_parsed() {
+        let xml = r#"<?xml version="1.0"?><rss><channel>
+            <item><title><![CDATA[Bitcoin &amp; tasas]]></title>
+              <link>https://www.coindesk.com/a</link>
+              <media:content url="https://img.test/a.jpg?w=800&amp;h=450"/>
+              <pubDate>Mon, 21 Dec 2026 13:59:30 +0000</pubDate>
+              <description><![CDATA[<p>Resumen con <b>HTML</b> &quot;citado&quot;.</p>]]></description>
+            </item>
+            <item><title>Sin enlace</title></item>
+            <item><title>Enlace inválido</title><link>javascript:alert(1)</link></item>
+            <item><title>Noticia Investing</title><link>https://es.investing.com/n</link>
+              <pubDate>2026-12-21 15:48:27</pubDate>
+            </item>
+        </channel></rss>"#;
+        let items = parse_rss_items(xml, "coindesk");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].title, "Bitcoin & tasas");
+        assert_eq!(items[0].source, "coindesk");
+        assert_eq!(items[0].link, "https://www.coindesk.com/a");
+        assert_eq!(items[0].image.as_deref(), Some("https://img.test/a.jpg?w=800&h=450"));
+        assert_eq!(items[0].summary.as_deref(), Some("Resumen con HTML \"citado\"."));
+        assert_eq!(items[0].published_at, 1_797_861_570_000);
+        assert_eq!(items[1].summary, None);
+        assert_eq!(items[1].image, None);
+        assert_eq!(items[1].published_at, 1_797_868_107_000);
+        assert_ne!(items[0].id, items[1].id);
     }
 }

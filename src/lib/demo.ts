@@ -30,6 +30,7 @@ import type {
   Fundamentals,
   IntervalKey,
   MarketMovers,
+  MarketNewsItem,
   MoverRow,
   NewsItem,
   OptionQuote,
@@ -718,6 +719,39 @@ function demoNews(symbols: string[]): NewsItem[] {
   return items.sort((a, b) => b.publishedAt - a.publishedAt).slice(0, 80);
 }
 
+function demoMarketNews(): MarketNewsItem[] {
+  const now = Date.now();
+  const sample: Array<{ source: string; title: string; summary: string; link: string }> = [
+    {
+      source: "coindesk",
+      title: "Bitcoin se mantiene sobre soporte clave mientras el mercado espera datos de inflación",
+      summary: "Los operadores vigilan el volumen y la reacción de las réplicas ante la próxima cita macro.",
+      link: "https://www.coindesk.com/markets",
+    },
+    {
+      source: "investing",
+      title: "Los índices europeos abren con cautela pendientes de los bancos centrales",
+      summary: "El apetito por el riesgo sigue limitado y el foco se desplaza a los próximos discursos oficiales.",
+      link: "https://es.investing.com/news/stock-market-news",
+    },
+    {
+      source: "fxstreet",
+      title: "El dólar se estabiliza antes del PCE de EE. UU. y el euro recupera terreno",
+      summary: "La volatilidad se concentra en los pares principales a la espera de referencias de inflación.",
+      link: "https://www.fxstreet.es/noticias/",
+    },
+  ];
+  return sample.map((item, index) => ({
+    id: `mnews_demo_${index}`,
+    source: item.source,
+    title: item.title,
+    link: item.link,
+    publishedAt: now - (index + 1) * 25 * 60_000,
+    summary: item.summary,
+    image: null,
+  }));
+}
+
 function demoCalendar(symbols: string[]): CalendarEvent[] {
   const targets = symbols.length > 0 ? symbols : ["SPY"];
   const now = Date.now();
@@ -1015,6 +1049,11 @@ export async function demoCall<T>(
     case "fetch_news": {
       await sleep(120);
       const result: NewsItem[] = demoNews((args?.symbols as string[]) ?? []);
+      return result as T;
+    }
+    case "fetch_market_news": {
+      await sleep(180);
+      const result: MarketNewsItem[] = demoMarketNews();
       return result as T;
     }
     case "fetch_calendar": {
