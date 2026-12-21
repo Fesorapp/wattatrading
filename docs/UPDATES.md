@@ -126,6 +126,12 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
+### Publicación real 0.3.5 (2026-12-21)
+
+- **Release `v0.3.5`:** publicada el 2026-12-21 (`pub_date` del manifiesto: 2026-12-21T22:27:25.710Z) con 4 archivos: `WATATRADING_0.3.5_x64-setup.exe` (8 342 872 bytes), `WATATRADING_0.3.5_android-arm64.apk` (22 477 636 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.5`, `highlights: ["Configurado — Recuperación real por Gmail", "Iniciar sesión en el móvil escaneando el QR del PC", "Recuperar la contraseña por código de un solo uso", "Mensaje claro si la contraseña nueva es igual a la actual"]` y firma minisign. `latest-android.json`: `version: 0.3.5`, `versionCode: 3005`, `size: 22477636`, `sha256: f90a813c34c9fd3af1428908586d01baa0942560523d50c7d67410aae8e0108f` (igual al APK local) y los mismos `highlights`. Verificado con `verify-release.mjs 0.3.5` (manifiestos 200, sha y tamaños coinciden).
+- **Escritorio:** instalador `WATATRADING_0.3.5_x64-setup.exe /S` sobre la app instalada; `C:\Users\Fesor\AppData\Local\WATATRADING\wattatrading.exe` queda en versión 0.3.5 y abierta.
+- **Pendiente:** probar la actualización en un dispositivo Android físico (el teléfono venía de 0.3.4).
+
 ### Publicación real 0.3.4 (2026-12-21)
 
 - **Release `v0.3.4`:** publicada el 2026-12-21T20:45:23Z con 4 archivos: `WATATRADING_0.3.4_x64-setup.exe` (8 324 698 bytes), `WATATRADING_0.3.4_android-arm64.apk` (22 347 164 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.4`, `highlights: ["Indicador LPWN superpuesto sobre las velas", "Panel LPWN fiel a TradingView y configurable por módulo", "Noticias de mercado en la portada y selector de activo por panel"]`, `pub_date: 2026-12-21T20:45:09.780Z` y firma minisign. `latest-android.json`: `version: 0.3.4`, `versionCode: 3004`, `size: 22347164`, `sha256: 52f41b6e3a3cc5b8e4eec02878b5d32dab9d44117bb8413128250a3e4d59155f` (igual al APK local) y los mismos `highlights`.
