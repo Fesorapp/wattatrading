@@ -126,6 +126,11 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
+### Publicación real 0.3.2 (2026-12-21)
+
+- **Release `v0.3.2`:** publicada el 2026-12-21T09:23:56Z con 4 archivos: `WATATRADING_0.3.2_x64-setup.exe` (8 292 804 bytes), `WATATRADING_0.3.2_android-arm64.apk` (22 235 116 bytes), `latest.json` y `latest-android.json`.
+- **Manifiestos:** `releases/latest/download/latest.json` responde 200 con `version: 0.3.2`, `highlights: ["Aviso de actualización al abrir la app"]`, `pub_date: 2026-12-21T09:23:44.511Z`, `url` del instalador `WATATRADING_0.3.2_x64-setup.exe` y firma minisign. `latest-android.json` responde 200 con `version: 0.3.2`, `versionCode: 3002`, `size: 22235116`, `sha256: 933f990646f9f7f7d6c198e154f56631901e8945ee5c3833acf1b52f98ee1927` (igual al APK local) y los mismos `highlights`.
+
 ### Aviso flotante (0.3.2, 2026-12-21)
 
 Compilación de prueba de la 0.3.2 apuntando a un manifiesto local que anuncia `0.4.0` con 4 `highlights` y notas:
