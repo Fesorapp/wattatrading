@@ -4,6 +4,13 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.3.3] — 2026-12-21
+
+### Cambiado — Versión de servicio para estrenar el aviso flotante (2026-12-21)
+
+- **Mismo código que la 0.3.2, versión nueva para que salga la tarjeta:** quien ya tiene la 0.3.2 ve al abrir la app el aviso flotante arriba a la derecha («Salió WATATRADING 0.3.3») con el resumen de las mejoras principales, y desde la propia tarjeta puede actualizar. El resumen que muestra la tarjeta sale del subtítulo de esta sección.
+- **Sin cambios funcionales:** no hay cambios de código respecto a la 0.3.2; solo sube el número de versión (y el `versionCode` de Android a 3003) para que el actualizador de Windows y Android tenga una versión nueva que ofrecer.
+
 ## [0.3.2] — 2026-12-21
 
 ### Añadido — Aviso de actualización al abrir la app (2026-12-21)
