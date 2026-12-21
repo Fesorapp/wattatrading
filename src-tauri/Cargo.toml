@@ -1,6 +1,6 @@
 [package]
 name = "wattatrading"
-version = "0.3.3"
+version = "0.3.4"
 description = "Wattatrading — terminal de trading de escritorio"
 authors = ["Wattatrading"]
 license = "AGPL-3.0-only"

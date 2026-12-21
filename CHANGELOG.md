@@ -4,6 +4,26 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.3.4] — 2026-12-21
+
+### Añadido — Indicador LPWN superpuesto sobre las velas (2026-12-21)
+
+- **«Multiple Indicators [LPWN] (sobre velas)»** (`lpwn_overlay` en `src/lib/indicators.ts`, `lpwnOverlayLines`): se añade desde el catálogo (Estrategias) y dibuja sobre las velas lo que en TradingView enseña el estudio de arriba: 4 medias móviles con 13 tipos elegibles (SMA, EMA, WMA, LSMA, ALMA, HMA, KAMA, RMA, DEMA, TEMA, VWMA, SWMA y Wild), cruces EMA con fondo de color por vela, ShowTrend (color de MA3/MA4, relleno MA1–MA2 y triángulos), señales Buy/Sell TL (pivotes de Squeeze Momentum y ADX), señales Buy/Sell Koncorde, ballena y ballena invertida, Heikin Buy/Sell, VWAP de sesión, Parabolic SAR, Bollinger con relleno, ATR Stops en escalón, Ichimoku completo (tenkan, kijun, chikou y span A/B con kumo), divergencias del Squeeze y bandas Nadaraya-Watson con señales.
+- **En el gráfico:** las líneas pueden ir en escalón, las marcas sobre las velas y el fondo por vela se dibujan desde el propio indicador (`LineSpec.step/markers/tints`, `BarTintPrimitive` en `src/lib/bandFillPrimitive.ts`) y `PriceChart.tsx` fusiona las marcas del indicador con las de la estrategia (una marca por vela). La ventana de configuración estrena desplegables estilizados para el tipo de media.
+- **Fuera de esta versión:** Volume Profile, FVG multi-temporal, Pivotes A, Order Blocks, señales Sommi Flag/Diamond y alertas del Pine original.
+
+### Cambiado — Panel LPWN fiel a TradingView y configurable por módulo (2026-12-21)
+
+- **Panel «Multiple strategies [LPWN]»** (`lupownLines`): Squeeze Momentum como área sólida, fondo púrpura del RSI, bandas blancas, rellenos de AO/MACD/Koncorde, leyenda con 4 valores y la línea de estado (Info ADX, monitor y general), y decimales adaptativos en leyenda y eje.
+- **Módulos configurables con color propio** (Squeeze, Compresión BB/KC, ADX, RSI, RSI+MFI, Cipher, Divergencias, AO, MACD, Estocástico, Koncorde, CCI, Ballena…): la tarjeta de la barra lateral y la leyenda abren la configuración con un engranaje; el ojo oculta o muestra el indicador y el chip «Ocultos» lo recupera. Los módulos se presentan en acordeón: varios abiertos a la vez con scroll.
+- **Intervalos elegibles:** botón de engranaje junto a las temporalidades para elegir cuáles se muestran (solo los que el activo soporta, mínimo uno, guardado en los ajustes) y rango temporal en desplegable compacto; la barra cabe en una línea con scroll en móvil.
+
+### Añadido — Noticias de mercado en la portada y selector de activo por panel (2026-12-21)
+
+- **Visor de noticias en la portada** (`MarketNewsPanel.tsx`, `fetch_market_news` en `src-tauri/src/extras.rs`, caché de 5 minutos): en escritorio ocupa el centro de la pantalla inicial y en Android la pestaña del gráfico pasa a llamarse «Noticias». Lee CoinDesk, Investing.com ES y FXStreet ES; el gráfico sigue en «Visor» y en el multigráfico.
+- **Selector de activo propio en cada panel del multigráfico** (`PaneSymbolPicker` en `MultiChartWorkspace.tsx`): pestañas Favoritos y Todos los activos, buscador con debounce, etiqueta del exchange para distinguir variantes y la opción «Aplicar a todos los paneles».
+- **Verificado (2026-12-21):** typecheck y oxlint sin errores; 58 pruebas de Rust en verde; comprobado en la app de escritorio por CDP: overlay con medias (WMA/EMA), cruces, ShowTrend con 367 velas, VWAP, PSAR, Bollinger, ATR, Ichimoku, divergencias, Nadaraya y señales sobre las velas; noticias en portada en escritorio y móvil (390×844); multigráfico 2×2 con cuatro activos. Publicada como release `v0.3.4` (instalador 8 324 698 bytes, APK 22 347 164 bytes, `versionCode 3004`, manifiestos con `highlights: ["Indicador LPWN superpuesto sobre las velas", "Panel LPWN fiel a TradingView y configurable por módulo", "Noticias de mercado en la portada y selector de activo por panel"]` y SHA-256 del APK `52f41b6e3a3cc5b8…` igual al archivo local).
+
 ## [0.3.3] — 2026-12-21
 
 ### Cambiado — Versión de servicio para estrenar el aviso flotante (2026-12-21)

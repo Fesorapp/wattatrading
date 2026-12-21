@@ -93,7 +93,7 @@ npx tauri android build --apk --target aarch64 --ci
 - **Contraseñas:** solo en `src-tauri/gen/android/keystore.properties` (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`), también fuera de git.
 - **`app/build.gradle.kts`** lee `keystore.properties` y, si existe, asigna `signingConfig = signingConfigs.getByName("release")` al buildType `release`.
 - **Importante:** guarda una copia de `wattatrading-release.jks` y `keystore.properties` en un lugar seguro. Sin esa clave no se pueden publicar actualizaciones que Android acepte como la misma app (habría que desinstalar y reinstalar). Si se pierde la contraseña, el keystore no se puede usar.
-- **Actualizaciones:** Android solo instala un APK encima de la app existente si está firmado con **este mismo keystore** y tiene un `versionCode` mayor; por eso no se cambia nunca el keystore y cada versión nueva (0.3.2, 0.3.3…) sale con `versionCode` creciente.
+- **Actualizaciones:** Android solo instala un APK encima de la app existente si está firmado con **este mismo keystore** y tiene un `versionCode` mayor; por eso no se cambia nunca el keystore y cada versión nueva (0.3.3, 0.3.4…) sale con `versionCode` creciente.
 
 ## Actualizaciones de la app (desde 0.3.0)
 

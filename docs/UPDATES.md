@@ -4,7 +4,7 @@ Guía del sistema de actualizaciones de la app de Windows y del APK de Android: 
 
 ## Estado (2026-12-21)
 
-- **Versión 0.3.3:** versión actual (la 0.3.0 fue la primera con actualizador; la 0.3.1 endurece la firma y mejora los avisos de error; la 0.3.2 añade el aviso flotante con las mejoras principales; la 0.3.3 es una versión de servicio con el mismo código para estrenar ese aviso). La 0.2.0 no lo traía, así que para pasar de la 0.2.0 a la 0.3.x hay que instalar una vez a mano. A partir de la 0.3.0 las siguientes llegan solas en Windows y con aviso + instalador en Android.
+- **Versión 0.3.4:** versión actual (la 0.3.0 fue la primera con actualizador; la 0.3.1 endurece la firma y mejora los avisos de error; la 0.3.2 añade el aviso flotante con las mejoras principales; la 0.3.3 fue una versión de servicio con el mismo código para estrenar ese aviso; la 0.3.4 añade el indicador LPWN superpuesto sobre las velas, el panel LPWN fiel a TradingView, las noticias de mercado en la portada y el selector de activo por panel). La 0.2.0 no lo traía, así que para pasar de la 0.2.0 a la 0.3.x hay que instalar una vez a mano. A partir de la 0.3.0 las siguientes llegan solas en Windows y con aviso + instalador en Android.
 - **Canal:** GitHub Releases del repositorio `Fesorapp/wattatrading` (público). Cada release `vX.Y.Z` lleva el instalador de Windows (firmado con minisign para el actualizador), el APK de Android y los dos manifiestos (`latest.json` y `latest-android.json`).
 - **Windows:** actualizador oficial de Tauri (`tauri-plugin-updater` 2.14.1) con firma minisign.
 - **Android:** sin Play Store: la app descarga el APK del release, comprueba su SHA-256 y abre el instalador del sistema.
@@ -16,8 +16,8 @@ Guía del sistema de actualizaciones de la app de Windows y del APK de Android: 
 - Al abrirse (a los 6 s) y cada 6 horas la app consulta si hay versión nueva. No interrumpe: mientras no haya nada, no se ve nada.
 - Si hay versión nueva, desde la 0.3.2 aparece una **tarjeta flotante arriba a la derecha** (bajo la barra de título) con **«Salió WATATRADING X.Y.Z»** y el resumen de las **mejoras principales** (campo `highlights` del manifiesto, hasta 3 líneas; si el manifiesto no las trae, resume los puntos de las notas). **Actualizar** abre el diálogo con las novedades completas; **Luego** o la X la descarta igual que la píldora. Se oculta mientras el diálogo está abierto y en el móvil ocupa el ancho disponible bajo la cabecera.
 - Además se mantiene el **botón cian «Actualizar»** en la barra de título (en el móvil, icono; también está en el menú «Más» como **Actualizar a X.Y.Z**).
-- En **Cuenta y sincronización** (botón de cuenta de la barra de título), el pie muestra la versión instalada (`WATATRADING 0.3.3`), el enlace **Buscar actualizaciones** (responde «Estás al día.» o el error si no hay conexión) y, si existe una nueva, el botón cian **Nueva versión X.Y.Z · Actualizar**.
-- Cualquiera de esos botones abre el diálogo **Actualización disponible**: salto de versión (`0.3.2 → 0.3.3`), las novedades de la versión, **Actualizar ahora** y **Luego**. «Luego» oculta el aviso para esa versión concreta (en `localStorage`, clave `wata.update.dismissed.v1`); cuando salga otra versión, el aviso vuelve.
+- En **Cuenta y sincronización** (botón de cuenta de la barra de título), el pie muestra la versión instalada (`WATATRADING 0.3.4`), el enlace **Buscar actualizaciones** (responde «Estás al día.» o el error si no hay conexión) y, si existe una nueva, el botón cian **Nueva versión X.Y.Z · Actualizar**.
+- Cualquiera de esos botones abre el diálogo **Actualización disponible**: salto de versión (`0.3.3 → 0.3.4`), las novedades de la versión, **Actualizar ahora** y **Luego**. «Luego» oculta el aviso para esa versión concreta (en `localStorage`, clave `wata.update.dismissed.v1`); cuando salga otra versión, el aviso vuelve.
 
 ### Windows
 
@@ -125,6 +125,11 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 - **Android en móvil físico:** instala el APK de la versión `A`, publica `B` y abre la app: el aviso aparece; **Actualizar ahora** descarga, pide instalar y conserva los datos. La primera vez pedirá activar «Instalar apps desconocidas».
 
 ## Verificación
+
+### Publicación real 0.3.4 (2026-12-21)
+
+- **Release `v0.3.4`:** publicada el 2026-12-21T20:45:23Z con 4 archivos: `WATATRADING_0.3.4_x64-setup.exe` (8 324 698 bytes), `WATATRADING_0.3.4_android-arm64.apk` (22 347 164 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.4`, `highlights: ["Indicador LPWN superpuesto sobre las velas", "Panel LPWN fiel a TradingView y configurable por módulo", "Noticias de mercado en la portada y selector de activo por panel"]`, `pub_date: 2026-12-21T20:45:09.780Z` y firma minisign. `latest-android.json`: `version: 0.3.4`, `versionCode: 3004`, `size: 22347164`, `sha256: 52f41b6e3a3cc5b8e4eec02878b5d32dab9d44117bb8413128250a3e4d59155f` (igual al APK local) y los mismos `highlights`.
+- **Pendiente:** probar la actualización en un dispositivo Android físico (la 0.3.3 sigue instalada en el teléfono de prueba).
 
 ### Publicación real 0.3.3 y aviso flotante en vivo (2026-12-21)
 

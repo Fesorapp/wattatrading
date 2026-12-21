@@ -84,7 +84,7 @@ Ordenados por valor para quien usa la app. Marca cada punto al completarlo y an�
    - Kraken, OKX y otros exchanges con API pública sin clave; ampliar el catálogo popular y las monedas con nombre conocido.
 
 7. **Distribución**
-   - **Hecho (21-dic-2026):** repositorio público en GitHub (`Fesorapp/wattatrading`), releases `v0.1.0`/`v0.2.0` y flujo de publicación con `npm run release` (`scripts/release.mjs`); **actualizador automático** en Windows (plugin oficial de Tauri con firma minisign y NSIS pasivo) y en Android (aviso, descarga del APK con SHA-256 e instalador del sistema). Versión 0.3.3 (con aviso flotante de la versión nueva y sus mejoras principales desde la 0.3.2). Guía en [docs/UPDATES.md](docs/UPDATES.md).
+   - **Hecho (21-dic-2026):** repositorio público en GitHub (`Fesorapp/wattatrading`), releases `v0.1.0`/`v0.2.0` y flujo de publicación con `npm run release` (`scripts/release.mjs`); **actualizador automático** en Windows (plugin oficial de Tauri con firma minisign y NSIS pasivo) y en Android (aviso, descarga del APK con SHA-256 e instalador del sistema). Versión 0.3.4 (con LPWN fiel a TradingView y su overlay sobre las velas, noticias de mercado en la portada y selector de activo por panel; el aviso flotante de versión nueva funciona desde la 0.3.2). Guía en [docs/UPDATES.md](docs/UPDATES.md).
    - **Pendiente:** certificado de firma de código (Authenticode) para quitar el aviso de SmartScreen del instalador `.exe`; comprobar la CI de `.github/workflows/ci.yml` en GitHub Actions tras el primer envío.
 
 8. **Scripts wrun-ts, biblioteca, estrategias y testador (base hecha)**
