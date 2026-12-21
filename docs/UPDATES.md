@@ -123,7 +123,13 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
-_(Pendiente de completar con la prueba real de esta sesión.)_
+Prueba real del 2026-12-21 con las releases públicas `v0.3.0` y `v0.3.1` de `Fesorapp/wattatrading`:
+
+- **Releases y manifiestos:** `v0.3.0` y `v0.3.1` publicadas, cada una con el instalador NSIS, el APK arm64, `latest.json` y `latest-android.json` (4 archivos). `https://github.com/Fesorapp/wattatrading/releases/latest/download/latest.json` responde 200 con `version: 0.3.1`, `url` del instalador `WATATRADING_0.3.1_x64-setup.exe` (8 284 198 bytes) y firma cuyo comentario de confianza es `timestamp:1797839786 file:WATATRADING_0.3.1_x64-setup.exe version:0.3.1`. `latest-android.json` responde 200 con `version: 0.3.1`, `versionCode: 3001`, `size: 22226908` y `sha256: 7bb7a8615c5623cd341e8b7d0abe8bc8dcf195d39ab414f301cc4536088345a6`.
+- **Actualización automática en Windows (0.3.0 → 0.3.1):** se instaló la 0.3.0 en silencio (`WATATRADING_0.3.0_x64-setup.exe /S`, queda en `%LOCALAPPDATA%\WATATRADING`, `ProductVersion 0.3.0`) y se abrió. A los ~6 s del arranque apareció sola la píldora cian **Actualizar** en la barra de título (`aria-label`: «Nueva versión 0.3.1 disponible: actualizar»). Al pulsarla se abrió el diálogo con `0.3.0 → 0.3.1`, las novedades y los botones **Luego** / **Actualizar ahora**. Al pulsar **Actualizar ahora**, la 0.3.0 descargó el instalador firmado de la release `v0.3.1`, verificó la firma minisign, se cerró y lanzó el instalador en modo pasivo; el instalador aplicó 0.3.1 y reabrió la app sola (nuevo proceso desde `%LOCALAPPDATA%\WATATRADING`, `ProductVersion 0.3.1`). En la interfaz: pie «WATATRADING 0.3.1», sesión de la cuenta y estado «Sincronizado» intactos, sin botón de actualizar (ya es la última) y sin errores de página.
+- **Comprobación manual:** antes de publicar, «Buscar actualizaciones» con la última release sin `latest.json` (v0.2.0) mostró el error controlado en el pie del diálogo de cuenta; la traducción a español de los fallos habituales del plugin está cubierta por el test `errores_del_actualizador_se_traducen`.
+- **Limpieza:** tras la prueba se desinstaló la copia instalada (`uninstall.exe /S`): carpeta `%LOCALAPPDATA%\WATATRADING`, acceso directo del menú Inicio y clave de desinstalación eliminados.
+- **Pendiente:** probar la actualización en un teléfono Android físico (descarga del APK, SHA-256 y aviso de permiso de instalación); en esta sesión solo se verificaron el APK y `latest-android.json` publicados. El botón **Luego** y el flujo de permiso de Android tampoco se ejercitaron en la prueba real.
 
 ## Límites conocidos
 

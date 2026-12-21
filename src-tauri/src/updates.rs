@@ -46,6 +46,7 @@ pub struct InstallOutcome {
 pub struct AndroidManifest {
     pub version: String,
     #[serde(default)]
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub version_code: Option<u32>,
     pub url: String,
     #[serde(default)]

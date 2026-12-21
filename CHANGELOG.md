@@ -10,7 +10,7 @@ El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y e
 
 - **Windows — firma ligada a la versión:** `plugins.updater.requireSignedVersion: true` en `tauri.conf.json`; el actualizador exige que la versión firmada dentro del instalador (comentario de confianza de minisign) coincida con la del manifiesto `latest.json`, de modo que no se pueda reproducir un paquete antiguo válido.
 - **Mensajes en español:** `src-tauri/src/updates.rs` traduce los fallos más habituales del plugin antes de mostrarlos en el diálogo: «GitHub no devolvió un manifiesto de actualización válido.», «No hay conexión con GitHub para comprobar la actualización.» y «La firma de la actualización no es válida.».
-- **Verificado:** prueba de extremo a extremo del actualizador de Windows (0.3.0 instalada en silencio → aviso «Actualizar» → descarga firmada → instalación pasiva → reapertura sola en 0.3.1) y comprobación de los manifiestos y el APK de Android; detalle en [docs/UPDATES.md](docs/UPDATES.md).
+- **Verificado:** prueba de extremo a extremo del actualizador de Windows con releases reales (0.3.0 instalada en silencio → a los ~6 s aparece «Actualizar» → diálogo 0.3.0 → 0.3.1 → descarga firmada → instalación pasiva → reapertura sola en 0.3.1, con sesión y datos intactos) y comprobación de `latest.json`, `latest-android.json` (versionCode 3001, SHA-256 `7bb7a861…`) y el APK de 0.3.1; la actualización en teléfono físico queda pendiente de probar. Detalle en [docs/UPDATES.md](docs/UPDATES.md).
 
 ## [0.3.0] — 2026-12-21
 
