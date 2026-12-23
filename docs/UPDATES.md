@@ -126,6 +126,11 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
+### Publicación real 0.3.7 (2026-12-23)
+
+- **Release `v0.3.7`:** publicada el 2026-12-23 (`pub_date` del manifiesto: 2026-12-23T15:38:21.633Z) con 4 archivos: `WATATRADING_0.3.7_x64-setup.exe` (8 450 085 bytes), `WATATRADING_0.3.7_android-arm64.apk` (22 728 876 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.7`, `highlights: ["Interfaz Android estilo TradingView", "Leyenda del mapa de calor ocultable por completo"]` y firma minisign. `latest-android.json`: `version: 0.3.7`, `versionCode: 3007`, `size: 22728876`, `sha256: 14a972cae5e5da4f1aade3debd5589ff571bfa9ee55cf15c8244ead756483676` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.3.7` apunta al commit `523afc0` de `origin/main`. Verificado con `verify-release.mjs 0.3.7` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
+- **Pendiente:** probar la actualización en un dispositivo Android físico y en la app de escritorio instalada.
+
 ### Publicación real 0.3.6 (2026-12-23)
 
 - **Release `v0.3.6`:** publicada el 2026-12-23 (`pub_date` del manifiesto: 2026-12-23T05:02:43.419Z) con 4 archivos: `WATATRADING_0.3.6_x64-setup.exe` (8 448 276 bytes), `WATATRADING_0.3.6_android-arm64.apk` (22 727 540 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.6`, `highlights: ["Mapa de calor de liquidaciones", "Laboratorio de simulación y backtesting", "Open Interest real de Binance para el mapa", "Simulador wrun, LPWN y rango del gráfico"]` y firma minisign. `latest-android.json`: `version: 0.3.6`, `versionCode: 3006`, `size: 22727540`, `sha256: 0bfc0d4205b2d14dffc227386be1deef189ea3557b732e4354b24e91ed521c1a` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.3.6` apunta al commit `4db22b6` de `origin/main`. Verificado con `verify-release.mjs 0.3.6` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
