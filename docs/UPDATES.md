@@ -2,7 +2,7 @@
 
 Guía del sistema de actualizaciones de la app de Windows y del APK de Android: qué ve el usuario, cómo se firma y se publica una versión y cómo se comprueba que llega.
 
-## Estado (2026-12-21)
+## Estado (2026-12-23)
 
 - **Versión 0.3.6:** versión actual (la 0.3.0 fue la primera con actualizador; la 0.3.1 endurece la firma y mejora los avisos de error; la 0.3.2 añade el aviso flotante con las mejoras principales; la 0.3.3 fue una versión de servicio con el mismo código para estrenar ese aviso; la 0.3.4 añade el indicador LPWN superpuesto sobre las velas, el panel LPWN fiel a TradingView, las noticias de mercado en la portada y el selector de activo por panel; la 0.3.5 añade entrar en el móvil escaneando el QR del PC y recuperar la contraseña por código de un solo uso enviado por correo; la 0.3.6 añade el mapa de calor de liquidaciones con deslizador de umbral, el Laboratorio de simulación y backtesting, el Open Interest real de Binance y correcciones del simulador wrun, de LPWN y del rango del gráfico). La 0.2.0 no lo traía, así que para pasar de la 0.2.0 a la 0.3.x hay que instalar una vez a mano. A partir de la 0.3.0 las siguientes llegan solas en Windows y con aviso + instalador en Android.
 - **Canal:** GitHub Releases del repositorio `Fesorapp/wattatrading` (público). Cada release `vX.Y.Z` lleva el instalador de Windows (firmado con minisign para el actualizador), el APK de Android y los dos manifiestos (`latest.json` y `latest-android.json`).
@@ -125,6 +125,12 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 - **Android en móvil físico:** instala el APK de la versión `A`, publica `B` y abre la app: el aviso aparece; **Actualizar ahora** descarga, pide instalar y conserva los datos. La primera vez pedirá activar «Instalar apps desconocidas».
 
 ## Verificación
+
+### Publicación real 0.3.6 (2026-12-23)
+
+- **Release `v0.3.6`:** publicada el 2026-12-23 (`pub_date` del manifiesto: 2026-12-23T05:02:43.419Z) con 4 archivos: `WATATRADING_0.3.6_x64-setup.exe` (8 448 276 bytes), `WATATRADING_0.3.6_android-arm64.apk` (22 727 540 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.6`, `highlights: ["Mapa de calor de liquidaciones", "Laboratorio de simulación y backtesting", "Open Interest real de Binance para el mapa", "Simulador wrun, LPWN y rango del gráfico"]` y firma minisign. `latest-android.json`: `version: 0.3.6`, `versionCode: 3006`, `size: 22727540`, `sha256: 0bfc0d4205b2d14dffc227386be1deef189ea3557b732e4354b24e91ed521c1a` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.3.6` apunta al commit `4db22b6` de `origin/main`. Verificado con `verify-release.mjs 0.3.6` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
+- **Escritorio:** el exe release local (`src-tauri\target\release\wattatrading.exe`, compilado en 0.3.6) quedó abierto tras la publicación; la app instalada en `%LOCALAPPDATA%\WATATRADING` sigue en 0.3.5 hasta que se instale o actualice.
+- **Pendiente:** probar la actualización en un dispositivo Android físico y en la app de escritorio instalada.
 
 ### Publicación real 0.3.5 (2026-12-21)
 
