@@ -126,6 +126,11 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
+### Publicación real 0.3.8 (2026-12-23)
+
+- **Release `v0.3.8`:** publicada el 2026-12-23 (`pub_date` del manifiesto: 2026-12-23T17:53:02.699Z) con 4 archivos: `WATATRADING_0.3.8_x64-setup.exe` (8 459 811 bytes), `WATATRADING_0.3.8_android-arm64.apk` (22 730 836 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.8`, `highlights: ["Crypto Burbujas: burbujas interactivas, lista y mapa de calor", "Panel derecho con notificaciones, alertas, calendario y métricas", "Gráficos: pestañas, plantillas y captura para compartir", "Temporalidad de 4 horas y selector único de velas"]` y firma minisign. `latest-android.json`: `version: 0.3.8`, `versionCode: 3008`, `size: 22730836`, `sha256: 1b83b99aabac5b6a6c571b607d16a04556a54ef955089a4e1df6159eb06d6fe2` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.3.8` apunta al commit `68cd533` de `origin/main`. Verificado con `verify-release.mjs 0.3.8` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
+- **Pendiente:** probar la actualización en un dispositivo Android físico y en la app de escritorio instalada.
+
 ### Publicación real 0.3.7 (2026-12-23)
 
 - **Release `v0.3.7`:** publicada el 2026-12-23 (`pub_date` del manifiesto: 2026-12-23T15:38:21.633Z) con 4 archivos: `WATATRADING_0.3.7_x64-setup.exe` (8 450 085 bytes), `WATATRADING_0.3.7_android-arm64.apk` (22 728 876 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.7`, `highlights: ["Interfaz Android estilo TradingView", "Leyenda del mapa de calor ocultable por completo"]` y firma minisign. `latest-android.json`: `version: 0.3.7`, `versionCode: 3007`, `size: 22728876`, `sha256: 14a972cae5e5da4f1aade3debd5589ff571bfa9ee55cf15c8244ead756483676` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.3.7` apunta al commit `523afc0` de `origin/main`. Verificado con `verify-release.mjs 0.3.7` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
