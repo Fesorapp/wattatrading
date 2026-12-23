@@ -3,6 +3,7 @@ mod cache;
 mod exchanges;
 mod extras;
 mod fred;
+mod lab;
 pub mod bridge;
 pub mod market;
 pub mod mcp;
@@ -167,7 +168,11 @@ pub fn run() {
                         .build(),
                 )?;
             }
-            let data_dir = app.path().app_data_dir()?;
+            // `WATTATRADING_DATA_DIR` permite aislar una instancia de prueba (ver bridge.rs).
+            let data_dir = match bridge::app_data_dir() {
+                Some(dir) => dir,
+                None => app.path().app_data_dir()?,
+            };
             let storage = storage::Storage::new(data_dir.clone())
                 .map_err(|e| -> Box<dyn std::error::Error> { e.into() })?;
             let market = Arc::new(market::MarketService::new());
@@ -210,6 +215,9 @@ pub fn run() {
             extras::fetch_market_movers,
             extras::send_webhook,
             extras::save_export,
+            lab::lab_history_sync,
+            lab::lab_history_list,
+            lab::lab_history_read,
             accounts::account_status,
             accounts::account_sign_up,
             accounts::account_sign_in,

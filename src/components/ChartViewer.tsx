@@ -106,6 +106,8 @@ import {
   INTERVAL_LABELS,
   INTERVAL_SECONDS,
   INTERVAL_SHORT_LABELS,
+  RANGE_HINTS,
+  RANGE_LABELS,
   RANGES,
 } from "@/lib/market";
 import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
@@ -572,6 +574,8 @@ export interface ChartViewerProps {
   /** Intervalo seleccionado en la barra (puede ir un paso por delante mientras carga). */
   selectedInterval: IntervalKey;
   rangeKey: RangeKey;
+  /** Rango con el que se cargaron las velas actuales. */
+  dataRange: RangeKey;
   loading: boolean;
   error: string | null;
   live: LiveTick | null;
@@ -595,6 +599,7 @@ export function ChartViewer({
   interval,
   selectedInterval,
   rangeKey,
+  dataRange,
   loading,
   error,
   live,
@@ -691,7 +696,7 @@ export function ChartViewer({
   const intraday = INTERVAL_SECONDS[interval] < 86_400;
 
   const bars = React.useMemo<ChartBar[]>(
-    () => (data ? prepareBars(data.candles, intraday) : []),
+    () => (data ? prepareBars(data.candles, intraday, data.openInterest) : []),
     [data, intraday],
   );
   const candleBars = React.useMemo<Candle[]>(
@@ -1683,6 +1688,9 @@ export function ChartViewer({
             role="group"
             aria-label="Intervalo de las velas"
           >
+            <span className="pl-1.5 pr-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+              Velas
+            </span>
             {INTERVAL_BAR.filter((item) => allowedIntervals.includes(item)).map((item) => (
               <button
                 key={item}
@@ -1706,12 +1714,16 @@ export function ChartViewer({
             role="group"
             aria-label="Rango temporal"
           >
+            <span className="pl-1.5 pr-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+              Rango
+            </span>
             {RANGES.map((range) => (
               <button
                 key={range.key}
                 type="button"
                 onClick={() => onRange(range.key)}
                 aria-pressed={range.key === rangeKey}
+                title={RANGE_HINTS[range.key]}
                 className={cn(
                   "h-7 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]",
                   range.key === rangeKey
@@ -1719,7 +1731,7 @@ export function ChartViewer({
                     : "text-muted hover:text-fg",
                 )}
               >
-                {range.key}
+                {RANGE_LABELS[range.key]}
               </button>
             ))}
           </div>
@@ -2285,7 +2297,7 @@ export function ChartViewer({
                 interval={interval}
                 loading={loading}
                 live={live}
-                viewKey={`${symbol}|${rangeKey}|${interval}`}
+                viewKey={`${symbol}|${dataRange}|${interval}`}
                 workspace={workspace}
                 display={display}
                 appearanceKey={appearanceKey}

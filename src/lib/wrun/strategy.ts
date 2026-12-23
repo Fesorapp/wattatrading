@@ -18,6 +18,7 @@ export type StrategyExitReason =
   | "stop"
   | "objetivo"
   | "trail"
+  | "safety_stop"
   | "inversión"
   | "cierre"
   | "fin";
@@ -35,6 +36,23 @@ export interface WrunTrade {
   pnlPercent: number;
   fees: number;
   exitReason: StrategyExitReason;
+  /** Stop de seguridad anclado a la entrada (solo con protección del Laboratorio). */
+  stopPrice?: number;
+  /** Unidades × |entrada − stop de seguridad|. */
+  riskAmount?: number;
+  /** pnl / riskAmount. */
+  pnlR?: number;
+  /** El tope de capital impidió alcanzar al menos el 80 % del riesgo objetivo. */
+  sizedDown?: boolean;
+}
+
+/** Protección opcional del Laboratorio (retrocompatible: sin ella todo sigue igual). */
+export interface BrokerProtection {
+  riskPct?: number;
+  safetyStop?: { mode: "pct" | "atr"; value: number };
+  atr?: number[];
+  halfSpreadBps?: number;
+  allowedSide?: "long" | "both";
 }
 
 export interface WrunFill {
@@ -44,6 +62,10 @@ export interface WrunFill {
   side: "buy" | "sell";
   kind: "entry" | "exit";
   reason: string;
+  /** Unidades llenadas (opcional; lo rellena el broker). */
+  qty?: number;
+  /** Comisión de este llenado (opcional; lo rellena el broker). */
+  fee?: number;
 }
 
 export interface StrategyStats {
@@ -80,6 +102,22 @@ export interface WrunOpenPosition {
   unrealized: number;
 }
 
+/** Datos de la posición abierta que necesita el motor del Laboratorio. */
+export interface WrunOpenPositionInfo {
+  qty: number;
+  avgPrice: number;
+  entryIndex: number;
+  entryTime: number;
+  entryOrderId: number;
+  /** Stop de seguridad anclado a la entrada; NaN si no hay protección. */
+  safetyStop: number;
+  /** |qty| × |entrada − stop de seguridad|; NaN si no hay stop. */
+  riskAmount: number;
+  /** Comisión pagada al abrir. */
+  entryFee: number;
+  sizedDown: boolean;
+}
+
 export interface StrategyRunResult {
   config: WrunStrategyDef;
   equity: SeriesValues;
@@ -97,6 +135,9 @@ interface OpenPos {
   entryTime: number;
   entryFee: number;
   entryOrderId: number;
+  /** Stop de seguridad anclado a la entrada; NaN si no hay protección. */
+  safetyStop: number;
+  sizedDown: boolean;
 }
 
 interface PendingEntry {
@@ -152,9 +193,10 @@ export class StrategyBroker {
   private fills: WrunFill[] = [];
   private equity: SeriesValues = [];
   private feesPaid = 0;
+  private spreadCost = 0;
+  private slippageCost = 0;
   private barsInMarket = 0;
   private halted = false;
-  private openedThisBar = false;
   private currentIndex = -1;
   private currentBar: ChartBar | null = null;
   private currentTime = 0;
@@ -163,10 +205,12 @@ export class StrategyBroker {
   private maxDrawdown = 0;
   private maxDrawdownPercent = 0;
   private pendingHaltClose = false;
+  private readonly protection: BrokerProtection | null;
 
-  constructor(config: WrunStrategyDef, bars: ChartBar[]) {
+  constructor(config: WrunStrategyDef, bars: ChartBar[], protection?: BrokerProtection) {
     this.config = config;
     this.bars = bars;
+    this.protection = protection ?? null;
     this.cash = config.initialCapital;
     this.lastEquity = config.initialCapital;
     this.peakEquity = config.initialCapital;
@@ -176,6 +220,83 @@ export class StrategyBroker {
     this.currentIndex = index;
     this.currentBar = bar;
     this.currentTime = barSeconds(bar);
+  }
+
+  /* ---------------------- Accesores de solo lectura ---------------------- */
+
+  feesPaidTotal(): number {
+    return this.feesPaid;
+  }
+
+  spreadCostTotal(): number {
+    return this.spreadCost;
+  }
+
+  slippageCostTotal(): number {
+    return this.slippageCost;
+  }
+
+  currentTrades(): number {
+    return this.trades.length;
+  }
+
+  currentFills(): number {
+    return this.fills.length;
+  }
+
+  currentEquity(): number {
+    const equity = this.equityNow();
+    return Number.isFinite(equity) ? equity : this.lastEquity;
+  }
+
+  hasPosition(): boolean {
+    return this.pos !== null;
+  }
+
+  isHalted(): boolean {
+    return this.halted;
+  }
+
+  /** Stop de seguridad de la posición abierta; NaN si no hay posición o no hay protección. */
+  positionStop(): number {
+    return this.pos && Number.isFinite(this.pos.safetyStop) ? this.pos.safetyStop : NaN;
+  }
+
+  /** Operaciones cerradas hasta ahora (referencia interna de solo lectura). */
+  tradesList(): readonly WrunTrade[] {
+    return this.trades;
+  }
+
+  /** Llenados hasta ahora (referencia interna de solo lectura). */
+  fillsList(): readonly WrunFill[] {
+    return this.fills;
+  }
+
+  /** Datos de la posición abierta; null si no hay posición. */
+  openPositionInfo(): WrunOpenPositionInfo | null {
+    const pos = this.pos;
+    if (!pos) return null;
+    return {
+      qty: pos.qty,
+      avgPrice: pos.avgPrice,
+      entryIndex: pos.entryIndex,
+      entryTime: pos.entryTime,
+      entryOrderId: pos.entryOrderId,
+      safetyStop: pos.safetyStop,
+      riskAmount: Number.isFinite(pos.safetyStop)
+        ? Math.abs(pos.qty) * Math.abs(pos.avgPrice - pos.safetyStop)
+        : NaN,
+      entryFee: pos.entryFee,
+      sizedDown: pos.sizedDown,
+    };
+  }
+
+  /** Cierra toda la posición abierta al cierre (a mercado) de la vela actual. */
+  closePositionAtMarket(reason: StrategyExitReason): void {
+    if (!this.pos) return;
+    const price =
+      this.currentBar && Number.isFinite(this.currentBar.close) ? this.currentBar.close : this.lastEquity;
+    this.closeUnits(Math.abs(this.pos.qty), price, reason, true);
   }
 
   /* ---------------------- Órdenes recibidas del script ---------------------- */
@@ -240,6 +361,7 @@ export class StrategyBroker {
 
   private queueEntry(side: 1 | -1, id: number, qtyModeRaw: number, limitRaw: number, stopRaw: number): void {
     if (this.halted) return;
+    if (this.protection?.allowedSide === "long" && side === -1) return;
     if (this.config.allowEntryIn === "long" && side === -1) return;
     if (this.config.allowEntryIn === "short" && side === 1) return;
     const limit = finiteOrNaN(limitRaw);
@@ -294,7 +416,6 @@ export class StrategyBroker {
 
   beforeBar(index: number, bar: ChartBar): void {
     this.setMarket(index, bar);
-    this.openedThisBar = false;
     if (this.pendingHaltClose) {
       this.pendingHaltClose = false;
       if (this.pos) this.closeUnits(Math.abs(this.pos.qty), bar.open, "cierre", true);
@@ -327,8 +448,10 @@ export class StrategyBroker {
     // 3. Órdenes limitadas / stop en reposo dentro del rango de la vela.
     if (!this.halted) this.fillRestingEntries(bar);
 
-    // 4. Salidas (stop, objetivo, trailing) de una posición que ya venía abierta.
-    if (this.pos && !this.openedThisBar) this.checkExits(bar);
+    // 4. Salidas (stop, objetivo, trailing y stop de seguridad) de la posición,
+    //    también en la vela en que se abrió (una entrada a mercado puede tocar
+    //    el stop o el objetivo esa misma vela).
+    if (this.pos) this.checkExits(bar);
   }
 
   afterBar(bar: ChartBar): void {
@@ -340,10 +463,9 @@ export class StrategyBroker {
     this.equity.push(safeEquity);
     if (safeEquity > this.peakEquity) this.peakEquity = safeEquity;
     const dd = this.peakEquity - safeEquity;
-    if (dd > this.maxDrawdown) {
-      this.maxDrawdown = dd;
-      this.maxDrawdownPercent = this.peakEquity > 0 ? (dd / this.peakEquity) * 100 : 0;
-    }
+    if (dd > this.maxDrawdown) this.maxDrawdown = dd;
+    const ddPercent = this.peakEquity > 0 ? (dd / this.peakEquity) * 100 : 0;
+    if (ddPercent > this.maxDrawdownPercent) this.maxDrawdownPercent = ddPercent;
     if (
       !this.halted &&
       this.config.maxDrawdownPercent > 0 &&
@@ -415,19 +537,27 @@ export class StrategyBroker {
     limitBound: boolean,
   ): void {
     if (this.halted || !Number.isFinite(rawPrice) || rawPrice <= 0) return;
+    if (this.protection?.allowedSide === "long" && side === -1) return;
     if (this.pos) {
       const sameDirection = (this.pos.qty > 0 && side === 1) || (this.pos.qty < 0 && side === -1);
       if (sameDirection) return;
     }
-    const price = this.applySlippage(rawPrice, side === 1, limitBound);
+    const costs = this.applyMarketCosts(rawPrice, side === 1, limitBound);
+    const price = costs.price;
     if (!Number.isFinite(price) || price <= 0) return;
+    const safety = this.safetyStopFor(price, side);
+    if (safety.blocked) return;
 
-    // Cambio de dirección: se cierra la posición contraria al mismo precio.
+    // Cambio de dirección: se cierra la posición contraria al mismo precio y se
+    // conservan solo las salidas ya encoladas para la nueva entrada (.from).
     if (this.pos) {
+      const carried = this.pendingExits.filter((exit) => exit.from === orderId);
       this.closeUnits(Math.abs(this.pos.qty), rawPrice, "inversión", true);
+      this.pendingExits = carried;
     }
 
-    const units = this.sizeQty(qtyMode, price);
+    const sized = this.sizeQty(qtyMode, price, safety.stop);
+    const units = sized.units;
     if (!Number.isFinite(units) || units <= 0) return;
     const notional = units * price;
     const fee = (notional * this.config.commissionPercent) / 100;
@@ -437,6 +567,8 @@ export class StrategyBroker {
       this.cash += notional - fee;
     }
     this.feesPaid += fee;
+    this.slippageCost += units * costs.slippagePerUnit;
+    this.spreadCost += units * costs.spreadPerUnit;
     this.pos = {
       qty: side === 1 ? units : -units,
       avgPrice: price,
@@ -444,6 +576,8 @@ export class StrategyBroker {
       entryTime: this.currentTime,
       entryFee: fee,
       entryOrderId: orderId,
+      safetyStop: safety.stop,
+      sizedDown: sized.sizedDown,
     };
     this.fills.push({
       index: this.currentIndex,
@@ -452,20 +586,66 @@ export class StrategyBroker {
       side: side === 1 ? "buy" : "sell",
       kind: "entry",
       reason,
+      qty: units,
+      fee,
     });
-    this.openedThisBar = true;
   }
 
-  private sizeQty(qtyMode: number, price: number): number {
-    if (Number.isFinite(qtyMode)) {
-      if (qtyMode > 0) return qtyMode;
-      const percent = -qtyMode;
-      return ((percent / 100) * this.equityNow()) / price;
+  /**
+   * Stop de seguridad anclado a la entrada. `blocked` indica que la entrada no
+   * debe abrirse (modo ATR sin ATR finito en la vela de entrada).
+   */
+  private safetyStopFor(price: number, side: 1 | -1): { stop: number; blocked: boolean } {
+    const cfg = this.protection?.safetyStop;
+    if (!cfg) return { stop: NaN, blocked: false };
+    if (cfg.mode === "pct") {
+      if (!Number.isFinite(cfg.value) || cfg.value <= 0) return { stop: NaN, blocked: false };
+      return {
+        stop: side === 1 ? price * (1 - cfg.value / 100) : price * (1 + cfg.value / 100),
+        blocked: false,
+      };
     }
-    const cfg = this.config;
-    if (cfg.qtyType === "fixed") return cfg.qtyValue;
-    if (cfg.qtyType === "cash") return cfg.qtyValue / price;
-    return ((cfg.qtyValue / 100) * this.equityNow()) / price;
+    const atr = this.protection?.atr?.[this.currentIndex];
+    if (typeof atr !== "number" || !Number.isFinite(atr)) return { stop: NaN, blocked: true };
+    const stop = side === 1 ? price - cfg.value * atr : price + cfg.value * atr;
+    return { stop, blocked: !Number.isFinite(stop) };
+  }
+
+  private sizeQty(qtyMode: number, price: number, safetyStop: number): { units: number; sizedDown: boolean } {
+    const equity = this.equityNow();
+    let requested: number;
+    if (Number.isFinite(qtyMode)) {
+      if (qtyMode > 0) {
+        requested = qtyMode;
+      } else {
+        const percent = -qtyMode;
+        requested = ((percent / 100) * equity) / price;
+      }
+    } else {
+      const cfg = this.config;
+      if (cfg.qtyType === "fixed") requested = cfg.qtyValue;
+      else if (cfg.qtyType === "cash") requested = cfg.qtyValue / price;
+      else requested = ((cfg.qtyValue / 100) * equity) / price;
+    }
+    const riskPct = this.protection?.riskPct;
+    if (
+      this.protection === null ||
+      typeof riskPct !== "number" ||
+      !Number.isFinite(riskPct) ||
+      riskPct <= 0 ||
+      !Number.isFinite(safetyStop) ||
+      !(Math.abs(price - safetyStop) > 0) ||
+      !(equity > 0)
+    ) {
+      return { units: requested, sizedDown: false };
+    }
+    const riskObjective = (equity * riskPct) / 100;
+    const riskUnits = riskObjective / Math.abs(price - safetyStop);
+    const capitalUnits = equity / price;
+    const units = Number.isFinite(qtyMode)
+      ? Math.min(requested, riskUnits, capitalUnits)
+      : Math.min(riskUnits, capitalUnits);
+    return { units, sizedDown: capitalUnits < 0.8 * riskUnits };
   }
 
   private equityNow(): number {
@@ -473,10 +653,36 @@ export class StrategyBroker {
     return this.cash + (this.pos ? this.pos.qty * price : 0);
   }
 
-  private applySlippage(price: number, buying: boolean, limitBound: boolean): number {
-    if (limitBound || this.config.slippageBps <= 0) return price;
-    const factor = this.config.slippageBps / 10_000;
-    return buying ? price * (1 + factor) : price * (1 - factor);
+  /**
+   * Aplica deslizamiento y medio spread como movimiento adverso de precio en
+   * cada llenado a mercado y devuelve su coste por unidad por separado.
+   */
+  private applyMarketCosts(
+    rawPrice: number,
+    buying: boolean,
+    limitBound: boolean,
+  ): { price: number; slippagePerUnit: number; spreadPerUnit: number } {
+    if (limitBound || !Number.isFinite(rawPrice)) {
+      return { price: rawPrice, slippagePerUnit: 0, spreadPerUnit: 0 };
+    }
+    let price = rawPrice;
+    let slippagePerUnit = 0;
+    let spreadPerUnit = 0;
+    const slip = this.config.slippageBps;
+    if (Number.isFinite(slip) && slip > 0) {
+      const factor = slip / 10_000;
+      const next = buying ? price * (1 + factor) : price * (1 - factor);
+      slippagePerUnit = Math.abs(next - price);
+      price = next;
+    }
+    const halfSpread = this.protection?.halfSpreadBps;
+    if (typeof halfSpread === "number" && Number.isFinite(halfSpread) && halfSpread > 0) {
+      const factor = halfSpread / 10_000;
+      const next = buying ? price * (1 + factor) : price * (1 - factor);
+      spreadPerUnit = Math.abs(next - price);
+      price = next;
+    }
+    return { price, slippagePerUnit, spreadPerUnit };
   }
 
   private unrealized(price: number): number {
@@ -503,10 +709,12 @@ export class StrategyBroker {
 
   private closeUnits(unitsRaw: number, rawPrice: number, reason: StrategyExitReason, slippage: boolean): void {
     if (!this.pos) return;
-    const units = Math.min(Math.abs(this.pos.qty), unitsRaw);
+    const pos = this.pos;
+    const units = Math.min(Math.abs(pos.qty), unitsRaw);
     if (!(units > 0) || !Number.isFinite(rawPrice)) return;
-    const long = this.pos.qty > 0;
-    const price = this.applySlippage(rawPrice, !long, !slippage);
+    const long = pos.qty > 0;
+    const costs = this.applyMarketCosts(rawPrice, !long, !slippage);
+    const price = costs.price;
     const notional = units * price;
     const fee = (notional * this.config.commissionPercent) / 100;
     if (long) {
@@ -515,25 +723,36 @@ export class StrategyBroker {
       this.cash -= notional + fee;
     }
     this.feesPaid += fee;
-    const share = units / Math.abs(this.pos.qty);
-    const entryFeePart = this.pos.entryFee * share;
-    const gross = (price - this.pos.avgPrice) * (long ? units : -units);
+    this.slippageCost += units * costs.slippagePerUnit;
+    this.spreadCost += units * costs.spreadPerUnit;
+    const share = units / Math.abs(pos.qty);
+    const entryFeePart = pos.entryFee * share;
+    const gross = (price - pos.avgPrice) * (long ? units : -units);
     const pnl = gross - entryFeePart - fee;
-    const basis = this.pos.avgPrice * units;
-    this.trades.push({
-      index: this.pos.entryIndex,
+    const basis = pos.avgPrice * units;
+    const trade: WrunTrade = {
+      index: pos.entryIndex,
       exitIndex: this.currentIndex,
       side: long ? "long" : "short",
       qty: units,
-      entryPrice: this.pos.avgPrice,
+      entryPrice: pos.avgPrice,
       exitPrice: price,
-      entryTime: this.pos.entryTime,
+      entryTime: pos.entryTime,
       exitTime: this.currentTime,
       pnl,
       pnlPercent: basis > 0 ? (pnl / basis) * 100 : 0,
       fees: entryFeePart + fee,
       exitReason: reason,
-    });
+    };
+    if (this.protection) {
+      if (Number.isFinite(pos.safetyStop)) {
+        trade.stopPrice = pos.safetyStop;
+        trade.riskAmount = units * Math.abs(pos.avgPrice - pos.safetyStop);
+        trade.pnlR = trade.riskAmount > 0 ? pnl / trade.riskAmount : 0;
+      }
+      trade.sizedDown = pos.sizedDown;
+    }
+    this.trades.push(trade);
     this.fills.push({
       index: this.currentIndex,
       time: this.currentTime,
@@ -541,15 +760,31 @@ export class StrategyBroker {
       side: long ? "sell" : "buy",
       kind: "exit",
       reason,
+      qty: units,
+      fee,
     });
-    if (units >= Math.abs(this.pos.qty) - 1e-9) {
+    if (units >= Math.abs(pos.qty) - 1e-9) {
       this.pos = null;
       this.pendingExits = [];
       this.closeRequests = [];
     } else {
-      this.pos.qty -= long ? units : -units;
-      this.pos.entryFee -= entryFeePart;
+      pos.qty -= long ? units : -units;
+      pos.entryFee -= entryFeePart;
     }
+  }
+
+  /** Unidades que cierra una salida con su `qty` (positiva = unidades, negativa = % de la posición). */
+  private exitUnits(exit: PendingExit, positionUnits: number): number {
+    const qty = exit.qty;
+    if (!Number.isFinite(qty) || qty === 0) return positionUnits;
+    if (qty > 0) return Math.min(positionUnits, qty);
+    const percent = Math.min(100, -qty);
+    if (!(percent > 0)) return 0;
+    return Math.min(positionUnits, (positionUnits * percent) / 100);
+  }
+
+  private consumeExit(id: number): void {
+    this.pendingExits = this.pendingExits.filter((exit) => exit.id !== id);
   }
 
   private checkExits(bar: BarRange): void {
@@ -558,7 +793,9 @@ export class StrategyBroker {
     const high = Number.isFinite(bar.high) ? bar.high : bar.close;
     const low = Number.isFinite(bar.low) ? bar.low : bar.close;
     const long = this.pos.qty > 0;
-    for (const exit of this.pendingExits) {
+    const safety = this.pos.safetyStop;
+    for (const exit of [...this.pendingExits]) {
+      if (!this.pos) return;
       if (exit.from !== 0 && exit.from !== this.pos.entryOrderId) continue;
       let target = exit.limit;
       if (!Number.isFinite(target) && Number.isFinite(exit.profit)) {
@@ -579,18 +816,34 @@ export class StrategyBroker {
             : Math.min(stop, trailStop)
           : trailStop;
       }
+      // Stop efectivo: el más cercano entre el de la estrategia y el de seguridad.
+      let stopIsSafety = false;
+      if (Number.isFinite(safety)) {
+        if (!Number.isFinite(stop) || (long ? safety >= stop : safety <= stop)) {
+          stop = safety;
+          stopIsSafety = true;
+        }
+      }
       const stopHit = Number.isFinite(stop) && (long ? low <= stop : high >= stop);
       const targetHit = Number.isFinite(target) && (long ? high >= target : low <= target);
       if (stopHit) {
         // Pesimista: si la misma vela toca stop y objetivo, manda el stop.
         const price = long ? Math.min(open, stop) : Math.max(open, stop);
-        this.closeUnits(Math.abs(this.pos.qty), price, trailing ? "trail" : "stop", true);
-        return;
+        if (stopIsSafety) {
+          this.closeUnits(Math.abs(this.pos.qty), price, "safety_stop", true);
+          return;
+        }
+        const units = this.exitUnits(exit, Math.abs(this.pos.qty));
+        this.consumeExit(exit.id);
+        this.closeUnits(units, price, trailing ? "trail" : "stop", true);
+        continue;
       }
       if (targetHit) {
         const price = long ? Math.max(open, target) : Math.min(open, target);
-        this.closeUnits(Math.abs(this.pos.qty), price, "objetivo", true);
-        return;
+        const units = this.exitUnits(exit, Math.abs(this.pos.qty));
+        this.consumeExit(exit.id);
+        this.closeUnits(units, price, "objetivo", true);
+        continue;
       }
       if (trailing) {
         exit.trailExtreme = Number.isFinite(exit.trailExtreme)
@@ -600,6 +853,16 @@ export class StrategyBroker {
           : long
             ? high
             : low;
+      }
+    }
+    if (!this.pos) return;
+    // El stop de seguridad protege también sin salidas de estrategia pendientes
+    // y al remanente que deje un cierre parcial.
+    if (Number.isFinite(safety)) {
+      const safetyHit = long ? low <= safety : high >= safety;
+      if (safetyHit) {
+        const price = long ? Math.min(open, safety) : Math.max(open, safety);
+        this.closeUnits(Math.abs(this.pos.qty), price, "safety_stop", true);
       }
     }
   }

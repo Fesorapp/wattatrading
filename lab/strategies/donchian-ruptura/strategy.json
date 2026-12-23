@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "donchian-ruptura",
+  "name": "Ruptura Donchian",
+  "version": "0.1.0",
+  "level": 1,
+  "state": "borrador",
+  "family": "ruptura",
+  "hypothesisId": "H-003",
+  "lineage": {
+    "parent": null
+  },
+  "symbols": [
+    "BTCUSDT"
+  ],
+  "timeframe": "1h",
+  "params": {
+    "default": {
+      "canal": 20,
+      "salida": 10,
+      "atrPeriodo": 14,
+      "factor": 2
+    },
+    "sweep": {
+      "canal": [
+        16,
+        20,
+        24
+      ],
+      "factor": [
+        1.6,
+        2,
+        2.4
+      ]
+    }
+  },
+  "execution": {
+    "initialCapital": 10000,
+    "sizing": {
+      "type": "risk",
+      "riskPct": 1
+    },
+    "commissionBps": 5,
+    "halfSpreadBps": 1,
+    "slippageBps": 2,
+    "fillTiming": "next_open",
+    "allowedSide": "long",
+    "safetyStop": {
+      "mode": "atr",
+      "value": 2
+    },
+    "maxDrawdownPercent": 20
+  },
+  "code": {
+    "file": "strategy.wrun.ts",
+    "sha256": "f59a7d8a05d42c5451dfa01ecc0e23d0fd3b46efc42f675089532f5f5e21b95b"
+  },
+  "datasetId": null,
+  "audit": {
+    "lastAuditId": null,
+    "lastVerdict": null,
+    "lastScope": null
+  },
+  "frozen": null,
+  "ruleset": "lab-rules-v1"
+}

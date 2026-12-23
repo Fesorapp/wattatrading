@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
+  FlaskConical,
   Plus,
   RefreshCw,
   Star,
@@ -129,6 +130,7 @@ export interface CommandPaletteProps {
   onSelectRange: (key: RangeKey) => void;
   onRefresh: () => void;
   onTrade: (side: OrderSide) => void;
+  onOpenLab?: () => void;
 }
 
 export function CommandPalette({
@@ -145,6 +147,7 @@ export function CommandPalette({
   onSelectRange,
   onRefresh,
   onTrade,
+  onOpenLab,
 }: CommandPaletteProps) {
   const [query, setQuery] = React.useState("");
   const [category, setCategory] = React.useState<AssetCategory>("todas");
@@ -289,6 +292,23 @@ export function CommandPalette({
         run: () => onSelectRange(range.key),
       });
     }
+    if (onOpenLab) {
+      list.push({
+        id: "lab",
+        label: "Abrir Laboratorio",
+        hint: "Simulación educativa sin dinero real",
+        icon: <FlaskConical />,
+        keywords: [
+          "laboratorio",
+          "lab",
+          "simulación",
+          "simulacion",
+          "experimento",
+          "backtest",
+        ],
+        run: onOpenLab,
+      });
+    }
     return list;
   }, [
     tradable,
@@ -301,6 +321,7 @@ export function CommandPalette({
     onRemoveSymbol,
     onSelectRange,
     onRefresh,
+    onOpenLab,
   ]);
 
   const trimmed = query.trim();

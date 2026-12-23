@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "aud-cruce-emas-2atr-v0.1.0-is-3f9a1c02be44-1",
+  "expIds": [
+    "cruce-emas-2atr-v0.1.0-is-3f9a1c02be44",
+    "cruce-emas-2atr-v0.1.0-oos-7e6d5c4b3a2f"
+  ],
+  "strategy": {
+    "id": "cruce-emas-2atr",
+    "version": "0.1.0",
+    "codeSha256": "3f9a1c02be44a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a"
+  },
+  "scope": "N1->N2",
+  "ruleset": "lab-rules-v1",
+  "auditor": "agente-auditor",
+  "createdAt": "2026-12-21T12:00:00Z",
+  "checks": [
+    {
+      "id": "A.integridad-determinismo",
+      "result": "pass",
+      "observed": 2,
+      "threshold": 2,
+      "evidence": [
+        { "file": "experiment.json", "line": 1, "quote": "\"inputHash\": \"sha256:9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d2e1f0a9b8c\"" }
+      ]
+    },
+    {
+      "id": "B.lookahead",
+      "result": "pass",
+      "observed": 0,
+      "threshold": 0,
+      "evidence": [
+        { "file": "strategy.wrun.ts", "line": 42, "quote": "if (Cross(t, emaRapida, emaLenta) == 1) { broker.buy({ ... }); }" }
+      ]
+    },
+    {
+      "id": "D.muestra-concentracion",
+      "result": "pass",
+      "observed": 42,
+      "threshold": 30,
+      "evidence": [
+        { "file": "experiment.json", "line": 1, "quote": "\"trades\": 42" }
+      ]
+    },
+    {
+      "id": "I.matriz-riesgo",
+      "result": "pass",
+      "observed": 1.0,
+      "threshold": 2.0,
+      "evidence": [
+        { "file": "strategy.json", "line": 1, "quote": "\"sizing\": { \"type\": \"risk\", \"riskPct\": 1.0 }" }
+      ]
+    }
+  ],
+  "verdict": "APROBAR",
+  "levelGranted": 2,
+  "reasons": [
+    "Hashes y re-ejecucion determinista verificados en IS y OOS.",
+    "Sin look-ahead: senal en cierre de vela t y llenado en apertura de t+1; vela en curso excluida.",
+    "Muestra diaria suficiente (IS >= 30, OOS >= 10) y requisitos N2 de PF, neto, MaxDD, costes x2 y robustez cumplidos."
+  ],
+  "requiredActions": [],
+  "cloneSuggestion": null
+}

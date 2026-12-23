@@ -27,6 +27,8 @@ import {
   INTERVAL_BAR,
   INTERVAL_LABELS,
   INTERVAL_SHORT_LABELS,
+  RANGE_HINTS,
+  RANGE_LABELS,
   RANGES,
 } from "@/lib/market";
 import type {
@@ -417,6 +419,9 @@ export function InstrumentHeader({
               role="group"
               aria-label="Intervalo de las velas"
             >
+              <span className="shrink-0 pl-1.5 pr-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+                Velas
+              </span>
               {intervalButtons.map((interval) => (
                 <button
                   key={interval}
@@ -530,12 +535,16 @@ export function InstrumentHeader({
               role="group"
               aria-label="Rango temporal"
             >
+              <span className="shrink-0 pl-1.5 pr-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
+                Rango
+              </span>
               {RANGES.map((r) => (
                 <button
                   key={r.key}
                   type="button"
                   onClick={() => onRange(r.key)}
                   aria-pressed={r.key === rangeKey}
+                  title={RANGE_HINTS[r.key]}
                   className={cn(
                     "h-7 shrink-0 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
                     r.key === rangeKey
@@ -543,7 +552,7 @@ export function InstrumentHeader({
                       : "text-muted hover:text-fg",
                   )}
                 >
-                  {r.key}
+                  {RANGE_LABELS[r.key]}
                 </button>
               ))}
             </div>
@@ -555,7 +564,7 @@ export function InstrumentHeader({
                   title="Rango temporal"
                   className="inline-flex h-7 shrink-0 items-center gap-0.5 rounded-[8px] border border-line bg-panel-2 px-2 text-[10px] font-medium text-fg transition-colors duration-150 hover:border-line-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:order-3 lg:hidden"
                 >
-                  {rangeKey}
+                  {RANGE_LABELS[rangeKey]}
                   <ChevronDown className="h-3 w-3 text-muted" />
                 </button>
               </PopoverPrimitive.Trigger>
@@ -566,7 +575,7 @@ export function InstrumentHeader({
                   sideOffset={8}
                   collisionPadding={12}
                   aria-label="Elegir rango temporal"
-                  className="panel z-[70] flex w-[132px] max-w-[calc(100vw-1.5rem)] origin-[var(--radix-popover-content-transform-origin)] flex-col gap-0.5 p-1.5 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:duration-100 data-[state=open]:duration-150"
+                  className="panel z-[70] flex w-[148px] max-w-[calc(100vw-1.5rem)] origin-[var(--radix-popover-content-transform-origin)] flex-col gap-0.5 p-1.5 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:duration-100 data-[state=open]:duration-150"
                 >
                   {RANGES.map((r) => (
                     <PopoverPrimitive.Close asChild key={r.key}>
@@ -581,7 +590,7 @@ export function InstrumentHeader({
                             : "text-muted hover:bg-white/[0.06] hover:text-fg",
                         )}
                       >
-                        {r.key}
+                        {RANGE_LABELS[r.key]}
                         {r.key === rangeKey ? (
                           <Check className="h-3 w-3 text-brand" />
                         ) : null}

@@ -1,0 +1,231 @@
+{
+  "schemaVersion": 1,
+  "id": "lab-rules-v1",
+  "description": "Umbrales versionados del embudo N1 -> N2 -> N3 del Laboratorio (espejo maquina-legible de LAB_ARCHITECTURE_BLUEPRINT.md §4.5 y de lab/notes/04-riesgo-y-reglas-de-promocion.md). Cambiar un umbral exige una version nueva del ruleset; no es retroactiva.",
+  "marketPolicy": {
+    "kind": "spot",
+    "side": "long_flat",
+    "allowShorts": false,
+    "allowFunding": false,
+    "allowMargin": false,
+    "allowLeverage": false
+  },
+  "costs": {
+    "commissionBps": 5,
+    "halfSpreadBps": 1,
+    "slippageBps": 2,
+    "requiredNonZero": true,
+    "costStressMultiplier": 2
+  },
+  "risk": {
+    "riskPctDefault": 1,
+    "riskPctMax": 2,
+    "ruinPct": 20,
+    "safetyStopRequired": true,
+    "safetyStopAnchoredToEntry": true,
+    "maxParameters": 4,
+    "sizedDownMaxPct": 20,
+    "sizedDownLabel": "no evaluable a tamaño real"
+  },
+  "data": {
+    "datasetFrozenWithSha256": true,
+    "gapsPolicy": "reject",
+    "lastBarClosed": true,
+    "minBarsPerSplit": 200,
+    "maxBarsPerDataset": 9000,
+    "v1Exchanges": ["binance", "bybit"],
+    "v1MarketKind": "spot"
+  },
+  "partition": {
+    "scheme": "70/30",
+    "isPct": 70,
+    "oosPct": 30,
+    "oosMinPctOfHistory": 25,
+    "oosFrozen": true,
+    "oosRevealedOnce": true
+  },
+  "levels": {
+    "N1": {
+      "name": "estudio",
+      "requirements": {
+        "hypothesisRegistered": true,
+        "rulesUnambiguous": true,
+        "codeCompilable": true,
+        "strategyJsonAndChangelog": true,
+        "preflightOk": true,
+        "marketPolicy": "spot_long_flat",
+        "riskPctMax": 2,
+        "ruinPctMax": 20,
+        "costsNonZero": true,
+        "datasetFrozenWithSha256": true,
+        "qualityNoProhibitedGaps": true,
+        "lastBarClosed": true,
+        "partitionDefined": "70/30",
+        "oosFrozen": true,
+        "minClosedTrades": 10,
+        "belowMinTradesLabel": "muestra insuficiente",
+        "buyHoldNetPublished": true
+      },
+      "neverLabel": "rentable"
+    },
+    "N2": {
+      "name": "candidata",
+      "requirements": {
+        "hypothesisRegistered": true,
+        "rulesUnambiguous": true,
+        "codeCompilable": true,
+        "codeHash": true,
+        "preflightOk": true,
+        "dualReportWithAndWithoutCooldown": true,
+        "sizedDownMaxPct": 20,
+        "sizedDownFailLabel": "no evaluable a tamaño real",
+        "datasetFrozenWithSha256": true,
+        "qualityNoProhibitedGaps": true,
+        "lastBarClosed": true,
+        "partitionScheme": "70/30",
+        "oosMinPctOfHistory": 25,
+        "oosRevealedOnce": true,
+        "minTrades": {
+          "daily": { "is": 30, "oos": 10 },
+          "intraday": { "is": 100, "oos": 30 }
+        },
+        "shortSampleWarn": {
+          "dailyOosBelow": 20,
+          "intradayOosBelow": 50
+        },
+        "belowMinTradesLabel": "insuficiente, no sale de N1",
+        "profitFactorIsMin": 1.3,
+        "profitFactorOosMin": 1.2,
+        "profitFactorOosMinRatioOfIs": 0.7,
+        "netOosPositive": true,
+        "expectancyPositiveAfterCosts": true,
+        "maxDrawdownPctMax": 25,
+        "maxDrawdownAppliesTo": ["is", "oos"],
+        "costStress": {
+          "multiplier": 2,
+          "netOosPositive": true,
+          "profitFactorMin": 1.0
+        },
+        "netExcludingTop3Positive": true,
+        "top5MaxPctOfGross": 60,
+        "positiveThirdsIsMin": 2,
+        "thirdsIsTotal": 3,
+        "bothHalvesOosNonNegative": true,
+        "neighborRobustness": {
+          "rangePct": 20,
+          "minPassPct": 70,
+          "profitFactorMin": 1.1,
+          "noCliff": true
+        },
+        "maxParameters": 4,
+        "buyHoldNetComparison": {
+          "required": true,
+          "failsIfLosesAndNotLowerMaxDrawdown": true,
+          "losesWithLowerMaxDrawdown": "lo valora el Auditor"
+        },
+        "sharpeOosMin": 0.5,
+        "sharpeInformativeOnly": true,
+        "auditorVerdict": "APROBAR"
+      }
+    },
+    "N3": {
+      "name": "demo congelada",
+      "requirements": {
+        "hypothesisRegistered": true,
+        "rulesUnambiguous": true,
+        "frozen": true,
+        "frozenIncludes": ["frozenAt", "codeSha256", "inputHash", "datasetHash", "oosEnd"],
+        "codeAndParamsUntouched": true,
+        "preflightOk": true,
+        "dualReportWithAndWithoutCooldown": true,
+        "sizedDownMaxPct": 20,
+        "sizedDownFailLabel": "no evaluable a tamaño real",
+        "datasetFrozenAtStart": true,
+        "shadowBacktestSameForwardPeriod": true,
+        "minDemoWeeks": 4,
+        "minDemoSessions": 20,
+        "minForwardTrades": 5,
+        "reserveBelowForwardTrades": 10,
+        "reserveVerdictLabel": "APROBAR CON RESERVA",
+        "netForwardPositive": true,
+        "profitFactorForwardMin": 1.0,
+        "maxDrawdownForwardMaxRatioOfOos": 1.25,
+        "maxDrawdownForwardMaxPct": 25,
+        "shadowProfitFactorMinRatioOfOos": 0.5,
+        "weeklyReportsRequired": 4,
+        "hashesUnchanged": true,
+        "costStress": {
+          "multiplier": 2,
+          "netOosPositive": true,
+          "profitFactorMin": 1.0
+        },
+        "buyHoldNetComparison": true,
+        "auditorVerdict": "APROBAR"
+      }
+    }
+  },
+  "pause": {
+    "triggerConditions": {
+      "consecutiveLosses": 2,
+      "drawdownExceedsPctOfOosMaxDrawdown": 50,
+      "drawdownForwardExceedsRatioOfOos": 1.25,
+      "drawdownForwardExceedsPct": 25,
+      "rollingProfitFactor20TradesBelow": 1.0,
+      "consecutiveLosing4WeekPeriods": 2,
+      "codeOrParamsChanged": true,
+      "rebacktestDivergenceWithoutCause": true,
+      "datasetHashChanged": true,
+      "daysWithoutDataOrReport": 30
+    },
+    "action": "pausar y auditar",
+    "auditRequired": true,
+    "fixInHot": false,
+    "note": "Nunca 'arreglar' en caliente: cambio de codigo o parametros pasa a version nueva; el Auditor decide."
+  },
+  "clone": {
+    "changesPerClone": 1,
+    "changeKinds": ["param", "rule"],
+    "maxActiveClonesPerParent": 2,
+    "maxRunsPerMutation": 3,
+    "childLevel": "N1",
+    "requiresLineage": ["parentId", "parentVersion", "parentExpId", "change.target", "change.from", "change.to", "change.rationale"],
+    "parentUnchanged": true
+  },
+  "verdicts": {
+    "values": ["APROBAR", "PAUSAR", "CLONAR", "RECHAZAR"],
+    "hierarchy": ["RECHAZAR", "PAUSAR", "CLONAR", "APROBAR"],
+    "hierarchyNote": "Precedencia de mayor a menor severidad: RECHAZAR > PAUSAR > CLONAR > APROBAR.",
+    "promotionRequiresAuditorVerdict": "APROBAR",
+    "promotionRequiresAuditFile": true,
+    "levelGrantedOnlyByAuditor": true,
+    "powers": {
+      "APROBAR": "El Ejecutor actualiza level/state segun levelGranted.",
+      "PAUSAR": "state: pausada; sin promover ni seguir demo; el Estratega puede proponer version nueva.",
+      "CLONAR": "El Estratega crea hijo N1 con un unico cambio y linaje; el padre queda igual.",
+      "RECHAZAR": "Hipotesis a descartadas; sin mas runs de esa version; solo Teachme reabre."
+    },
+    "rejectTriggers": [
+      "integrity_or_causality_or_manipulation",
+      "hypothesis_falsified",
+      "mandatory_requirement_failed"
+    ],
+    "cloneInsteadOfRejectWhen": "fallo atribuible a un unico parametro o regla con vecindario positivo",
+    "pauseInsteadOfRejectWhen": ["insufficient_sample", "stress_failed"],
+    "auditChecklistIds": ["A", "B", "C", "D", "E", "F", "G", "H", "I"]
+  },
+  "audit": {
+    "checklist": {
+      "A": "Integridad y determinismo: hashes, version, re-ejecucion identica.",
+      "B": "Look-ahead: solo velas pasadas, fill en apertura siguiente, warmup, vela en curso excluida, salida pesimista.",
+      "C": "Overfitting: <= 4 parametros, grid preregistrado, runs de la familia, OOS evaluado una sola vez.",
+      "D": "Muestra y concentracion: umbrales de trades, trades/anio, racha maxima de perdidas, neto ex-top-3, peso del top-5, subperiodos.",
+      "E": "Costes: realistas, prueba costes x2, peso de comisiones, halted.",
+      "F": "IS/OOS y robustez: PF, neto, DD, B&H neto, degradacion, vecinos +/-20 %, acantilados.",
+      "G": "Huecos y datos: gaps adversos > 2*ATR en entradas/stops, velas sin volumen, estres en el historico, posicion abierta final.",
+      "H": "Linaje: un solo cambio, version, CHANGELOG, presupuesto de clones.",
+      "I": "Matriz de riesgo: preflight, stop de seguridad, avisos de sizedDown."
+    },
+    "scopes": ["N1->N2", "N2->N3", "continuidad"],
+    "onlyAuditorWritesAuditJson": true
+  }
+}

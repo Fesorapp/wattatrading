@@ -23,6 +23,15 @@ pub struct ChartEvent {
     pub value: Option<f64>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenInterestPoint {
+    /// Marca temporal Unix en segundos (inicio del periodo).
+    pub time: i64,
+    /// Open interest nocional en dólares estadounidenses.
+    pub value: f64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChartResponse {
@@ -40,6 +49,9 @@ pub struct ChartResponse {
     pub day_low: Option<f64>,
     pub volume: Option<f64>,
     pub candles: Vec<Candle>,
+    /// Historial de open interest (dólares) de cripto para el heatmap de liquidaciones.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_interest: Option<Vec<OpenInterestPoint>>,
     /// "miss" (llamada a Yahoo), "hit" (caché) o "stale" (último buen dato conocido).
     pub cache: String,
     pub age: u64,

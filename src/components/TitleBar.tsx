@@ -7,6 +7,7 @@ import {
   Check,
   DatabaseBackup,
   Download,
+  FlaskConical,
   Keyboard,
   LayoutGrid,
   Minus,
@@ -59,6 +60,7 @@ export function TitleBar({
   onOpenAlerts,
   onOpenResearch,
   onOpenMultiChart,
+  onOpenLab,
   onOpenBackup,
   account,
   onOpenAccount,
@@ -76,6 +78,7 @@ export function TitleBar({
   onOpenAlerts?: () => void;
   onOpenResearch?: () => void;
   onOpenMultiChart?: () => void;
+  onOpenLab?: () => void;
   onOpenBackup?: () => void;
   account?: AccountStatus | null;
   onOpenAccount?: () => void;
@@ -101,6 +104,7 @@ export function TitleBar({
   const hasMoreTools = Boolean(
     onOpenMultiChart ||
       onOpenResearch ||
+      onOpenLab ||
       onOpenBackup ||
       onOpenShortcuts ||
       (updateVersion && onOpenUpdate),
@@ -170,6 +174,17 @@ export function TitleBar({
               className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:inline-flex lg:h-7 lg:w-7"
             >
               <BarChart3 className="h-3.5 w-3.5" />
+            </button>
+          ) : null}
+          {onOpenLab ? (
+            <button
+              type="button"
+              onClick={onOpenLab}
+              title="Laboratorio"
+              aria-label="Laboratorio"
+              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:inline-flex lg:h-7 lg:w-7"
+            >
+              <FlaskConical className="h-3.5 w-3.5" />
             </button>
           ) : null}
           {updateVersion && onOpenUpdate ? (
@@ -307,6 +322,19 @@ export function TitleBar({
                     >
                       <BarChart3 className="h-4 w-4 shrink-0 text-muted" />
                       Centro de análisis
+                    </button>
+                  ) : null}
+                  {onOpenLab ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenLab();
+                      }}
+                      className={MORE_ITEM}
+                    >
+                      <FlaskConical className="h-4 w-4 shrink-0 text-muted" />
+                      Laboratorio
                     </button>
                   ) : null}
                   {onOpenBackup ? (

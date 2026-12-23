@@ -50,6 +50,7 @@ import { ResearchDock } from "@/components/ResearchDock";
 import { LedgerPanel } from "@/components/LedgerPanel";
 import { MultiChartWorkspace } from "@/components/MultiChartWorkspace";
 import { BackupDialog } from "@/components/BackupDialog";
+import { LabView } from "@/components/lab/LabView";
 import { applyAppearanceToDocument } from "@/lib/appearance";
 import { prepareBars } from "@/lib/chartTime";
 import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
@@ -139,6 +140,8 @@ export default function App() {
   const [chart, setChart] = React.useState<ChartResponse | null>(null);
   // Intervalo con el que se cargó `chart`, para no redibujarlo con otro distinto mientras llega el nuevo.
   const [chartInterval, setChartInterval] = React.useState<IntervalKey>("1d");
+  // Rango con el que se cargó `chart` (mismo motivo que `chartInterval`).
+  const [chartRange, setChartRange] = React.useState<RangeKey>("6M");
   const [chartLoading, setChartLoading] = React.useState(true);
   const [chartError, setChartError] = React.useState<string | null>(null);
   const [chartNonce, setChartNonce] = React.useState(0);
@@ -148,6 +151,7 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [researchOpen, setResearchOpen] = React.useState(false);
   const [multiOpen, setMultiOpen] = React.useState(false);
+  const [labOpen, setLabOpen] = React.useState(false);
   const [backupOpen, setBackupOpen] = React.useState(false);
   const [account, setAccount] = React.useState<AccountStatus | null>(null);
   const [accountOpen, setAccountOpen] = React.useState(false);
@@ -520,6 +524,7 @@ export default function App() {
     }
     let cancelled = false;
     const requestInterval = intervalKey;
+    const requestRange = rangeKey;
     setChartLoading(true);
     setChartError(null);
     api
@@ -528,6 +533,7 @@ export default function App() {
         if (cancelled) return;
         setChart(response);
         setChartInterval(requestInterval);
+        setChartRange(requestRange);
         setChartLoading(false);
       })
       .catch((error: unknown) => {
@@ -729,6 +735,7 @@ export default function App() {
         if (cancelled) return;
         setChart(response);
         setChartInterval(chartInterval);
+        setChartRange(rangeKey);
         setChartError(null);
       } catch {
         // Refresco silencioso: si falla, el siguiente tick o intento lo corrige.
@@ -1238,6 +1245,7 @@ export default function App() {
             onOpenShortcuts={() => setShortcutsOpen(true)}
             onOpenResearch={() => setResearchOpen(true)}
             onOpenMultiChart={() => setMultiOpen(true)}
+            onOpenLab={() => setLabOpen(true)}
             onOpenBackup={() => setBackupOpen(true)}
             alertCount={state.settings.alerts.filter((rule) => rule.enabled).length}
             onOpenAlerts={() => {
@@ -1259,6 +1267,7 @@ export default function App() {
               interval={chartInterval}
               selectedInterval={intervalKey}
               rangeKey={rangeKey}
+              dataRange={chartRange}
               loading={chartLoading}
               error={chartError}
               live={chartLive}
@@ -1575,6 +1584,7 @@ export default function App() {
           onSelectRange={changeRange}
           onRefresh={refreshChart}
           onTrade={(side) => requestTrade(symbol, side)}
+          onOpenLab={() => setLabOpen(true)}
         />
 
         <Toasts items={toasts} onDismiss={dismissToast} />
@@ -1659,6 +1669,7 @@ export default function App() {
           onInstall={() => void update.install()}
           onDismiss={update.dismiss}
         />
+        {labOpen ? <LabView onClose={() => setLabOpen(false)} /> : null}
       </div>
     </TooltipProvider>
   );

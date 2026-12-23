@@ -59,6 +59,11 @@ async function resolveBackend(): Promise<"tauri" | "demo"> {
   return "demo";
 }
 
+/** true solo si el puente IPC pertenece a Wattatrading (no a otra app Tauri que hospede la página). */
+export async function hasNativeBackend(): Promise<boolean> {
+  return (await resolveBackend()) === "tauri";
+}
+
 async function call<T>(
   command: string,
   args?: Record<string, unknown>,

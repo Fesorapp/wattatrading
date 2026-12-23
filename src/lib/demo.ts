@@ -33,6 +33,7 @@ import type {
   MarketNewsItem,
   MoverRow,
   NewsItem,
+  OpenInterestPoint,
   OptionQuote,
   OptionsSnapshot,
   Quote,
@@ -354,6 +355,24 @@ function demoChart(
       : candle.close * (0.97 + (0.03 * index) / Math.max(1, candles.length - 1)),
   );
 
+  // Open interest sintético (dólares) para el heatmap de liquidaciones en modo demo:
+  // nivel típico proporcional al giro negociado y flujos ligados a la dirección de la vela.
+  const oiRng = mulberry32(hashString(`${symbol}|open-interest`));
+  const turnovers = candles.map((candle) => candle.close * candle.volume).sort((a, b) => a - b);
+  const medianTurnover = turnovers[Math.floor(turnovers.length / 2)] ?? 0;
+  const baseOi = Math.max(50_000_000, medianTurnover * (step >= 86_400 ? 0.5 : 18));
+  let oi = baseOi;
+  const openInterest: OpenInterestPoint[] = candles.map((candle) => {
+    const turnover = candle.close * candle.volume;
+    const bias = candle.close >= candle.open ? 1 : -1;
+    // Flujo mixto: la mayoría sigue el color de la vela y una parte abre en contra,
+    // para que la demo muestre niveles largos y cortos como los datos reales.
+    const direction = oiRng() < 0.68 ? bias : -bias;
+    const flow = turnover * 0.04 * (0.35 + oiRng() * 1.3) * direction * (step >= 86_400 ? 0.5 : 1);
+    oi = Math.max(baseOi * 0.3, oi + flow - (oi - baseOi) * 0.06);
+    return { time: candle.time, value: oi };
+  });
+
   return {
     symbol,
     name: asset.name,
@@ -371,6 +390,7 @@ function demoChart(
     dayLow: Math.min(target, asset.price) * 0.994,
     volume: demoQuote(symbol, now).volume,
     candles,
+    openInterest,
     cache: "demo",
     age: 0,
     events,
@@ -1030,7 +1050,7 @@ export async function demoCall<T>(
     case "app_info":
       return {
         name: "WATATRADING",
-        version: "0.2.0",
+        version: "0.3.6",
         dataDir: "navegador (modo demo)",
         stateFile: "localStorage",
         platform: "web",

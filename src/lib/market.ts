@@ -75,6 +75,32 @@ export function rangeDef(key: RangeKey): RangeDef {
   return RANGES.find((r) => r.key === key) ?? RANGES[4];
 }
 
+/** Texto del botón de rango: en palabras para no confundirlo con las velas (D, S, M). */
+export const RANGE_LABELS: Record<RangeKey, string> = {
+  "1D": "1 día",
+  "5D": "5 días",
+  "1M": "1 mes",
+  "3M": "3 meses",
+  "6M": "6 meses",
+  YTD: "YTD",
+  "1A": "1 año",
+  "5A": "5 años",
+  MAX: "Máx",
+};
+
+/** Ayuda emergente de cada rango. */
+export const RANGE_HINTS: Record<RangeKey, string> = {
+  "1D": "Último día",
+  "5D": "Últimos 5 días",
+  "1M": "Último mes",
+  "3M": "Últimos 3 meses",
+  "6M": "Últimos 6 meses",
+  YTD: "Año en curso",
+  "1A": "Último año",
+  "5A": "Últimos 5 años",
+  MAX: "Todo el histórico",
+};
+
 export const INTERVAL_LABELS: Record<IntervalKey, string> = {
   "1m": "1 min",
   "2m": "2 min",

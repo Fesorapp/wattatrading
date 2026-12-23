@@ -1,0 +1,66 @@
+{
+  "schemaVersion": 1,
+  "id": "rsi-reversion",
+  "name": "Reversión RSI",
+  "version": "0.1.0",
+  "level": 1,
+  "state": "borrador",
+  "family": "reversion",
+  "hypothesisId": "H-002",
+  "lineage": {
+    "parent": null
+  },
+  "symbols": [
+    "BTCUSDT"
+  ],
+  "timeframe": "1h",
+  "params": {
+    "default": {
+      "periodo": 14,
+      "sobreventa": 30,
+      "salida": 55,
+      "maxVelas": 20
+    },
+    "sweep": {
+      "sobreventa": [
+        24,
+        30,
+        36
+      ],
+      "salida": [
+        50,
+        55,
+        60
+      ]
+    }
+  },
+  "execution": {
+    "initialCapital": 10000,
+    "sizing": {
+      "type": "risk",
+      "riskPct": 1
+    },
+    "commissionBps": 5,
+    "halfSpreadBps": 1,
+    "slippageBps": 2,
+    "fillTiming": "next_open",
+    "allowedSide": "long",
+    "safetyStop": {
+      "mode": "pct",
+      "value": 4
+    },
+    "maxDrawdownPercent": 20
+  },
+  "code": {
+    "file": "strategy.wrun.ts",
+    "sha256": "177d65e83e20d4a2c1fa99c6ae9bea465ecb942abcc6798afa933ad0aadeec81"
+  },
+  "datasetId": null,
+  "audit": {
+    "lastAuditId": null,
+    "lastVerdict": null,
+    "lastScope": null
+  },
+  "frozen": null,
+  "ruleset": "lab-rules-v1"
+}

@@ -1,0 +1,64 @@
+{
+  "schemaVersion": 1,
+  "id": "cruce-emas-2atr",
+  "name": "Cruce de EMAs",
+  "version": "0.1.0",
+  "level": 1,
+  "state": "borrador",
+  "family": "cruce-emas",
+  "hypothesisId": "H-001",
+  "lineage": {
+    "parent": null
+  },
+  "symbols": [
+    "BTCUSDT"
+  ],
+  "timeframe": "1h",
+  "params": {
+    "default": {
+      "rapida": 20,
+      "lenta": 50
+    },
+    "sweep": {
+      "rapida": [
+        16,
+        20,
+        24
+      ],
+      "lenta": [
+        40,
+        50,
+        60
+      ]
+    }
+  },
+  "execution": {
+    "initialCapital": 10000,
+    "sizing": {
+      "type": "risk",
+      "riskPct": 1
+    },
+    "commissionBps": 5,
+    "halfSpreadBps": 1,
+    "slippageBps": 2,
+    "fillTiming": "next_open",
+    "allowedSide": "long",
+    "safetyStop": {
+      "mode": "atr",
+      "value": 2
+    },
+    "maxDrawdownPercent": 20
+  },
+  "code": {
+    "file": "strategy.wrun.ts",
+    "sha256": "f1e5bbb089c24becd88097d700c1d01b1efc38f311d9bf3e97274f2a9d76f2aa"
+  },
+  "datasetId": null,
+  "audit": {
+    "lastAuditId": null,
+    "lastVerdict": null,
+    "lastScope": null
+  },
+  "frozen": null,
+  "ruleset": "lab-rules-v1"
+}

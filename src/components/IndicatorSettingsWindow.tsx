@@ -1,7 +1,8 @@
 import * as React from "react";
 import { ChevronDown, Eye, EyeOff, GripVertical, RotateCcw, Trash2, X } from "lucide-react";
-import { IndicatorParamInput } from "@/components/IndicatorParamInput";
+import { IndicatorParamInput, IndicatorParamSlider } from "@/components/IndicatorParamInput";
 import type { IndicatorMeta } from "@/lib/indicators";
+import { liquidationPaletteGradient } from "@/lib/liquidationHeatmap";
 import type { IndicatorConfig } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -107,7 +108,12 @@ export function IndicatorSettingsWindow({
   const modules = meta.modules ?? [];
   const hasModules = modules.length > 0;
   const booleanParams = meta.params.filter((param) => param.boolean);
-  const numericParams = meta.params.filter((param) => !param.boolean && !param.color && !param.options);
+  const numericParams = meta.params.filter(
+    (param) => !param.boolean && !param.color && !param.options && !param.slider,
+  );
+  // Pista del deslizador con la paleta del mapa para ver qué intensidad se recorta.
+  const sliderTrack =
+    meta.kind === "liq_heatmap" ? liquidationPaletteGradient(config.params.palette) : undefined;
   // Módulos desplegados en el acordeón, ligados al indicador: al cambiar de indicador
   // se abre solo el primero y los demás quedan como filas compactas.
   const [openState, setOpenState] = React.useState<{
@@ -207,7 +213,11 @@ export function IndicatorSettingsWindow({
                   : true;
                 const moduleParams = meta.params.filter((param) => param.module === module.id);
                 const numeric = moduleParams.filter(
-                  (param) => !param.boolean && !param.color && !param.options && param.key !== module.toggle,
+                  (param) =>
+                    !param.boolean && !param.color && !param.options && !param.slider && param.key !== module.toggle,
+                );
+                const sliders = moduleParams.filter(
+                  (param) => param.slider && param.key !== module.toggle,
                 );
                 const selects = moduleParams.filter((param) => Boolean(param.options));
                 const booleans = moduleParams.filter(
@@ -322,6 +332,22 @@ export function IndicatorSettingsWindow({
                                 </label>
                               );
                             })}
+                          </div>
+                        ) : null}
+
+                        {sliders.length > 0 ? (
+                          <div className="mt-2 space-y-1.5 max-lg:space-y-2">
+                            {sliders.map((param) => (
+                              <IndicatorParamSlider
+                                key={param.key}
+                                value={numberValue(param.key, param.default)}
+                                param={param}
+                                onChange={(value) => onChange(param.key, value)}
+                                track={sliderTrack}
+                                accent={color}
+                                unit={meta.kind === "liq_heatmap" ? " %" : ""}
+                              />
+                            ))}
                           </div>
                         ) : null}
 

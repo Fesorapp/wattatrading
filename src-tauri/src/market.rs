@@ -8,7 +8,8 @@ use crate::cache::TtlCache;
 use crate::exchanges::{self, Exchange};
 use crate::fred::parse_fred_csv;
 use crate::models::{
-    ChartEvent, ChartResponse, Candle, FredPoint, Quote, SearchResult, SparkSeries,
+    ChartEvent, ChartResponse, Candle, FredPoint, OpenInterestPoint, Quote, SearchResult,
+    SparkSeries,
 };
 use crate::upstream::{encode_component, Yahoo, TOOL_UA, YAHOO_BASE};
 use serde_json::Value;
@@ -20,6 +21,8 @@ const TTL_CHART_LIVE: u64 = 5;
 const TTL_CHART_PAST: u64 = 60;
 const TTL_CHART_LONG: u64 = 300;
 const TTL_QUOTE: u64 = 4;
+/// El open interest histórico de Binance cambia por periodo; 5 min basta y evita golpear la API.
+const TTL_OPEN_INTEREST: u64 = 300;
 const TTL_SPARK: u64 = 60;
 const TTL_SEARCH: u64 = 60;
 const TTL_SEARCH_EMPTY: u64 = 5;
@@ -337,9 +340,51 @@ impl MarketService {
             candles = candles[start..].to_vec();
         }
         let mut parsed = chart_from_candles(exchange, raw, candles)?;
+        parsed.open_interest = self.open_interest_history(exchange, raw, interval).await;
         parsed.cache = cache_flag;
         parsed.age = age_flag;
         Ok(parsed)
+    }
+
+    /// Historial de open interest nocional (dólares) del perpetuo USDT-M de Binance.
+    /// Solo aplica a pares USDT en intervalos soportados; si falla, devuelve None y el
+    /// heatmap de liquidaciones usa su proxy de volumen.
+    async fn open_interest_history(
+        &self,
+        exchange: Exchange,
+        raw: &str,
+        interval: &str,
+    ) -> Option<Vec<OpenInterestPoint>> {
+        if matches!(exchange, Exchange::Coinbase | Exchange::Yahoo) {
+            return None;
+        }
+        let symbol = exchanges::open_interest_symbol(raw)?;
+        let period = exchanges::open_interest_period(interval)?;
+        let mut points: Vec<OpenInterestPoint> = Vec::new();
+        let mut end_time: Option<i64> = None;
+        for _ in 0..2 {
+            let url = exchanges::binance_open_interest_url(&symbol, period, 500, end_time);
+            let Ok((body, _, _)) = self.fetch_for(&url, TTL_OPEN_INTEREST, "Binance Futuros").await
+            else {
+                break;
+            };
+            let batch = exchanges::parse_binance_open_interest(&body);
+            if batch.is_empty() {
+                break;
+            }
+            let earliest = batch.first().map(|p| p.time).unwrap_or(0);
+            points.extend(batch);
+            if earliest <= 0 {
+                break;
+            }
+            end_time = Some(earliest * 1000 - 1);
+        }
+        if points.is_empty() {
+            return None;
+        }
+        points.sort_by_key(|p| p.time);
+        points.dedup_by_key(|p| p.time);
+        Some(points)
     }
 
     // ---- quotes ---------------------------------------------------------------------------
@@ -969,6 +1014,7 @@ fn chart_from_candles(
         day_low: day_low.is_finite().then_some(day_low),
         volume: day_volume.is_finite().then_some(day_volume),
         candles,
+        open_interest: None,
         cache: "miss".to_string(),
         age: 0,
         events: None,
@@ -1109,6 +1155,7 @@ pub fn parse_chart(body: &Value, symbol: &str) -> Result<ChartResponse, String> 
         day_low: num_from(&meta, "regularMarketDayLow"),
         volume: num_from(&meta, "regularMarketVolume"),
         candles,
+        open_interest: None,
         cache: "miss".to_string(),
         age: 0,
         events,

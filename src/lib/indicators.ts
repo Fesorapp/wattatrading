@@ -1,4 +1,20 @@
 import type { ChartBar } from "@/lib/chartTime";
+import type { HeatmapLayerData } from "@/lib/heatmapPrimitive";
+import {
+  DEFAULT_LIQ_HEATMAP,
+  LIQ_FALL_OPTIONS,
+  LIQ_MIX_OPTIONS,
+  LIQ_PALETTE_OPTIONS,
+  LIQ_SOURCE_OPTIONS,
+  LIQ_SPLIT_OPTIONS,
+  buildLiquidationHeatmap,
+  type LiqFallOption,
+  type LiqMixOption,
+  type LiqPaletteOption,
+  type LiqSourceOption,
+  type LiqSplitOption,
+  type LiquidationHeatmapConfig,
+} from "@/lib/liquidationHeatmap";
 import { INTERVAL_SECONDS } from "@/lib/market";
 import type {
   IndicatorConfig,
@@ -47,6 +63,8 @@ export interface LineSpec {
   markers?: OverlayMarker[];
   /** Fondo de color por vela (`bgcolor()` del Pine), indexado por vela. */
   tints?: Array<{ index: number; color: string }>;
+  /** Capa de mapa de calor (celdas precio × tiempo) dibujada detrás de las velas. */
+  heatmap?: HeatmapLayerData;
   /** Serie auxiliar: no aparece en la leyenda ni en la lista lateral. */
   aux?: boolean;
 }
@@ -73,6 +91,8 @@ export interface IndicatorParamMeta {
   color?: boolean;
   /** Desplegable: se guarda como texto y debe ser una de las opciones. */
   options?: string[];
+  /** Deslizador continuo en la ventana de configuración (en lugar de campo numérico). */
+  slider?: boolean;
   /** Módulo al que pertenece el parámetro en indicadores compuestos. */
   module?: string;
 }
@@ -129,6 +149,20 @@ function PM(
 
 function BM(module: string, key: string, label: string, def: number): IndicatorParamMeta {
   return { ...B(key, label, def), module };
+}
+
+/** Deslizador de un módulo: rango continuo con el valor visible. */
+function SM(
+  module: string,
+  key: string,
+  label: string,
+  min: number,
+  max: number,
+  step: number,
+  def: number,
+  integer = false,
+): IndicatorParamMeta {
+  return { ...P(key, label, min, max, step, def, integer), module, slider: true };
 }
 
 function C(module: string, key: string, label: string, def: string): IndicatorParamMeta {
@@ -198,6 +232,7 @@ export const INDICATOR_META: IndicatorMeta[] = [
       {
         id: "squeeze",
         label: "Squeeze Momentum",
+        toggle: "showSqueeze",
         description: "Momento principal: área de color que abre y cierra con la tendencia.",
       },
       {
@@ -294,6 +329,7 @@ export const INDICATOR_META: IndicatorMeta[] = [
     ],
     params: [
       // Squeeze Momentum (base)
+      BM("squeeze", "showSqueeze", "Squeeze Momentum", 1),
       PM("squeeze", "lengthM", "MOM", 5, 100, 1, 20),
       PM("squeeze", "scale", "Escala", 10, 300, 1, 75),
       PM("squeeze", "szWidth", "Grosor", 1, 4, 1, 1),
@@ -453,6 +489,7 @@ export const INDICATOR_META: IndicatorMeta[] = [
       {
         id: "cross",
         label: "Cruces EMA",
+        toggle: "showCross",
         description: "Fondo de color en la vela donde dos medias se cruzan.",
       },
       {
@@ -545,6 +582,7 @@ export const INDICATOR_META: IndicatorMeta[] = [
       C("emas", "c4", "Color 4", "#B83D27"),
 
       // Cruces EMA
+      BM("cross", "showCross", "Cruces EMA", 1),
       BM("cross", "ec12", "Cruce 1–2 (rojo)", 0),
       BM("cross", "ec13", "Cruce 1–3 (verde)", 0),
       BM("cross", "ec23", "Cruce 2–3 (púrpura)", 0),
@@ -605,6 +643,65 @@ export const INDICATOR_META: IndicatorMeta[] = [
       PM("nadaraya", "nadaLen", "Ventana", 20, 500, 10, 500),
       PM("nadaraya", "nadaH", "Ancho de banda", 1, 50, 0.5, 8, false),
       PM("nadaraya", "nadaMult", "Multiplicador", 0.5, 10, 0.5, 3, false),
+    ],
+  },
+  {
+    kind: "liq_heatmap",
+    category: "Estrategias",
+    name: "Mapa de calor de liquidaciones (test)",
+    short: "Liq. Heatmap",
+    description:
+      "Versión de prueba del mapa de calor de liquidaciones: estima con el Open Interest (o el volumen como proxy) las posiciones abiertas en cada vela, las reparte entre largos y cortos, precios de entrada y apalancamientos, y dibuja sus precios de liquidación como bandas finas de precio × tiempo detrás y alrededor de las velas. El eje de precio se ajusta a la ventana del mapa para que siempre sea visible por encima y por debajo del precio. Los niveles desaparecen cuando una mecha los atraviesa y decaen con el tiempo.",
+    pane: false,
+    modules: [
+      {
+        id: "map",
+        label: "Mapa de calor",
+        toggle: "showMap",
+        description:
+          "Modelo de liquidez y bandas del mapa. Ventana % amplía el mapa al menos a ese porcentaje alrededor del último precio (el eje se ajusta para mostrarlo). Reparto: Vela = color de la vela; Cierre = posición del cierre en el rango; Mitad = 50/50. Si baja OI: Dejar mantiene los niveles abiertos; Cerrar los reduce en proporción a la caída. Umbral filtra las bandas débiles (moradas) y deja solo las de más liquidez (amarillas).",
+      },
+      {
+        id: "profile",
+        label: "Perfil en vivo",
+        toggle: "showProfile",
+        description: "Barras a la derecha de la última vela con los niveles que siguen abiertos.",
+      },
+      {
+        id: "labels",
+        label: "Etiquetas y leyenda",
+        toggle: "showLabels",
+        description: "Los mayores clústeres de liquidez por encima y por debajo del precio.",
+      },
+      {
+        id: "sweeps",
+        label: "Barridos",
+        toggle: "showSweeps",
+        description: "Burbujas en las velas cuya mecha liquida niveles por encima de lo habitual.",
+      },
+    ],
+    params: [
+      BM("map", "showMap", "Mapa de calor", 1),
+      Sel("map", "source", "Datos", [...LIQ_SOURCE_OPTIONS], DEFAULT_LIQ_HEATMAP.source),
+      Sel("map", "mix", "Palanca", [...LIQ_MIX_OPTIONS], DEFAULT_LIQ_HEATMAP.mix),
+      Sel("map", "split", "Reparto", [...LIQ_SPLIT_OPTIONS], DEFAULT_LIQ_HEATMAP.split),
+      Sel("map", "oiFall", "OI baja", [...LIQ_FALL_OPTIONS], DEFAULT_LIQ_HEATMAP.oiFall),
+      PM("map", "halfLife", "Vida media", 0, 2000, 10, DEFAULT_LIQ_HEATMAP.halfLife),
+      PM("map", "mmPct", "Mant. %", 0, 2, 0.1, DEFAULT_LIQ_HEATMAP.mmPct, false),
+      PM("map", "width", "Velas mapa", 30, 1500, 10, DEFAULT_LIQ_HEATMAP.width),
+      PM("map", "bandPct", "Ventana %", 2, 30, 1, DEFAULT_LIQ_HEATMAP.bandPct),
+      Sel("map", "palette", "Paleta", [...LIQ_PALETTE_OPTIONS], DEFAULT_LIQ_HEATMAP.palette),
+      PM("map", "contrast", "Contraste", 0.3, 3, 0.1, DEFAULT_LIQ_HEATMAP.contrast, false),
+      PM("map", "opacity", "Opacidad", 0.1, 1, 0.05, DEFAULT_LIQ_HEATMAP.opacity, false),
+      SM("map", "threshold", "Umbral", 0, 95, 1, DEFAULT_LIQ_HEATMAP.thresholdPct, true),
+      BM("map", "smooth", "Suavizar filas", 0),
+      BM("profile", "showProfile", "Perfil en vivo", 1),
+      PM("profile", "profileBars", "Ancho", 2, 30, 1, DEFAULT_LIQ_HEATMAP.profileBars),
+      BM("labels", "showLabels", "Etiquetas", 1),
+      PM("labels", "labelsPerSide", "Clústeres", 0, 4, 1, DEFAULT_LIQ_HEATMAP.labelsPerSide),
+      BM("labels", "showLegend", "Leyenda", 1),
+      BM("sweeps", "showSweeps", "Barridos", 1),
+      PM("sweeps", "sweepFactor", "Umbral ×", 1, 10, 0.5, DEFAULT_LIQ_HEATMAP.sweepFactor, false),
     ],
   },
 
@@ -769,12 +866,14 @@ const TITLE_OVERRIDES: Partial<Record<IndicatorKind, string>> = {
   chandelier: "Chandelier",
   lupown: "LPWN",
   lpwn_overlay: "MULTI LPWN",
+  liq_heatmap: "Liq. Heatmap",
 };
 
 /** Indicadores cuyo título solo resume ciertos parámetros (el resto se edita en el diálogo). */
 const TITLE_PARAMS: Partial<Record<IndicatorKind, string[]>> = {
   lupown: ["lengthM", "length", "multKC", "scale"],
   lpwn_overlay: ["ma1", "ma2", "ma3", "ma4"],
+  liq_heatmap: ["width"],
 };
 
 export function indicatorTitle(config: IndicatorConfig): string {
@@ -1253,18 +1352,20 @@ function lupownLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec[] {
     if (value >= 0) szColors[i] = rising ? col("szUpStrongC") : col("szUpWeakC");
     else szColors[i] = rising ? col("szDownWeakC") : col("szDownStrongC");
   }
-  lines.push(
-    Ls("lpwn-sqz", "Squeeze Mom.", col("szUpStrongC"), sz, {
-      ...PANE,
-      kind: "area",
-      colors: szColors,
-      width: szWidth,
-      fillTop: 0.92,
-      fillBottom: 0.92,
-      showLast: true,
-      digits: 2,
-    }),
-  );
+  if (enabled("showSqueeze")) {
+    lines.push(
+      Ls("lpwn-sqz", "Squeeze Mom.", col("szUpStrongC"), sz, {
+        ...PANE,
+        kind: "area",
+        colors: szColors,
+        width: szWidth,
+        fillTop: 0.92,
+        fillBottom: 0.92,
+        showLast: true,
+        digits: 2,
+      }),
+    );
+  }
 
   /* Estado de compresión: cruces en cero (comprimido, expandido o neutro) */
   if (enabled("showSqzState")) {
@@ -2264,10 +2365,10 @@ function lpwnOverlayLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec[]
     const ec13 = on("ec13");
     const ec23 = on("ec23");
     const ec24 = on("ec24");
-    if (ec12 || ec13 || ec23 || ec24) {
+    if (on("showCross") && (ec12 || ec13 || ec23 || ec24)) {
       for (let i = 1; i < n; i += 1) {
         if (ec12 && crossed(t1, t2, i)) tints.push({ index: i, color: hexAlpha("#FF0000", 0.12) });
-        if (ec13 && crossed(t2, t3, i)) tints.push({ index: i, color: hexAlpha("#008000", 0.12) });
+        if (ec13 && crossed(t1, t3, i)) tints.push({ index: i, color: hexAlpha("#008000", 0.12) });
         if (ec23 && crossed(t2, t3, i)) tints.push({ index: i, color: hexAlpha("#800080", 0.12) });
         if (ec24 && crossed(t2, t4, i)) tints.push({ index: i, color: hexAlpha("#FFEB3B", 0.12) });
       }
@@ -2936,6 +3037,89 @@ export function indicatorStatus(config: IndicatorConfig, bars: ChartBar[]): stri
   return [`Info ADX: ${iAdx}`, `Info monitor: ${iMom}`, `Info general: ${igral}`];
 }
 
+/** Configuración resuelta del mapa de calor de liquidaciones a partir de los params guardados. */
+function liqHeatmapConfig(config: IndicatorConfig): LiquidationHeatmapConfig {
+  const d = DEFAULT_LIQ_HEATMAP;
+  const num = (key: string, fallback: number): number => {
+    const raw = config.params[key];
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : fallback;
+  };
+  const flag = (key: string, fallback: boolean): boolean => num(key, fallback ? 1 : 0) >= 0.5;
+  const pick = <T extends string>(key: string, options: readonly T[], fallback: T): T => {
+    const raw = config.params[key];
+    return typeof raw === "string" && (options as readonly string[]).includes(raw)
+      ? (raw as T)
+      : fallback;
+  };
+  return {
+    showMap: flag("showMap", d.showMap),
+    source: pick<LiqSourceOption>("source", LIQ_SOURCE_OPTIONS, d.source),
+    split: pick<LiqSplitOption>("split", LIQ_SPLIT_OPTIONS, d.split),
+    mix: pick<LiqMixOption>("mix", LIQ_MIX_OPTIONS, d.mix),
+    halfLife: num("halfLife", d.halfLife),
+    oiFall: pick<LiqFallOption>("oiFall", LIQ_FALL_OPTIONS, d.oiFall),
+    mmPct: num("mmPct", d.mmPct),
+    width: num("width", d.width),
+    bandPct: num("bandPct", d.bandPct),
+    palette: pick<LiqPaletteOption>("palette", LIQ_PALETTE_OPTIONS, d.palette),
+    contrast: num("contrast", d.contrast),
+    opacity: num("opacity", d.opacity),
+    thresholdPct: num("threshold", d.thresholdPct),
+    smooth: flag("smooth", d.smooth),
+    showProfile: flag("showProfile", d.showProfile),
+    profileBars: num("profileBars", d.profileBars),
+    showLabels: flag("showLabels", d.showLabels),
+    labelsPerSide: num("labelsPerSide", d.labelsPerSide),
+    showLegend: flag("showLegend", d.showLegend),
+    showSweeps: flag("showSweeps", d.showSweeps),
+    sweepFactor: num("sweepFactor", d.sweepFactor),
+  };
+}
+
+function liqHeatmapLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec[] {
+  const cfg = liqHeatmapConfig(config);
+  const base: LineSpec = {
+    key: "liq-heatmap",
+    title: "Liquidation Heatmap",
+    color: "#FBBF24",
+    values: new Array<number | null>(bars.length).fill(null),
+    kind: "line",
+    pane: "main",
+    format: "price",
+    aux: true,
+  };
+  if (bars.length < 5) return [base];
+  const result = buildLiquidationHeatmap(bars, cfg);
+  if (!result) return [base];
+  const lows: number[] = [];
+  const highs: number[] = [];
+  for (let col = 0; col < result.cols; col += 1) {
+    const bar = bars[result.startBar + col];
+    lows.push(bar.low);
+    highs.push(bar.high);
+  }
+  const heatmap: HeatmapLayerData = {
+    startBar: result.startBar,
+    cols: result.cols,
+    rows: result.rows,
+    rowLow: result.rowLow,
+    rowHeight: result.rowHeight,
+    pixels: result.pixels,
+    profile: result.profile,
+    profileBars: cfg.profileBars,
+    labels: result.labels,
+    sweeps: result.sweeps,
+    legend: cfg.showLegend ? result.legend : null,
+    lows,
+    highs,
+    showMap: cfg.showMap,
+    showProfile: cfg.showProfile,
+    showLabels: cfg.showLabels,
+    showSweeps: cfg.showSweeps,
+  };
+  return [{ ...base, heatmap }];
+}
+
 export function computeIndicator(
   config: IndicatorConfig,
   bars: ChartBar[],
@@ -2959,6 +3143,8 @@ export function computeIndicator(
       return lupownLines(config, bars);
     case "lpwn_overlay":
       return lpwnOverlayLines(config, bars);
+    case "liq_heatmap":
+      return liqHeatmapLines(config, bars);
     /* ---------- Medias ---------- */
     case "sma": {
       const length = v("length");

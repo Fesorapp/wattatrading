@@ -1,0 +1,69 @@
+# Laboratorio de Aprendizaje, Backtesting y Demos
+
+Simulación educativa de estrategias sobre datos históricos. **Nada de aquí toca trading real**: no hay claves de exchange, ni endpoints de órdenes, ni dinero real. La demo N3 es en papel y avanza en el tiempo (forward). El Laboratorio es **solo largo/flat en spot** en v1: sin cortos, sin funding, sin margen ni apalancamiento.
+
+Todo lo que vive en `lab/` es local y versionado en git; **no entra en el bundle de la app ni en la sincronización** (ni `settings`, ni `userdata.json`, ni Supabase).
+
+## Mapa de carpetas
+
+| Ruta | Contenido |
+|---|---|
+| `rulesets/lab-rules-v1.json` | Umbrales versionados del embudo N1 → N2 → N3, costes, riesgo, pausa, clonado y veredictos. Cambiar un umbral = versión nueva del ruleset. |
+| `templates/` | Plantillas de `strategy.json`, `experiment.json`, `audit.json` y Reporte Semanal. |
+| `notes/` | Notas Maestras: `01-hipotesis-y-estrategias.md`, `02-datos-y-metodologia.md`, `03-bitacora-de-experimentos.md`, `04-riesgo-y-reglas-de-promocion.md`. |
+| `strategies/<strategy-id>/` | Ficha `strategy.json`, código `strategy.wrun.ts` y `CHANGELOG.md` por estrategia (id kebab-case estable). |
+| `experiments/<exp-id>/` | `experiment.json` (inputs congelados + métricas + hashes), `trades.json`, `audit.json` en el run auditado. |
+| `data/registry.json` | Catálogo de datasets con id y sha256 de cada uno. |
+| `reports/YYYY-Www.md` | Reporte Semanal (semana ISO). |
+| `cache/` | Salidas del runner (curvas, fills, logs, barridos). **Ignorado por git** (`.gitignore`). |
+| `rulesets/`, `templates/`, `notes/`, `data/`, `reports/`, `strategies/`, `experiments/` | Versionados. Los directorios vacíos se sostienen con `.gitkeep`. |
+
+Detalle de arquitectura y esquemas: `../LAB_ARCHITECTURE_BLUEPRINT.md` (§4 y §6).
+
+## Ejecutar un experimento
+
+El runner headless usa el mismo motor que la vista del Laboratorio y los datasets congelados del registro:
+
+```powershell
+npx tsx scripts/lab-run.mjs --strategy <id> --kind both
+```
+
+(`--kind both` ejecuta IS y OOS de la misma versión; también admite `is`, `oos`, `sweep`, `stress` y `shadow`.) El runner verifica el sha256 del dataset contra `data/registry.json` y aborta si no coincide, escribe `experiments/<exp-id>/{experiment.json, trades.json}` y deja lo pesado en `cache/runs/<exp-id>/` (ignorado por git).
+
+### Tests
+
+```powershell
+npm run lab:test
+```
+
+Cubre el núcleo del motor, la capa de riesgo, las métricas y las pruebas de invariante de aislamiento.
+
+## Historial de velas
+
+Las velas se guardan como NDJSON por serie (una vela cerrada por línea) en:
+
+```text
+%APPDATA%\com.wattatrading.desktop\lab\history\<exchange>\<symbol>\<interval>.ndjson
+```
+
+junto a un `meta.json` por serie (`firstTime`, `lastTime`, `count`, `source`, `updatedAt`, `sha256`).
+
+- **v1**: solo **Binance y Bybit spot**; tope de **9000 velas por dataset**; solo **velas cerradas** (la vela en curso se excluye); **sin huecos** (en cripto 24/7 `t[i+1] − t[i] != step` es hueco no permitido y el dataset se rechaza o se trocea).
+- Tiempo en **segundos Unix UTC**, hora de apertura, OHLCV canónico; duplicados, barras no monótonas u OHLC inválido se descartan y se cuentan en `quality`.
+- El índice versionado de datasets es `data/registry.json` (id, fuente, tramo, `bars`, `sha256`, `quality`). La caché local de velas no se versiona.
+
+## Reglas de oro
+
+- Una hipótesis = una idea falsable, registrada en la nota 01 antes de ejecutar.
+- Un clon = exactamente un cambio (parámetro o regla).
+- Máximo 4 parámetros por estrategia.
+- Una hipótesis fallida no se reescribe: se registra otra.
+- Costes obligatorios y no nulos: 5 bps de comisión taker, 1 bp de medio spread y 2 bps de deslizamiento por pata.
+- Solo el Auditor concede nivel (`audit.json` con `levelGranted`); sin veredicto `APROBAR` no se sube de nivel.
+- Nunca «arreglar» una estrategia en caliente: si salta la pausa, se pausa y se audita.
+
+## Aislamiento
+
+- Prohibido escribir en `settings`, `userdata.json`, `AppStateData` o Supabase.
+- `lab/**` está excluido de `oxlint` (`.oxlintrc.json` → `ignorePatterns`) y de `tsconfig.app.json` (que solo incluye `src`).
+- Ningún archivo de `lab/` se importa desde el bundle de la app: la vista del Laboratorio, cuando exista, leerá estos datos por comandos/IPC locales.

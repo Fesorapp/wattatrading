@@ -49,6 +49,7 @@ import {
   nextDrawingColor,
 } from "@/lib/drawings";
 import { BandFillPrimitive, BarTintPrimitive } from "@/lib/bandFillPrimitive";
+import { HeatmapPrimitive } from "@/lib/heatmapPrimitive";
 import { DrawingsPrimitive, type DraftState } from "@/lib/drawingsPrimitive";
 import { priceDigits } from "@/lib/format";
 import { computeIndicator, type LineSpec, type SeriesValues } from "@/lib/indicators";
@@ -1018,7 +1019,7 @@ export function PriceChart({
     const previousScroll = sameView ? chart.timeScale().scrollPosition() : null;
 
     const precision = precisionFor(data);
-    const bars = prepareBars(data.candles, intraday);
+    const bars = prepareBars(data.candles, intraday, data.openInterest);
     barsRef.current = bars;
     const barIndex = new Map<string, number>();
     bars.forEach((bar, index) => barIndex.set(timeKey(bar.time), index));
@@ -1226,6 +1227,47 @@ export function PriceChart({
             text: marker.text,
           });
         }
+      }
+      if (spec.heatmap && bars[0]) {
+        // Serie invisible en el panel que sostiene la primitiva del mapa de calor.
+        const heatSeries = chart.addSeries(
+          LineSeries,
+          {
+            lineVisible: false,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          paneIndex,
+        );
+        // El eje de precio incluye la ventana del mapa (series constantes en sus bordes)
+        // para que los niveles se vean siempre por encima y por debajo de las velas.
+        const layer = spec.heatmap;
+        const lowPrice = layer.rowLow;
+        const highPrice = layer.rowLow + layer.rows * layer.rowHeight;
+        heatSeries.setData(bars.map((bar) => ({ time: bar.time, value: lowPrice })));
+        heatSeries.attachPrimitive(
+          new HeatmapPrimitive({
+            times: bars.map((bar) => bar.time),
+            upColor: theme.up,
+            downColor: theme.down,
+            ...layer,
+          }),
+        );
+        indicatorSeriesRef.current.push(heatSeries);
+        const topSeries = chart.addSeries(
+          LineSeries,
+          {
+            lineVisible: false,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          },
+          paneIndex,
+        );
+        topSeries.setData(bars.map((bar) => ({ time: bar.time, value: highPrice })));
+        indicatorSeriesRef.current.push(topSeries);
+        return;
       }
       if (spec.tints && spec.tints.length > 0 && bars[0]) {
         // Serie invisible en el panel: solo sostiene el primitive del fondo de color.
@@ -1787,6 +1829,7 @@ export function PriceChart({
     const chartType = mainTypeRef.current;
     const theme = themeRef.current;
 
+    const previousBar = existingIndex != null ? bars[existingIndex] : null;
     const rawLive: ChartBar = {
       time,
       raw: bar.raw,
@@ -1795,6 +1838,8 @@ export function PriceChart({
       low: bar.low,
       close: bar.close,
       volume: bar.volume,
+      // Mantiene el open interest de la vela para que el heatmap no pierda su último punto.
+      ...(previousBar?.openInterest != null ? { openInterest: previousBar.openInterest } : {}),
     };
     const factor = displayNow.totalReturn
       ? (factorsRef.current.get(bar.raw) ?? lastFactorRef.current)

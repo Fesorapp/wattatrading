@@ -4,6 +4,40 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.3.6] — 2026-12-23
+
+### Añadido — Mapa de calor de liquidaciones (2026-12-23)
+
+- **Indicador «Mapa de calor de liquidaciones (test)»** (`liq_heatmap`, categoría Estrategias; motor en `src/lib/liquidationHeatmap.ts`, capa `HeatmapPrimitive` en `src/lib/heatmapPrimitive.ts` y `LineSpec.heatmap` en `src/lib/indicators.ts`): estima las posiciones abiertas vela a vela con el Open Interest (o el volumen como proxy), las reparte entre largos y cortos, precios de entrada y apalancamientos (3x–25x, 5x–100x o 20x–125x) y dibuja sus precios de liquidación como bandas finas de precio × tiempo detrás y alrededor de las velas. El eje de precio se ajusta a la ventana del mapa (**Ventana %**, 2–30 %) para que se vea siempre por encima y por debajo del precio; los niveles desaparecen cuando una mecha los atraviesa y decaen con el tiempo (**Vida media**).
+- **Ajustes del mapa:** Datos (Auto OI, Solo OI o Volumen), Palanca, Reparto (Vela, Cierre o Mitad), OI baja (Dejar o Cerrar), Mant. %, Velas mapa, Ventana %, Paleta (Viridis, Magma, Inferno, Plasma o Cividis), Contraste, Opacidad, **Umbral** y Suavizar filas, con módulos para el perfil en vivo a la derecha de la última vela, las etiquetas de mayores clústeres y los barridos (burbujas en las velas que barren niveles).
+- **Deslizador Umbral (0–95 %)** (`IndicatorParamSlider` en `src/components/IndicatorParamInput.tsx`, parámetros `slider: true` en `IndicatorMeta`): se ve en la ventana de configuración con la paleta del mapa como pista y recorta las bandas débiles (moradas) para dejar solo las de más liquidez (amarillas). La leyenda añade «· umbral X %» y el mínimo de la escala sube; el corte se aplica a celdas, perfil, etiquetas y totales. Prueba nueva en `tests/indicators/liquidationHeatmap.test.ts` (`npm run indicators:test`).
+- **Leyenda más grande y legible** (`src/lib/heatmapPrimitive.ts`): caja de hasta 292 px con título «Liquidez estimada», modo, barra de gradiente redondeada con mínimo y máximo, totales de cortos arriba y largos abajo y los mayores clústeres por encima y por debajo del precio, con texto de 11–12 px.
+
+### Añadido — Laboratorio de simulación y backtesting (2026-12-23)
+
+- **Vista «Laboratorio»** a pantalla completa (`src/components/lab/LabView.tsx`, botón de matraz en la barra de título, menú «Más» y paleta de comandos): gráfico sandbox, reproductor vela a vela, consola de decisiones, telemetría, diálogo de configuración del experimento y etiqueta de simulación sin dinero real. Nada del laboratorio toca el trading real ni se mezcla con los ajustes, `userdata.json` o la nube.
+- **Motor de backtesting y replay en TypeScript** (`src/lib/lab/engine/`, ejecutado en un Web Worker; replay, plantillas e historial en `src/lib/lab/`): velas OHLCV, costes, reglas de riesgo y métricas propias, con pruebas de invariante de aislamiento (`npm run lab:test`).
+- **Historial de velas en Rust** (`src-tauri/src/lab.rs`: `lab_history_sync`, `lab_history_list` y `lab_history_read`): descarga de Binance y Bybit spot de hasta 9000 velas cerradas, guardadas en NDJSON por serie en `%APPDATA%\com.wattatrading.desktop\lab\history\`, con control de huecos, calidad y sha256. La variable `WATTATRADING_DATA_DIR` permite aislar la carpeta de datos en pruebas.
+- **Repositorio del laboratorio** (`lab/`): notas, reglas (`rulesets/lab-rules-v1.json`), plantillas, estrategias de ejemplo (cruce de EMAs, Donchian y reversión RSI) y registro de datasets; runner headless `npm run lab:run` (`scripts/lab-run.mjs`) y arquitectura en `LAB_ARCHITECTURE_BLUEPRINT.md`.
+
+### Añadido — Open Interest real de Binance para el mapa (2026-12-23)
+
+- **Open Interest nocional de Binance Futuros** (`src-tauri/src/market.rs`, `exchanges.rs` y `models.rs`): para pares USDT en 5m, 15m, 30m, 1h y 1d la app consulta `futures/data/openInterestHist` (hasta dos páginas de 500 puntos en dólares, caché de 5 minutos) y lo devuelve en `ChartResponse.openInterest`; `prepareBars` (`src/lib/chartTime.ts`) alinea cada punto con su vela (`ChartBar.openInterest`). Si el activo o el intervalo no aplican (acciones, Yahoo, Coinbase o intervalos como 4h o semanal) o la API falla, el mapa usa el volumen como proxy; en modo demo el OI es sintético y mixto.
+
+### Corregido — Simulador wrun, LPWN y rango del gráfico (2026-12-23)
+
+- **Simulador wrun** (`src/lib/wrun/strategy.ts`): las salidas revisan también la vela en que se abrió la posición (una entrada a mercado ya puede tocar stop u objetivo ese día), las salidas parciales respetan unidades o porcentaje, el cambio de dirección conserva solo las salidas encoladas para la nueva entrada, la comisión y el cierre usan la posición correcta al invertir, el drawdown porcentual máximo se actualiza en cada vela (no solo cuando el monetario marca récord) y se registran los costes de spread y deslizamiento. Ampliaciones retrocompatibles para el Laboratorio: `BrokerProtection` (riesgo %, stop de seguridad anclado a la entrada con motivo `safety_stop`, solo largos), accesores de solo lectura y `WrunTrade.pnlR`.
+- **LPWN:** Squeeze Momentum y Cruces EMA tienen interruptor Visible/Oculto en su módulo (`showSqueeze`, `showCross`); en el overlay sobre velas el cruce 1–3 (verde) se calculaba contra la media 2–3 y ahora cruza de verdad las medias 1 y 3.
+- **Rango del gráfico:** al cambiar solo el rango (por ejemplo de 1 día a 5 días) el gráfico se redibujaba con el rango anterior mientras llegaban las velas y el mapa de calor desaparecía o el gráfico se veía cortado; ahora `App.tsx` guarda el rango con el que se cargó el gráfico (`chartRange`) y `ChartViewer.tsx` lo usa como `dataRange` para la vista.
+
+### Cambiado — Barra del gráfico: Velas y Rango con nombres claros (2026-12-23)
+
+- **Grupos rotulados en la barra** (`ChartViewer.tsx` e `InstrumentHeader.tsx`): **VELAS** para las temporalidades (5m, 15m, 1h, D, S…) y **RANGO** para los periodos (1 día, 5 días, 1 mes, 3 meses, 6 meses, YTD, 1 año, 5 años y Máx), con los rangos escritos en palabras en lugar de `1D/5D/1M` y ayuda emergente en cada botón (`RANGE_LABELS` y `RANGE_HINTS` en `src/lib/market.ts`); en móvil el desplegable muestra el nombre del rango. Así «D/S/M» de las velas no se confunde con «día/mes».
+
+### Verificado (2026-12-23)
+
+- Typecheck sin errores; `npx oxlint src` con 0 errores (64 avisos preexistentes); `npm run indicators:test` 11/11; `npm run lab:test` 66/66; `cargo test` 74/74; `npm run build` correcto. Comprobado en la app real aislada por CDP: leyenda del mapa legible a 1440×900, Umbral al 70 % en 1h/5 días (se ocultan las bandas moradas, cambian totales y mínimo de la escala, consola limpia) y vuelta a 0 %. Publicada como release `v0.3.6` (instalador NSIS de Windows, APK firmado de Android y manifiestos `latest.json` y `latest-android.json`).
+
 ## [0.3.5] — 2026-12-21
 
 ### Configurado — Recuperación real por Gmail (2026-12-21)

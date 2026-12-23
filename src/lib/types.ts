@@ -24,6 +24,12 @@ export interface Candle {
   volume: number;
 }
 
+/** Open interest nocional en dólares de un periodo (cripto). */
+export interface OpenInterestPoint {
+  time: number;
+  value: number;
+}
+
 export interface ChartResponse {
   symbol: string;
   name: string | null;
@@ -39,6 +45,8 @@ export interface ChartResponse {
   dayLow: number | null;
   volume: number | null;
   candles: Candle[];
+  /** Historial de open interest (dólares) para el heatmap de liquidaciones. */
+  openInterest?: OpenInterestPoint[];
   cache: string;
   age: number;
   /** Eventos del periodo (dividendos, splits, resultados, noticias). */
@@ -183,6 +191,7 @@ export interface ChartPref {
 export type IndicatorKind =
   | "lupown"
   | "lpwn_overlay"
+  | "liq_heatmap"
   | "sma"
   | "ema"
   | "boll"

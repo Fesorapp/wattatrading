@@ -1,5 +1,5 @@
 import type { Time, UTCTimestamp } from "lightweight-charts";
-import type { Candle } from "@/lib/types";
+import type { Candle, OpenInterestPoint } from "@/lib/types";
 
 export function toTime(seconds: number, intraday: boolean): Time {
   if (intraday) return seconds as UTCTimestamp;
@@ -52,14 +52,29 @@ export interface ChartBar {
   low: number;
   close: number;
   volume: number;
+  /** Open interest nocional en dólares si el backend lo trajo para esta vela. */
+  openInterest?: number | null;
 }
 
 /**
  * Convierte las velas del backend en velas listas para el gráfico: descarta valores
  * no finitos y garantiza tiempos estrictamente crecientes (en diario, dos marcas del
- * mismo día colapsan a la misma fecha).
+ * mismo día colapsan a la misma fecha). Si hay historial de open interest, lo alinea
+ * con cada vela por su marca temporal.
  */
-export function prepareBars(candles: Candle[], intraday: boolean): ChartBar[] {
+export function prepareBars(
+  candles: Candle[],
+  intraday: boolean,
+  openInterest?: readonly OpenInterestPoint[],
+): ChartBar[] {
+  let oiByTime: Map<number, number> | null = null;
+  if (openInterest && openInterest.length > 0) {
+    oiByTime = new Map();
+    for (const point of openInterest) {
+      if (!Number.isFinite(point.time) || !Number.isFinite(point.value) || point.value <= 0) continue;
+      oiByTime.set(point.time, point.value);
+    }
+  }
   const bars: ChartBar[] = [];
   let previousNumber = -Infinity;
   let previousDate = "";
@@ -75,6 +90,14 @@ export function prepareBars(candles: Candle[], intraday: boolean): ChartBar[] {
       if (date <= previousDate) continue;
       previousDate = date;
     }
+    let oi: number | null | undefined;
+    if (oiByTime) {
+      oi = oiByTime.get(candle.time);
+      // En velas diarias el punto puede venir alineado al inicio del día UTC.
+      if (oi == null && !intraday) {
+        oi = oiByTime.get(Math.floor(candle.time / 86_400) * 86_400);
+      }
+    }
     bars.push({
       time,
       raw: candle.time,
@@ -84,6 +107,7 @@ export function prepareBars(candles: Candle[], intraday: boolean): ChartBar[] {
       close: candle.close,
       volume:
         Number.isFinite(candle.volume) && candle.volume > 0 ? candle.volume : 0,
+      ...(oi != null ? { openInterest: oi } : {}),
     });
   }
   return bars;

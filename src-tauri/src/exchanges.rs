@@ -4,7 +4,7 @@
 // respuestas, taxonomía de símbolos y catálogo popular. La red y la caché viven
 // en `market.rs`.
 
-use crate::models::{Candle, Quote, SearchResult};
+use crate::models::{Candle, OpenInterestPoint, Quote, SearchResult};
 use crate::upstream::encode_component;
 use serde_json::Value;
 
@@ -615,6 +615,76 @@ pub fn parse_binance_klines(body: &Value) -> Vec<Candle> {
     }
     out.sort_by_key(|c| c.time);
     out.dedup_by_key(|c| c.time);
+    out
+}
+
+/// Símbolo de perpetuo USDT-M de Binance equivalente al par ("BTCUSDT").
+/// Devuelve None si el par no es un USDT alfanumérico (acciones, forex, BTC-USD…).
+pub fn open_interest_symbol(raw: &str) -> Option<String> {
+    if raw.len() > 4 && raw.ends_with("USDT") && raw.chars().all(|c| c.is_ascii_alphanumeric()) {
+        Some(raw.to_string())
+    } else {
+        None
+    }
+}
+
+/// Periodo de `openInterestHist` de Binance equivalente al intervalo del gráfico.
+pub fn open_interest_period(interval: &str) -> Option<&'static str> {
+    match interval {
+        "5m" => Some("5m"),
+        "15m" => Some("15m"),
+        "30m" => Some("30m"),
+        "60m" | "1h" => Some("1h"),
+        "1d" => Some("1d"),
+        _ => None,
+    }
+}
+
+pub fn binance_open_interest_url(
+    symbol: &str,
+    period: &str,
+    limit: usize,
+    end_time_ms: Option<i64>,
+) -> String {
+    match end_time_ms {
+        Some(end) => format!(
+            "{BINANCE_FUTURES_BASE}/futures/data/openInterestHist?symbol={symbol}&period={period}&limit={limit}&endTime={end}"
+        ),
+        None => format!(
+            "{BINANCE_FUTURES_BASE}/futures/data/openInterestHist?symbol={symbol}&period={period}&limit={limit}"
+        ),
+    }
+}
+
+/// Parsea `openInterestHist`: valor nocional en dólares por periodo, orden ascendente.
+pub fn parse_binance_open_interest(body: &Value) -> Vec<OpenInterestPoint> {
+    fn as_f64(value: &Value) -> Option<f64> {
+        value
+            .as_f64()
+            .or_else(|| value.as_str().and_then(|text| text.trim().parse::<f64>().ok()))
+    }
+    let mut out: Vec<OpenInterestPoint> = body
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| {
+                    let timestamp = item.get("timestamp")?.as_i64()?;
+                    let value = item
+                        .get("sumOpenInterestValue")
+                        .and_then(as_f64)
+                        .or_else(|| item.get("sumOpenInterest").and_then(as_f64))?;
+                    let time = timestamp / 1000;
+                    if time <= 0 || !value.is_finite() || value <= 0.0 {
+                        return None;
+                    }
+                    Some(OpenInterestPoint { time, value })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by_key(|p| p.time);
+    out.dedup_by_key(|p| p.time);
     out
 }
 
@@ -1499,5 +1569,36 @@ mod tests {
         assert_eq!(interval_seconds("90m"), Some(5400));
         assert_eq!(iso8601_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso8601_utc(1_700_000_000), "2023-11-14T22:13:20Z");
+    }
+
+    #[test]
+    fn parses_binance_open_interest() {
+        assert_eq!(open_interest_symbol("BTCUSDT").as_deref(), Some("BTCUSDT"));
+        assert_eq!(open_interest_symbol("BTC-USD"), None);
+        assert_eq!(open_interest_symbol("AAPL"), None);
+        assert_eq!(open_interest_symbol("USDT"), None);
+        assert_eq!(open_interest_period("60m"), Some("1h"));
+        assert_eq!(open_interest_period("5m"), Some("5m"));
+        assert_eq!(open_interest_period("90m"), None);
+        assert_eq!(open_interest_period("1wk"), None);
+
+        let url = binance_open_interest_url("BTCUSDT", "1h", 500, Some(1_700_000_000_000));
+        assert!(url.contains("symbol=BTCUSDT&period=1h&limit=500&endTime=1700000000000"));
+        assert!(!binance_open_interest_url("BTCUSDT", "1h", 500, None).contains("endTime"));
+
+        let body = json!([
+            {"symbol": "BTCUSDT", "sumOpenInterest": "10.5", "sumOpenInterestValue": "1050000.0", "timestamp": 1700003600000_i64},
+            {"symbol": "BTCUSDT", "sumOpenInterest": "9.0", "sumOpenInterestValue": "900000.0", "timestamp": 1700000000000_i64},
+            {"symbol": "BTCUSDT", "sumOpenInterest": "0", "sumOpenInterestValue": "0", "timestamp": 1700007200000_i64},
+            {"symbol": "BTCUSDT", "sumOpenInterest": "2.0", "timestamp": 1700010800000_i64}
+        ]);
+        let points = parse_binance_open_interest(&body);
+        assert_eq!(points.len(), 3);
+        assert_eq!(points[0].time, 1_700_000_000);
+        assert_eq!(points[0].value, 900_000.0);
+        assert_eq!(points[1].value, 1_050_000.0);
+        // Sin sumOpenInterestValue cae a sumOpenInterest.
+        assert_eq!(points[2].value, 2.0);
+        assert!(parse_binance_open_interest(&json!({"msg": "error"})).is_empty());
     }
 }
