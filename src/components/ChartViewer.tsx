@@ -29,6 +29,7 @@ import {
   Magnet,
   MessageSquare,
   Minus,
+  MoreHorizontal,
   MousePointer2,
   Pencil,
   Pin,
@@ -195,6 +196,8 @@ const DISPLAY_TOGGLES: Array<{ key: keyof ChartDisplaySettings; label: string }>
 ];
 const ICON_BUTTON =
   "inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:pointer-events-none disabled:opacity-30 max-lg:h-8 max-lg:w-8";
+const MORE_ACTION_ROW =
+  "flex w-full items-center gap-3 rounded-[10px] px-2.5 py-2.5 text-left text-[12.5px] font-medium text-fg/90 transition-colors active:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20";
 
 function toolIcon(Icon: React.ComponentType<{ className?: string }>): React.ReactNode {
   return <Icon className="h-4 w-4" />;
@@ -589,6 +592,8 @@ export interface ChartViewerProps {
   dialogRequest?: BridgeDialogRequest | null;
   /** Abre el centro de análisis lateral de la app. */
   onOpenResearch?: () => void;
+  /** Abre la búsqueda de activos (palette) desde la hoja móvil del gráfico. */
+  onOpenPalette?: () => void;
 }
 
 export function ChartViewer({
@@ -611,9 +616,16 @@ export function ChartViewer({
   onClose,
   dialogRequest,
   onOpenResearch,
+  onOpenPalette,
 }: ChartViewerProps) {
   const [tool, setTool] = React.useState<DrawingTool>("cursor");
-  const [openGroup, setOpenGroup] = React.useState<{ id: string; top: number } | null>(null);
+  const [openGroup, setOpenGroup] = React.useState<{
+    id: string;
+    top?: number;
+    bottom?: number;
+  } | null>(null);
+  // Hoja inferior del gráfico en móvil: activo/velas/rango o «Más» acciones.
+  const [mobileSheet, setMobileSheet] = React.useState<"symbol" | "more" | null>(null);
   const [drawingLabel, setDrawingLabel] = React.useState("");
   const [indicatorQuery, setIndicatorQuery] = React.useState("");
   const [indicatorCategory, setIndicatorCategory] = React.useState("Todos");
@@ -625,7 +637,9 @@ export function ChartViewer({
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [dialogTab, setDialogTab] = React.useState<"indicators" | "scripts">("indicators");
   const [objectsOpen, setObjectsOpen] = React.useState(false);
-  const [objectsTop, setObjectsTop] = React.useState(6);
+  const [objectsPos, setObjectsPos] = React.useState<{ top?: number; bottom?: number }>({
+    top: 6,
+  });
   const [clearArmed, setClearArmed] = React.useState(false);
   const [templateName, setTemplateName] = React.useState("");
   const [templateNotice, setTemplateNotice] = React.useState<string | null>(null);
@@ -1627,9 +1641,231 @@ export function ChartViewer({
 
   const allowedIntervals = intervalsForSymbol(symbol);
 
+  const toggleGroup = (group: ToolGroup, event: React.MouseEvent<HTMLButtonElement>) => {
+    const button = event.currentTarget.getBoundingClientRect();
+    const sectionRect = event.currentTarget.closest("section")?.getBoundingClientRect();
+    const railRect = event.currentTarget.closest("[data-drawing-rail]")?.getBoundingClientRect();
+    let pos: { top?: number; bottom?: number } = { top: 6 };
+    if (sectionRect && railRect) {
+      const horizontal = railRect.width > railRect.height;
+      if (horizontal && railRect.top > sectionRect.top + sectionRect.height * 0.6) {
+        // Barra inferior (móvil): el menú crece hacia arriba desde la barra.
+        pos = { bottom: sectionRect.bottom - railRect.top + 6 };
+      } else if (horizontal) {
+        pos = { top: Math.max(6, railRect.bottom - sectionRect.top + 6) };
+      } else {
+        pos = {
+          top: Math.max(6, Math.min(button.top - sectionRect.top, sectionRect.height - 200)),
+        };
+      }
+    }
+    setObjectsOpen(false);
+    setClearArmed(false);
+    setOpenGroup((current) => (current?.id === group.id ? null : { id: group.id, ...pos }));
+  };
+
+  const toggleObjects = (event: React.MouseEvent<HTMLButtonElement>) => {
+    if (objectsOpen) {
+      setObjectsOpen(false);
+      setClearArmed(false);
+      return;
+    }
+    const button = event.currentTarget.getBoundingClientRect();
+    const sectionRect = event.currentTarget.closest("section")?.getBoundingClientRect();
+    const railRect = event.currentTarget.closest("[data-drawing-rail]")?.getBoundingClientRect();
+    let pos: { top?: number; bottom?: number } = { top: 6 };
+    if (sectionRect && railRect) {
+      const horizontal = railRect.width > railRect.height;
+      if (horizontal && railRect.top > sectionRect.top + sectionRect.height * 0.6) {
+        pos = { bottom: sectionRect.bottom - railRect.top + 6 };
+      } else if (horizontal) {
+        pos = { top: Math.max(6, railRect.bottom - sectionRect.top + 6) };
+      } else {
+        pos = {
+          top: Math.max(6, Math.min(button.top - sectionRect.top, sectionRect.height - 320)),
+        };
+      }
+    }
+    setObjectsPos(pos);
+    setClearArmed(false);
+    setOpenGroup(null);
+    setObjectsOpen(true);
+  };
+
+  const renderDrawTools = () => (
+    <>
+      <ToolButton
+        active={tool === CURSOR_TOOL.id}
+        onClick={() => selectTool(CURSOR_TOOL.id)}
+        label={CURSOR_TOOL.label}
+      >
+        {CURSOR_TOOL.icon}
+      </ToolButton>
+      <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-5 max-lg:w-px" />
+      {TOOL_GROUPS.map((group) => {
+        const groupActive = group.items.some((item) => item.id === tool);
+        return (
+          <ToolButton
+            key={group.id}
+            active={groupActive || openGroup?.id === group.id}
+            onClick={(event) => toggleGroup(group, event)}
+            label={`${group.label} · ${group.items.length} herramientas`}
+          >
+            {group.icon}
+          </ToolButton>
+        );
+      })}
+      <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-5 max-lg:w-px" />
+      <ToolButton
+        active={tool === ERASER_TOOL.id}
+        onClick={() => selectTool(ERASER_TOOL.id)}
+        label={ERASER_TOOL.label}
+      >
+        {ERASER_TOOL.icon}
+      </ToolButton>
+      <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-5 max-lg:w-px" />
+      <ToolButton
+        active={settings.drawingTools.magnet}
+        onClick={toggleMagnet}
+        label="Imán · ajustar los puntos al OHLC de la vela"
+      >
+        <Magnet className="h-4 w-4" />
+      </ToolButton>
+      <ToolButton
+        active={settings.drawingTools.stayInMode}
+        onClick={toggleStayInMode}
+        label="Mantener herramienta · no volver al cursor tras dibujar"
+      >
+        <Pin className="h-4 w-4" />
+      </ToolButton>
+      <ToolButton active={objectsOpen} onClick={toggleObjects} label="Objetos del gráfico">
+        <Layers className="h-4 w-4" />
+      </ToolButton>
+      <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-5 max-lg:w-px" />
+      <ToolButton onClick={handleUndo} disabled={undoStack.length === 0} label="Deshacer (Ctrl+Z)">
+        <Undo2 className="h-4 w-4" />
+      </ToolButton>
+      <ToolButton onClick={handleRedo} disabled={redoStack.length === 0} label="Rehacer (Ctrl+Y)">
+        <Redo2 className="h-4 w-4" />
+      </ToolButton>
+      <ToolButton
+        onClick={handleClearDrawings}
+        disabled={drawings.length === 0}
+        label="Borrar todos los dibujos"
+      >
+        <Trash2 className="h-4 w-4" />
+      </ToolButton>
+    </>
+  );
+
+  const renderDisplayMenu = () =>
+    displayMenuOpen ? (
+      <div
+        role="menu"
+        aria-label="Opciones del gráfico"
+        className="absolute right-0 top-full z-40 mt-1.5 max-h-[70vh] w-[304px] overflow-y-auto rounded-[12px] border border-line bg-panel p-2.5 shadow-[var(--shadow-panel)] max-lg:fixed max-lg:inset-x-2 max-lg:bottom-[92px] max-lg:top-auto max-lg:z-50 max-lg:mt-0 max-lg:max-h-[60vh] max-lg:w-auto max-lg:overscroll-contain max-lg:rounded-[14px] max-lg:p-3 max-lg:shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)]"
+      >
+        <p className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+          Tipo de gráfico
+        </p>
+        <div className="grid grid-cols-2 gap-1">
+          {CHART_TYPE_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={display.chartType === option.id}
+              onClick={() => updateDisplay({ chartType: option.id })}
+              className={cn(
+                "rounded-[8px] px-2 py-1.5 text-left text-[11.5px] transition-colors max-lg:py-2.5 max-lg:text-[12.5px]",
+                display.chartType === option.id
+                  ? "bg-brand/15 text-brand"
+                  : "text-fg/85 hover:bg-white/[0.06] hover:text-fg",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <p className="px-1 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+          Escala de precios
+        </p>
+        <div className="flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-0.5">
+          {SCALE_MODE_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={display.scaleMode === option.id}
+              onClick={() => updateDisplay({ scaleMode: option.id })}
+              className={cn(
+                "num flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors max-lg:py-2 max-lg:text-[12px]",
+                display.scaleMode === option.id
+                  ? "bg-white/[0.09] text-fg"
+                  : "text-muted hover:text-fg",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <p className="px-1 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+          Zona horaria
+        </p>
+        <div className="flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-0.5">
+          {TIMEZONE_OPTIONS.map((option) => (
+            <button
+              key={option.id}
+              type="button"
+              role="menuitemradio"
+              aria-checked={display.timezone === option.id}
+              onClick={() => updateDisplay({ timezone: option.id })}
+              className={cn(
+                "flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors max-lg:py-2 max-lg:text-[12px]",
+                display.timezone === option.id
+                  ? "bg-white/[0.09] text-fg"
+                  : "text-muted hover:text-fg",
+              )}
+            >
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <div className="mt-2.5 border-t border-line pt-2">
+          {DISPLAY_TOGGLES.map((item) => {
+            const active = Boolean(display[item.key]);
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={active}
+                onClick={() =>
+                  updateDisplay({ [item.key]: !active } as Partial<ChartDisplaySettings>)
+                }
+                className="flex w-full items-center justify-between gap-2 rounded-[8px] px-1.5 py-1.5 text-left text-[11.5px] text-fg/85 transition-colors hover:bg-white/[0.06] hover:text-fg max-lg:px-2.5 max-lg:py-2.5 max-lg:text-[12.5px]"
+              >
+                <span>{item.label}</span>
+                <span
+                  className={cn(
+                    "inline-flex h-4 w-4 items-center justify-center rounded-[5px] border transition-colors max-lg:h-5 max-lg:w-5",
+                    active
+                      ? "border-brand/60 bg-brand/20 text-brand"
+                      : "border-line bg-panel-2 text-transparent",
+                  )}
+                >
+                  <Check className="h-3 w-3" />
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    ) : null;
+
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3 pt-2.5 max-lg:gap-1.5 max-lg:px-1.5 max-lg:pb-1.5 max-lg:pt-1.5">
-      <header className="panel relative flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 max-lg:gap-x-1.5 max-lg:gap-y-1.5 max-lg:px-2 max-lg:py-1.5">
+    <div className="relative flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3 pt-2.5 max-lg:gap-0 max-lg:px-0 max-lg:pb-0 max-lg:pt-0">
+      <header className="panel relative flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 max-lg:hidden">
         <div className="flex min-w-0 basis-full items-center gap-2 max-lg:gap-1.5 lg:contents">
           <Button
             variant="ghost"
@@ -1786,109 +2022,7 @@ export function ChartViewer({
               {CHART_TYPE_OPTIONS.find((item) => item.id === display.chartType)?.label ?? "Velas"}
               <ChevronDown className="h-3 w-3 opacity-70" />
             </Button>
-            {displayMenuOpen ? (
-              <div
-                role="menu"
-                aria-label="Opciones del gráfico"
-                className="absolute right-0 top-full z-40 mt-1.5 max-h-[70vh] w-[304px] overflow-y-auto rounded-[12px] border border-line bg-panel p-2.5 shadow-[var(--shadow-panel)] max-lg:fixed max-lg:inset-x-2 max-lg:bottom-2 max-lg:top-auto max-lg:z-50 max-lg:mt-0 max-lg:max-h-[72vh] max-lg:w-auto max-lg:overscroll-contain max-lg:rounded-[14px] max-lg:p-3 max-lg:shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)]"
-              >
-                <p className="px-1 pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
-                  Tipo de gráfico
-                </p>
-                <div className="grid grid-cols-2 gap-1">
-                  {CHART_TYPE_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={display.chartType === option.id}
-                      onClick={() => updateDisplay({ chartType: option.id })}
-                      className={cn(
-                        "rounded-[8px] px-2 py-1.5 text-left text-[11.5px] transition-colors max-lg:py-2.5 max-lg:text-[12.5px]",
-                        display.chartType === option.id
-                          ? "bg-brand/15 text-brand"
-                          : "text-fg/85 hover:bg-white/[0.06] hover:text-fg",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="px-1 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
-                  Escala de precios
-                </p>
-                <div className="flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-0.5">
-                  {SCALE_MODE_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={display.scaleMode === option.id}
-                      onClick={() => updateDisplay({ scaleMode: option.id })}
-                      className={cn(
-                        "num flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors max-lg:py-2 max-lg:text-[12px]",
-                        display.scaleMode === option.id
-                          ? "bg-white/[0.09] text-fg"
-                          : "text-muted hover:text-fg",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-                <p className="px-1 pb-1.5 pt-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
-                  Zona horaria
-                </p>
-                <div className="flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-0.5">
-                  {TIMEZONE_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={display.timezone === option.id}
-                      onClick={() => updateDisplay({ timezone: option.id })}
-                      className={cn(
-                        "flex-1 rounded-[7px] px-2 py-1 text-[11px] font-medium transition-colors max-lg:py-2 max-lg:text-[12px]",
-                        display.timezone === option.id
-                          ? "bg-white/[0.09] text-fg"
-                          : "text-muted hover:text-fg",
-                      )}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="mt-2.5 border-t border-line pt-2">
-                  {DISPLAY_TOGGLES.map((item) => {
-                    const active = Boolean(display[item.key]);
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={active}
-                        onClick={() =>
-                          updateDisplay({ [item.key]: !active } as Partial<ChartDisplaySettings>)
-                        }
-                        className="flex w-full items-center justify-between gap-2 rounded-[8px] px-1.5 py-1.5 text-left text-[11.5px] text-fg/85 transition-colors hover:bg-white/[0.06] hover:text-fg max-lg:px-2.5 max-lg:py-2.5 max-lg:text-[12.5px]"
-                      >
-                        <span>{item.label}</span>
-                        <span
-                          className={cn(
-                            "inline-flex h-4 w-4 items-center justify-center rounded-[5px] border transition-colors max-lg:h-5 max-lg:w-5",
-                            active
-                              ? "border-brand/60 bg-brand/20 text-brand"
-                              : "border-line bg-panel-2 text-transparent",
-                          )}
-                        >
-                          <Check className="h-3 w-3" />
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
+            {renderDisplayMenu()}
           </div>
           {display.showCountdown && countdownText ? (
             <span
@@ -1957,130 +2091,13 @@ export function ChartViewer({
       </header>
 
       <div className="relative flex min-h-0 flex-1 gap-2.5">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 max-lg:gap-1.5">
-        <section className="panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden max-lg:flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 max-lg:gap-0">
+        <section className="panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden max-lg:flex-col max-lg:rounded-none max-lg:border-0">
           <div
-            className="no-scrollbar flex w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel-2/40 py-2 max-lg:w-full max-lg:flex-row max-lg:gap-0.5 max-lg:overflow-x-auto max-lg:overscroll-x-contain max-lg:border-b max-lg:border-r-0 max-lg:px-1.5 max-lg:py-1.5"
+            className="no-scrollbar flex w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel-2/40 py-2 max-lg:hidden"
             data-drawing-rail
           >
-            <ToolButton
-              active={tool === CURSOR_TOOL.id}
-              onClick={() => selectTool(CURSOR_TOOL.id)}
-              label={CURSOR_TOOL.label}
-            >
-              {CURSOR_TOOL.icon}
-            </ToolButton>
-            <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-6 max-lg:w-px" />
-            {TOOL_GROUPS.map((group) => {
-              const groupActive = group.items.some((item) => item.id === tool);
-              return (
-                <ToolButton
-                  key={group.id}
-                  active={groupActive || openGroup?.id === group.id}
-                  onClick={(event) => {
-                    const button = event.currentTarget.getBoundingClientRect();
-                    const sectionRect = event.currentTarget.closest("section")?.getBoundingClientRect();
-                    const railRect = event.currentTarget
-                      .closest("[data-drawing-rail]")
-                      ?.getBoundingClientRect();
-                    // El menú nunca sale de la sección; en móvil la barra es horizontal y el menú va debajo.
-                    const top =
-                      sectionRect && railRect && railRect.width > railRect.height
-                        ? Math.max(6, railRect.bottom - sectionRect.top + 6)
-                        : sectionRect
-                          ? Math.max(
-                              6,
-                              Math.min(button.top - sectionRect.top, sectionRect.height - 200),
-                            )
-                          : 6;
-                    setObjectsOpen(false);
-                    setClearArmed(false);
-                    setOpenGroup((current) =>
-                      current?.id === group.id ? null : { id: group.id, top },
-                    );
-                  }}
-                  label={`${group.label} · ${group.items.length} herramientas`}
-                >
-                  {group.icon}
-                </ToolButton>
-              );
-            })}
-            <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-6 max-lg:w-px" />
-            <ToolButton
-              active={tool === ERASER_TOOL.id}
-              onClick={() => selectTool(ERASER_TOOL.id)}
-              label={ERASER_TOOL.label}
-            >
-              {ERASER_TOOL.icon}
-            </ToolButton>
-            <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-6 max-lg:w-px" />
-            <ToolButton
-              active={settings.drawingTools.magnet}
-              onClick={toggleMagnet}
-              label="Imán · ajustar los puntos al OHLC de la vela"
-            >
-              <Magnet className="h-4 w-4" />
-            </ToolButton>
-            <ToolButton
-              active={settings.drawingTools.stayInMode}
-              onClick={toggleStayInMode}
-              label="Mantener herramienta · no volver al cursor tras dibujar"
-            >
-              <Pin className="h-4 w-4" />
-            </ToolButton>
-            <ToolButton
-              active={objectsOpen}
-              onClick={(event) => {
-                if (objectsOpen) {
-                  setObjectsOpen(false);
-                  setClearArmed(false);
-                  return;
-                }
-                const button = event.currentTarget.getBoundingClientRect();
-                const sectionRect = event.currentTarget.closest("section")?.getBoundingClientRect();
-                const railRect = event.currentTarget
-                  .closest("[data-drawing-rail]")
-                  ?.getBoundingClientRect();
-                const top =
-                  sectionRect && railRect && railRect.width > railRect.height
-                    ? Math.max(6, railRect.bottom - sectionRect.top + 6)
-                    : sectionRect
-                      ? Math.max(
-                          6,
-                          Math.min(button.top - sectionRect.top, sectionRect.height - 320),
-                        )
-                      : 6;
-                setObjectsTop(top);
-                setClearArmed(false);
-                setOpenGroup(null);
-                setObjectsOpen(true);
-              }}
-              label="Objetos del gráfico"
-            >
-              <Layers className="h-4 w-4" />
-            </ToolButton>
-            <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-6 max-lg:w-px" />
-            <ToolButton
-              onClick={handleUndo}
-              disabled={undoStack.length === 0}
-              label="Deshacer (Ctrl+Z)"
-            >
-              <Undo2 className="h-4 w-4" />
-            </ToolButton>
-            <ToolButton
-              onClick={handleRedo}
-              disabled={redoStack.length === 0}
-              label="Rehacer (Ctrl+Y)"
-            >
-              <Redo2 className="h-4 w-4" />
-            </ToolButton>
-            <ToolButton
-              onClick={handleClearDrawings}
-              disabled={drawings.length === 0}
-              label="Borrar todos los dibujos"
-            >
-              <Trash2 className="h-4 w-4" />
-            </ToolButton>
+            {renderDrawTools()}
           </div>
 
           {openGroup ? (
@@ -2096,10 +2113,17 @@ export function ChartViewer({
                   />
                   <div
                     className="absolute left-[46px] z-30 flex w-64 flex-col overflow-hidden rounded-[12px] border border-line bg-panel p-1.5 shadow-[var(--shadow-panel)] max-lg:left-2 max-lg:right-2 max-lg:w-auto"
-                    style={{
-                      top: openGroup.top,
-                      maxHeight: `calc(100% - ${openGroup.top + 6}px)`,
-                    }}
+                    style={
+                      openGroup.bottom != null
+                        ? {
+                            bottom: openGroup.bottom,
+                            maxHeight: `calc(100% - ${openGroup.bottom + 6}px)`,
+                          }
+                        : {
+                            top: openGroup.top ?? 6,
+                            maxHeight: `calc(100% - ${(openGroup.top ?? 6) + 6}px)`,
+                          }
+                    }
                   >
                     <p className="shrink-0 px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
                       {group.label}
@@ -2144,10 +2168,17 @@ export function ChartViewer({
               />
               <div
                 className="absolute left-[46px] z-30 flex w-[320px] flex-col overflow-hidden rounded-[12px] border border-line bg-panel p-1.5 shadow-[var(--shadow-panel)] max-lg:left-2 max-lg:right-2 max-lg:w-auto"
-                style={{
-                  top: objectsTop,
-                  maxHeight: `calc(100% - ${objectsTop + 6}px)`,
-                }}
+                style={
+                  objectsPos.bottom != null
+                    ? {
+                        bottom: objectsPos.bottom,
+                        maxHeight: `calc(100% - ${objectsPos.bottom + 6}px)`,
+                      }
+                    : {
+                        top: objectsPos.top ?? 6,
+                        maxHeight: `calc(100% - ${(objectsPos.top ?? 6) + 6}px)`,
+                      }
+                }
               >
                 <div className="flex shrink-0 items-center justify-between gap-2 px-2 pb-1.5 pt-1">
                   <p className="text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
@@ -2316,56 +2347,58 @@ export function ChartViewer({
 
             {data && !error ? (
               <div className="pointer-events-none absolute left-3 top-2.5 z-10 max-w-[calc(100%-150px)] max-lg:left-2 max-lg:top-2 max-lg:max-w-[calc(100%-74px)]">
-                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-muted">
-                  <span className="num text-[11.5px] font-semibold text-fg">{prettySymbol(symbol)}</span>
-                  <span className="text-dim">·</span>
-                  <span>{INTERVAL_LABELS[interval]}</span>
+                <div className="max-lg:hidden">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-[11px] text-muted">
+                    <span className="num text-[11.5px] font-semibold text-fg">{prettySymbol(symbol)}</span>
+                    <span className="text-dim">·</span>
+                    <span>{INTERVAL_LABELS[interval]}</span>
+                    {legendBar ? (
+                      <>
+                        <span className="text-dim">·</span>
+                        <span className="num text-[10.5px] text-muted">
+                          {timeLabel(legendBar.time)}
+                        </span>
+                      </>
+                    ) : null}
+                  </div>
                   {legendBar ? (
-                    <>
-                      <span className="text-dim">·</span>
-                      <span className="num text-[10.5px] text-muted">
-                        {timeLabel(legendBar.time)}
+                    <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[11px]">
+                      {(
+                        [
+                          ["O", legendBar.open],
+                          ["H", legendBar.high],
+                          ["L", legendBar.low],
+                          ["C", legendBar.close],
+                        ] as const
+                      ).map(([letter, value]) => (
+                        <span key={letter} className="num whitespace-nowrap">
+                          <span className="mr-1 text-[10px] uppercase tracking-[0.06em] text-dim">
+                            {letter}
+                          </span>
+                          <span className={cn("font-medium", legendTone)}>
+                            {priceText(value)}
+                          </span>
+                        </span>
+                      ))}
+                      {legendChangePercent != null ? (
+                        <span
+                          className={cn(
+                            "num text-[11px] font-medium",
+                            toneClass(legendChangePercent),
+                          )}
+                        >
+                          {formatSignedPercent(legendChangePercent)}
+                        </span>
+                      ) : null}
+                      <span className="num whitespace-nowrap">
+                        <span className="mr-1 text-[10px] uppercase tracking-[0.06em] text-dim">
+                          Vol
+                        </span>
+                        <span className="text-fg/80">{formatCompact(legendBar.volume)}</span>
                       </span>
-                    </>
+                    </div>
                   ) : null}
                 </div>
-                {legendBar ? (
-                  <div className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 text-[11px]">
-                    {(
-                      [
-                        ["O", legendBar.open],
-                        ["H", legendBar.high],
-                        ["L", legendBar.low],
-                        ["C", legendBar.close],
-                      ] as const
-                    ).map(([letter, value]) => (
-                      <span key={letter} className="num whitespace-nowrap">
-                        <span className="mr-1 text-[10px] uppercase tracking-[0.06em] text-dim">
-                          {letter}
-                        </span>
-                        <span className={cn("font-medium", legendTone)}>
-                          {priceText(value)}
-                        </span>
-                      </span>
-                    ))}
-                    {legendChangePercent != null ? (
-                      <span
-                        className={cn(
-                          "num text-[11px] font-medium",
-                          toneClass(legendChangePercent),
-                        )}
-                      >
-                        {formatSignedPercent(legendChangePercent)}
-                      </span>
-                    ) : null}
-                    <span className="num whitespace-nowrap">
-                      <span className="mr-1 text-[10px] uppercase tracking-[0.06em] text-dim">
-                        Vol
-                      </span>
-                      <span className="text-fg/80">{formatCompact(legendBar.volume)}</span>
-                    </span>
-                  </div>
-                ) : null}
                 {mainLegendGroups.length > 0 ? (
                   <div className="mt-1.5 flex max-w-[620px] flex-col gap-0.5 max-lg:mt-1 max-lg:max-w-none max-lg:gap-1">
                     {mainLegendGroups.map((group) =>
@@ -2501,6 +2534,316 @@ export function ChartViewer({
               </div>
             ) : null}
           </div>
+
+          <div
+            className="hidden h-10 shrink-0 items-center gap-1 border-t border-line bg-panel/95 px-1 max-lg:flex"
+            data-drawing-rail
+          >
+            <button
+              type="button"
+              onClick={() =>
+                setMobileSheet((current) => (current === "symbol" ? null : "symbol"))
+              }
+              aria-label={`Activo, velas y rango: ${prettySymbol(symbol)} ${INTERVAL_SHORT_LABELS[selectedInterval]}`}
+              aria-expanded={mobileSheet === "symbol"}
+              className="flex h-8 shrink-0 items-center gap-1 rounded-[8px] border border-line bg-panel-2 px-2 text-left transition-colors duration-150 active:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+            >
+              <span className="num max-w-[84px] truncate text-[11.5px] font-semibold text-fg">
+                {prettySymbol(symbol)}
+              </span>
+              <span className="text-[10.5px] text-muted">
+                · {INTERVAL_SHORT_LABELS[selectedInterval]}
+              </span>
+              <ChevronUp
+                className={cn(
+                  "h-3 w-3 shrink-0 text-dim transition-transform duration-150",
+                  mobileSheet === "symbol" && "rotate-180",
+                )}
+              />
+            </button>
+            <span aria-hidden="true" className="h-5 w-px shrink-0 bg-line" />
+            <div className="no-scrollbar flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto overscroll-x-contain">
+              <ToolButton
+                active={dialogOpen && dialogTab === "indicators"}
+                onClick={() => openIndicators("indicators")}
+                label="Indicadores y scripts"
+              >
+                <span className="relative">
+                  <SlidersHorizontal className="h-[15px] w-[15px]" />
+                  {configuredCount > 0 ? (
+                    <span className="num absolute -right-2.5 -top-1.5 rounded-full bg-brand/20 px-1 text-[8.5px] font-semibold leading-[12px] text-brand">
+                      {configuredCount}
+                    </span>
+                  ) : null}
+                </span>
+              </ToolButton>
+              <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-line" />
+              <div className="relative shrink-0" data-display-menu>
+                <ToolButton
+                  active={displayMenuOpen}
+                  onClick={() => {
+                    setMobileSheet(null);
+                    setDisplayMenuOpen((open) => !open);
+                  }}
+                  label="Tipo de gráfico, escala y opciones"
+                >
+                  <CandlestickChart className="h-[15px] w-[15px]" />
+                </ToolButton>
+                {renderDisplayMenu()}
+              </div>
+              <span aria-hidden="true" className="mx-0.5 h-5 w-px shrink-0 bg-line" />
+              {renderDrawTools()}
+            </div>
+            <span aria-hidden="true" className="h-5 w-px shrink-0 bg-line" />
+            <button
+              type="button"
+              onClick={() =>
+                setMobileSheet((current) => (current === "more" ? null : "more"))
+              }
+              aria-label="Más acciones del gráfico"
+              aria-expanded={mobileSheet === "more"}
+              title="Más acciones del gráfico"
+              className={cn(
+                "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[8px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                mobileSheet === "more"
+                  ? "bg-brand/15 text-brand shadow-[inset_0_0_0_1px_rgba(34,197,94,0.35)]"
+                  : "text-muted active:bg-white/[0.06] active:text-fg",
+              )}
+            >
+              <MoreHorizontal className="h-[15px] w-[15px]" />
+            </button>
+          </div>
+
+          {mobileSheet ? (
+            <>
+              <div
+                className="absolute inset-0 z-40 bg-black/55 backdrop-blur-[1px]"
+                onClick={() => setMobileSheet(null)}
+                aria-hidden="true"
+              />
+              <div
+                role="dialog"
+                aria-label={
+                  mobileSheet === "symbol" ? "Activo, velas y rango" : "Más acciones del gráfico"
+                }
+                className="absolute inset-x-0 bottom-0 z-50 flex max-h-[78%] flex-col overflow-hidden rounded-t-[18px] border-t border-line bg-panel shadow-[0_-24px_80px_-20px_rgba(0,0,0,0.9)]"
+              >
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] font-semibold text-fg">
+                      {mobileSheet === "symbol" ? "Activo, velas y rango" : "Más acciones"}
+                    </p>
+                    {mobileSheet === "symbol" ? (
+                      <p className="truncate text-[11px] text-muted">
+                        {prettySymbol(symbol)} · {name}
+                      </p>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setMobileSheet(null)}
+                    aria-label="Cerrar"
+                    className={ICON_BUTTON}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+
+                {mobileSheet === "symbol" ? (
+                  <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-3.5">
+                    {onOpenPalette ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileSheet(null);
+                          onOpenPalette();
+                        }}
+                        className="flex h-10 w-full items-center gap-2 rounded-[11px] border border-line bg-panel-2 px-3 text-left text-[12.5px] text-muted transition-colors active:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                      >
+                        <Search className="h-4 w-4 shrink-0 text-dim" />
+                        <span className="flex-1">Cambiar activo…</span>
+                        <span className="num text-[11px] text-fg">{prettySymbol(symbol)}</span>
+                      </button>
+                    ) : null}
+                    <div>
+                      <p className="pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                        Velas
+                      </p>
+                      <div
+                        className="grid grid-cols-4 gap-1.5"
+                        role="group"
+                        aria-label="Intervalo de las velas"
+                      >
+                        {INTERVAL_BAR.filter((item) => allowedIntervals.includes(item)).map(
+                          (item) => (
+                            <button
+                              key={item}
+                              type="button"
+                              onClick={() => {
+                                onInterval(item);
+                                setMobileSheet(null);
+                              }}
+                              aria-pressed={item === selectedInterval}
+                              className={cn(
+                                "num flex h-10 items-center justify-center rounded-[10px] border text-[12.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                                item === selectedInterval
+                                  ? "border-brand/50 bg-brand/15 text-brand"
+                                  : "border-line bg-panel-2 text-muted active:bg-white/[0.06]",
+                              )}
+                            >
+                              {INTERVAL_SHORT_LABELS[item]}
+                            </button>
+                          ),
+                        )}
+                      </div>
+                    </div>
+                    <div>
+                      <p className="pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                        Rango
+                      </p>
+                      <div
+                        className="grid grid-cols-3 gap-1.5"
+                        role="group"
+                        aria-label="Rango temporal"
+                      >
+                        {RANGES.map((range) => (
+                          <button
+                            key={range.key}
+                            type="button"
+                            onClick={() => {
+                              onRange(range.key);
+                              setMobileSheet(null);
+                            }}
+                            aria-pressed={range.key === rangeKey}
+                            title={RANGE_HINTS[range.key]}
+                            className={cn(
+                              "flex h-10 items-center justify-center rounded-[10px] border px-2 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                              range.key === rangeKey
+                                ? "border-white/20 bg-white/[0.09] text-fg"
+                                : "border-line bg-panel-2 text-muted active:bg-white/[0.06]",
+                            )}
+                          >
+                            {RANGE_LABELS[range.key]}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
+                    <p className="px-2.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                      Rango
+                    </p>
+                    <div className="mb-2 flex flex-wrap gap-1.5 px-1.5">
+                      {RANGES.map((range) => (
+                        <button
+                          key={range.key}
+                          type="button"
+                          onClick={() => {
+                            onRange(range.key);
+                            setMobileSheet(null);
+                          }}
+                          aria-pressed={range.key === rangeKey}
+                          title={RANGE_HINTS[range.key]}
+                          className={cn(
+                            "rounded-[9px] border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                            range.key === rangeKey
+                              ? "border-white/20 bg-white/[0.09] text-fg"
+                              : "border-line bg-panel-2 text-muted active:bg-white/[0.06]",
+                          )}
+                        >
+                          {RANGE_LABELS[range.key]}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSheet(null);
+                        setMetricsOpen((open) => !open);
+                      }}
+                      className={MORE_ACTION_ROW}
+                    >
+                      <Activity className="h-4 w-4 shrink-0 text-muted" />
+                      <span className="flex-1">
+                        {metricsOpen ? "Ocultar métricas" : "Mostrar métricas"}
+                      </span>
+                      {metricsOpen ? <Check className="h-4 w-4 text-brand" /> : null}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSheet(null);
+                        setDataOpen(true);
+                      }}
+                      className={MORE_ACTION_ROW}
+                    >
+                      <Database className="h-4 w-4 shrink-0 text-muted" />
+                      <span className="flex-1">Datos y exportación</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSheet(null);
+                        setAlertNotice(null);
+                        setAlertOpen(true);
+                      }}
+                      className={MORE_ACTION_ROW}
+                    >
+                      <Bell className="h-4 w-4 shrink-0 text-muted" />
+                      <span className="flex-1">Crear alerta</span>
+                    </button>
+                    {onOpenResearch ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileSheet(null);
+                          onOpenResearch();
+                        }}
+                        className={MORE_ACTION_ROW}
+                      >
+                        <BarChart3 className="h-4 w-4 shrink-0 text-muted" />
+                        <span className="flex-1">Centro de análisis</span>
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSheet(null);
+                        setPosSizeOpen(true);
+                      }}
+                      className={MORE_ACTION_ROW}
+                    >
+                      <Calculator className="h-4 w-4 shrink-0 text-muted" />
+                      <span className="flex-1">Tamaño de posición</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSheet(null);
+                        downloadChartImage();
+                      }}
+                      className={MORE_ACTION_ROW}
+                    >
+                      <ImageDown className="h-4 w-4 shrink-0 text-muted" />
+                      <span className="flex-1">Guardar imagen (PNG)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileSheet(null);
+                        onRefresh();
+                      }}
+                      className={MORE_ACTION_ROW}
+                    >
+                      <RefreshCw className="h-4 w-4 shrink-0 text-muted" />
+                      <span className="flex-1">Actualizar gráfico</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            </>
+          ) : null}
         </section>
 
         {activeStrategyView?.strategy ? (

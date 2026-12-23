@@ -1,20 +1,20 @@
 import * as React from "react";
 import {
+  ArrowLeft,
+  CandlestickChart,
   Loader2,
+  Menu as MenuIcon,
   Newspaper,
   Star,
-  Wallet,
 } from "lucide-react";
 import { AccountDialog } from "@/components/AccountDialog";
-import { AlertsPanel } from "@/components/AlertsPanel";
 import { ChartViewer } from "@/components/ChartViewer";
 import { CommandPalette } from "@/components/CommandPalette";
 import { InstrumentHeader } from "@/components/InstrumentHeader";
 import { MarketNewsPanel } from "@/components/MarketNewsPanel";
-import { OrderPanel } from "@/components/OrderPanel";
-import { OrdersList } from "@/components/OrdersList";
+import { MobileMenu } from "@/components/MobileMenu";
+import { RightPanel, type RightPanelTab } from "@/components/RightPanel";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
-import { SummaryCard } from "@/components/SummaryCard";
 import { TickerMarquee } from "@/components/TickerMarquee";
 import { TitleBar, type FeedStatus } from "@/components/TitleBar";
 import { Toasts } from "@/components/Toasts";
@@ -43,11 +43,11 @@ import {
   type SyncStatus,
 } from "@/lib/sync";
 import { isMobilePlatform } from "@/lib/platform";
+import { useIsNarrow } from "@/lib/useIsNarrow";
 import { useAppUpdate } from "@/lib/useAppUpdate";
 import { summarizeHighlights } from "@/lib/update";
 import { MAX_ALERT_LOG, useAlerts } from "@/lib/alerts";
 import { ResearchDock } from "@/components/ResearchDock";
-import { LedgerPanel } from "@/components/LedgerPanel";
 import { MultiChartWorkspace } from "@/components/MultiChartWorkspace";
 import { BackupDialog } from "@/components/BackupDialog";
 import { LabView } from "@/components/lab/LabView";
@@ -110,7 +110,7 @@ const NO_ALERT_RULES: AlertRule[] = [];
 const NO_DRAWINGS_BY_CHART: Record<string, Drawing[]> = {};
 const NO_DRAWINGS: Drawing[] = [];
 
-type MobileTab = "market" | "chart" | "panel";
+type MobileTab = "market" | "chart" | "news" | "menu";
 
 const MOBILE_TABS: Array<{
   id: MobileTab;
@@ -118,9 +118,16 @@ const MOBILE_TABS: Array<{
   icon: React.ComponentType<{ className?: string }>;
 }> = [
   { id: "market", label: "Mercado", icon: Star },
-  { id: "chart", label: "Noticias", icon: Newspaper },
-  { id: "panel", label: "Panel", icon: Wallet },
+  { id: "chart", label: "Gráfico", icon: CandlestickChart },
+  { id: "news", label: "Noticias", icon: Newspaper },
+  { id: "menu", label: "Menú", icon: MenuIcon },
 ];
+
+const PANEL_TITLES: Record<RightPanelTab, string> = {
+  orders: "Órdenes",
+  alerts: "Alertas",
+  ledger: "Cartera contable",
+};
 
 export default function App() {
   const [state, setState] = React.useState<AppStateData | null>(null);
@@ -159,8 +166,10 @@ export default function App() {
   const [syncStatus, setSyncStatus] = React.useState<SyncStatus>("idle");
   const [lastSyncedAt, setLastSyncedAt] = React.useState<number | null>(null);
   const [syncError, setSyncError] = React.useState<string | null>(null);
-  const [rightTab, setRightTab] = React.useState<"orders" | "alerts" | "ledger">("orders");
-  const [mobileTab, setMobileTab] = React.useState<MobileTab>("chart");
+  const narrow = useIsNarrow();
+  const [rightTab, setRightTab] = React.useState<RightPanelTab>("orders");
+  const [mobileTab, setMobileTab] = React.useState<MobileTab>("news");
+  const [menuPanel, setMenuPanel] = React.useState<RightPanelTab | null>(null);
   const [toasts, setToasts] = React.useState<ToastItem[]>([]);
   const [savedAt, setSavedAt] = React.useState<number | null>(null);
   const [sideRequest, setSideRequest] = React.useState<{
@@ -758,8 +767,11 @@ export default function App() {
       setIntervalKey(pref.interval);
     }
     setSymbol(sym);
-    // En móvil, elegir un activo lleva a la pestaña del gráfico; en escritorio es inofensivo.
-    setMobileTab("chart");
+    // En móvil, elegir un activo lleva a la pestaña Gráfico; en escritorio es inofensivo.
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 1023px)").matches) {
+      setMenuPanel(null);
+      setMobileTab("chart");
+    }
   }, []);
 
   const updateSettings = React.useCallback(
@@ -1122,6 +1134,20 @@ export default function App() {
     [],
   );
 
+  const handleSetViewerOpen = React.useCallback(
+    (open: boolean) => {
+      setViewerOpen(open);
+      if (!narrow) return;
+      if (open) {
+        setMenuPanel(null);
+        setMobileTab("chart");
+      } else {
+        setMobileTab((current) => (current === "chart" ? "news" : current));
+      }
+    },
+    [narrow],
+  );
+
   const bridgeHandler = React.useMemo(
     () =>
       createBridgeHandler({
@@ -1130,13 +1156,13 @@ export default function App() {
         getQuotes: () => quotesRef.current,
         getView: () => viewRef.current,
         applyView: applyBridgeView,
-        setViewerOpen,
+        setViewerOpen: handleSetViewerOpen,
         openDialog: openBridgeDialog,
         pushToast,
         getAppInfo: () => appInfoRef.current,
         isLive: () => liveRef.current,
       }),
-    [applyBridgeState, applyBridgeView, openBridgeDialog, pushToast],
+    [applyBridgeState, applyBridgeView, handleSetViewerOpen, openBridgeDialog, pushToast],
   );
   useMcpBridge(bridgeHandler);
 
@@ -1223,42 +1249,74 @@ export default function App() {
     }
   }
 
+  const rightPanelProps: React.ComponentProps<typeof RightPanel> = {
+    tab: rightTab,
+    onTabChange: setRightTab,
+    orderPanel: {
+      symbol,
+      name: selectedName,
+      quote: selectedQuote,
+      tradable,
+      cash: state.cash,
+      held:
+        state.positions.find((position) => position.symbol === symbol)?.quantity ?? 0,
+      ready,
+      sideRequest,
+      onSubmit: handlePlaceOrder,
+    },
+    summary: {
+      equityHistory: state.equityHistory,
+      equity: metrics.equity,
+      startingCash: state.startingCash,
+      totalPnl: metrics.totalPnl,
+      totalPnlPercent: metrics.totalPnlPercent,
+      ready,
+    },
+    orders: state.orders,
+    onCancelOrder: handleCancelOrder,
+    alerts: {
+      symbol,
+      name: selectedName,
+      price: selectedQuote?.price ?? meta?.regularMarketPrice ?? null,
+      alerts: state.settings.alerts,
+      log: state.settings.alertLog,
+      channels: state.settings.alertChannels,
+      drawings: state.settings.chartDrawings[`${symbol}|${chartInterval}`] ?? NO_DRAWINGS,
+      onChangeAlerts: (alerts) => updateSettings(() => ({ alerts })),
+      onChangeChannels: (alertChannels) => updateSettings(() => ({ alertChannels })),
+      onClearLog: () => updateSettings(() => ({ alertLog: [] })),
+      onSelectSymbol: selectSymbol,
+      onOpenInChart: (alert) => {
+        selectSymbol(alert.symbol);
+        if (narrow) {
+          setMenuPanel(null);
+          setMobileTab("chart");
+        } else {
+          setViewerOpen(true);
+        }
+      },
+      pushToast,
+    },
+    ledger: {
+      className: "min-h-0 flex-1",
+      accounts: state.settings.ledgerAccounts,
+      entries: state.settings.ledgerEntries,
+      ledgerSettings: state.settings.ledgerSettings,
+      quotes,
+      onChangeAccounts: (ledgerAccounts) => updateSettings(() => ({ ledgerAccounts })),
+      onChangeEntries: (ledgerEntries) => updateSettings(() => ({ ledgerEntries })),
+      onChangeSettings: (ledgerSettings) => updateSettings(() => ({ ledgerSettings })),
+      onSelectSymbol: selectSymbol,
+      pushToast,
+    },
+  };
+
   return (
     <TooltipProvider delayDuration={180}>
       <div className="relative h-full w-full overflow-hidden">
         <div className="app-backdrop absolute inset-0" aria-hidden="true" />
         <div className="relative flex h-full flex-col">
-          <TitleBar
-            feed={feed}
-            savedAt={savedAt}
-            onOpenPalette={() => setPaletteOpen(true)}
-            desktop={
-              appInfo != null &&
-              appInfo.backend !== "demo" &&
-              !isMobilePlatform() &&
-              appInfo.platform !== "android"
-            }
-            appearance={state.settings.appearance}
-            onAppearanceChange={(next) =>
-              updateSettings(() => ({ appearance: next }))
-            }
-            onOpenShortcuts={() => setShortcutsOpen(true)}
-            onOpenResearch={() => setResearchOpen(true)}
-            onOpenMultiChart={() => setMultiOpen(true)}
-            onOpenLab={() => setLabOpen(true)}
-            onOpenBackup={() => setBackupOpen(true)}
-            alertCount={state.settings.alerts.filter((rule) => rule.enabled).length}
-            onOpenAlerts={() => {
-              setViewerOpen(false);
-              setRightTab("alerts");
-              setMobileTab("panel");
-            }}
-            account={account}
-            onOpenAccount={() => setAccountOpen(true)}
-            updateVersion={updateBannerVersion}
-            onOpenUpdate={() => setUpdateOpen(true)}
-          />
-          {viewerOpen ? (
+          {(narrow && mobileTab === "chart") || viewerOpen ? (
             <ChartViewer
               symbol={symbol}
               name={selectedName}
@@ -1276,12 +1334,51 @@ export default function App() {
               onRange={changeRange}
               onInterval={changeInterval}
               onRefresh={refreshChart}
-              onClose={() => setViewerOpen(false)}
+              onClose={() => {
+                setViewerOpen(false);
+                if (narrow) {
+                  setMobileTab((current) => (current === "chart" ? "news" : current));
+                }
+              }}
               dialogRequest={dialogRequest}
               onOpenResearch={() => setResearchOpen(true)}
+              onOpenPalette={() => setPaletteOpen(true)}
             />
           ) : (
             <>
+              <div className="max-lg:hidden">
+                <TitleBar
+                  feed={feed}
+                  savedAt={savedAt}
+                  onOpenPalette={() => setPaletteOpen(true)}
+                  desktop={
+                    appInfo != null &&
+                    appInfo.backend !== "demo" &&
+                    !isMobilePlatform() &&
+                    appInfo.platform !== "android"
+                  }
+                  appearance={state.settings.appearance}
+                  onAppearanceChange={(next) =>
+                    updateSettings(() => ({ appearance: next }))
+                  }
+                  onOpenShortcuts={() => setShortcutsOpen(true)}
+                  onOpenResearch={() => setResearchOpen(true)}
+                  onOpenMultiChart={() => setMultiOpen(true)}
+                  onOpenLab={() => setLabOpen(true)}
+                  onOpenBackup={() => setBackupOpen(true)}
+                  alertCount={state.settings.alerts.filter((rule) => rule.enabled).length}
+                  onOpenAlerts={() => {
+                    setViewerOpen(false);
+                    setRightTab("alerts");
+                    setMenuPanel("alerts");
+                    setMobileTab("menu");
+                  }}
+                  account={account}
+                  onOpenAccount={() => setAccountOpen(true)}
+                  updateVersion={updateBannerVersion}
+                  onOpenUpdate={() => setUpdateOpen(true)}
+                />
+              </div>
           <div className="shrink-0 max-lg:hidden">
             <TickerMarquee
               quotes={quotes}
@@ -1354,7 +1451,7 @@ export default function App() {
               className={cn(
                 "flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5",
                 "max-lg:min-h-0 max-lg:px-3 max-lg:pb-4 max-lg:pt-3",
-                mobileTab === "chart" ? "max-lg:flex" : "max-lg:hidden",
+                mobileTab === "news" ? "max-lg:flex" : "max-lg:hidden",
               )}
             >
               <InstrumentHeader
@@ -1367,7 +1464,14 @@ export default function App() {
                 onRange={changeRange}
                 onInterval={changeInterval}
                 onRefresh={refreshChart}
-                onExpand={() => setViewerOpen(true)}
+                onExpand={() => {
+                  if (narrow) {
+                    setMenuPanel(null);
+                    setMobileTab("chart");
+                  } else {
+                    setViewerOpen(true);
+                  }
+                }}
                 refreshing={chartLoading}
                 inWatchlist={inWatchlist}
                 onToggleWatchlist={() => {
@@ -1389,6 +1493,56 @@ export default function App() {
               <MarketNewsPanel className="max-lg:min-h-[420px]" />
             </section>
 
+            {mobileTab === "menu" ? (
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:hidden">
+                {menuPanel ? (
+                  <>
+                    <header className="flex shrink-0 items-center gap-2 border-b border-line bg-panel/85 px-2 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setMenuPanel(null)}
+                        className="inline-flex h-9 items-center gap-1.5 rounded-[9px] px-2 text-[12.5px] font-medium text-muted transition-colors duration-150 active:bg-white/[0.06] active:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                      >
+                        <ArrowLeft className="h-4 w-4" />
+                        Menú
+                      </button>
+                      <span className="truncate text-[13px] font-semibold text-fg">
+                        {PANEL_TITLES[menuPanel]}
+                      </span>
+                    </header>
+                    <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-4 pt-3">
+                      <div className="flex min-h-0 flex-col gap-3">
+                        <RightPanel {...rightPanelProps} tab={menuPanel} onTabChange={setMenuPanel} />
+                      </div>
+                    </div>
+                  </>
+                ) : (
+                  <MobileMenu
+                    account={account}
+                    onOpenAccount={() => setAccountOpen(true)}
+                    appVersion={appInfo?.version ?? null}
+                    updateVersion={updateBannerVersion}
+                    onOpenUpdate={() => setUpdateOpen(true)}
+                    onOpenPalette={() => setPaletteOpen(true)}
+                    alertCount={state.settings.alerts.filter((rule) => rule.enabled).length}
+                    onOpenPanel={(tab) => {
+                      setRightTab(tab);
+                      setMenuPanel(tab);
+                    }}
+                    onOpenLab={() => setLabOpen(true)}
+                    onOpenResearch={() => setResearchOpen(true)}
+                    onOpenMultiChart={() => setMultiOpen(true)}
+                    onOpenBackup={() => setBackupOpen(true)}
+                    onOpenShortcuts={() => setShortcutsOpen(true)}
+                    appearance={state.settings.appearance}
+                    onAppearanceChange={(next) =>
+                      updateSettings(() => ({ appearance: next }))
+                    }
+                  />
+                )}
+              </div>
+            ) : null}
+
             <aside
               className={cn(
                 "flex shrink-0 flex-col gap-3 pb-0.5 pr-0.5",
@@ -1398,176 +1552,59 @@ export default function App() {
                   : rightTab === "alerts"
                     ? "w-[372px]"
                     : "w-[318px]",
-                "max-lg:w-full max-lg:min-h-0 max-lg:flex-1 max-lg:px-3 max-lg:pb-4 max-lg:pt-3",
-                mobileTab === "panel" ? "max-lg:flex" : "max-lg:hidden",
+                "max-lg:hidden",
               )}
             >
-              <div
-                className="flex items-center gap-1 rounded-[10px] border border-line bg-panel-2 p-0.5"
-                role="tablist"
-                aria-label="Panel derecho"
-              >
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={rightTab === "orders"}
-                  onClick={() => setRightTab("orders")}
-                  className={cn(
-                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:py-2.5",
-                    rightTab === "orders"
-                      ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                      : "text-muted hover:text-fg",
-                  )}
-                >
-                  Órdenes
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={rightTab === "alerts"}
-                  onClick={() => setRightTab("alerts")}
-                  className={cn(
-                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:py-2.5",
-                    rightTab === "alerts"
-                      ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                      : "text-muted hover:text-fg",
-                  )}
-                >
-                  Alertas
-                  {state.settings.alerts.length > 0 ? (
-                    <span className="num ml-1.5 rounded-full bg-brand/15 px-1.5 text-[10px] leading-4 text-brand">
-                      {state.settings.alerts.filter((rule) => rule.enabled).length}
-                    </span>
-                  ) : null}
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={rightTab === "ledger"}
-                  onClick={() => setRightTab("ledger")}
-                  title="Cartera contable (separada de las órdenes de práctica)"
-                  className={cn(
-                    "flex-1 rounded-[8px] px-2 py-1.5 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:py-2.5",
-                    rightTab === "ledger"
-                      ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                      : "text-muted hover:text-fg",
-                  )}
-                >
-                  Contable
-                </button>
-              </div>
-              {rightTab === "orders" ? (
-                <>
-                  <OrderPanel
-                    symbol={symbol}
-                    name={selectedName}
-                    quote={selectedQuote}
-                    tradable={tradable}
-                    cash={state.cash}
-                    held={
-                      state.positions.find((position) => position.symbol === symbol)
-                        ?.quantity ?? 0
-                    }
-                    ready={ready}
-                    sideRequest={sideRequest}
-                    onSubmit={handlePlaceOrder}
-                  />
-                  <SummaryCard
-                    equityHistory={state.equityHistory}
-                    equity={metrics.equity}
-                    startingCash={state.startingCash}
-                    totalPnl={metrics.totalPnl}
-                    totalPnlPercent={metrics.totalPnlPercent}
-                    ready={ready}
-                  />
-                  <OrdersList
-                    orders={state.orders}
-                    onCancel={handleCancelOrder}
-                  />
-                </>
-              ) : rightTab === "alerts" ? (
-                <AlertsPanel
-                  symbol={symbol}
-                  name={selectedName}
-                  price={selectedQuote?.price ?? meta?.regularMarketPrice ?? null}
-                  alerts={state.settings.alerts}
-                  log={state.settings.alertLog}
-                  channels={state.settings.alertChannels}
-                  drawings={
-                    state.settings.chartDrawings[`${symbol}|${chartInterval}`] ?? NO_DRAWINGS
-                  }
-                  onChangeAlerts={(alerts) => updateSettings(() => ({ alerts }))}
-                  onChangeChannels={(alertChannels) =>
-                    updateSettings(() => ({ alertChannels }))
-                  }
-                  onClearLog={() => updateSettings(() => ({ alertLog: [] }))}
-                  onSelectSymbol={selectSymbol}
-                  onOpenInChart={(alert) => {
-                    selectSymbol(alert.symbol);
-                    setViewerOpen(true);
-                  }}
-                  pushToast={pushToast}
-                />
-              ) : (
-                <LedgerPanel
-                  className="min-h-0 flex-1"
-                  accounts={state.settings.ledgerAccounts}
-                  entries={state.settings.ledgerEntries}
-                  ledgerSettings={state.settings.ledgerSettings}
-                  quotes={quotes}
-                  onChangeAccounts={(ledgerAccounts) =>
-                    updateSettings(() => ({ ledgerAccounts }))
-                  }
-                  onChangeEntries={(ledgerEntries) =>
-                    updateSettings(() => ({ ledgerEntries }))
-                  }
-                  onChangeSettings={(ledgerSettings) =>
-                    updateSettings(() => ({ ledgerSettings }))
-                  }
-                  onSelectSymbol={selectSymbol}
-                  pushToast={pushToast}
-                />
-              )}
+              <RightPanel {...rightPanelProps} />
             </aside>
           </main>
-
-          <nav
-            aria-label="Secciones principales"
-            className="relative z-20 flex shrink-0 items-stretch border-t border-line bg-panel/95 backdrop-blur-md lg:hidden"
-          >
-            {MOBILE_TABS.map((tab) => {
-              const Icon = tab.icon;
-              const active = mobileTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  aria-current={active ? "page" : undefined}
-                  onClick={() => setMobileTab(tab.id)}
-                  className={cn(
-                    "relative flex h-[52px] min-h-[48px] flex-1 flex-col items-center justify-center gap-1 text-[10px] font-medium tracking-[0.02em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20",
-                    active ? "text-brand" : "text-muted active:text-fg",
-                  )}
-                >
-                  {active ? (
-                    <span
-                      aria-hidden="true"
-                      className="absolute inset-x-6 top-0 h-[2px] rounded-b-full bg-brand shadow-[0_0_14px_rgba(34,197,94,0.85)]"
-                    />
-                  ) : null}
-                  <Icon
-                    className={cn(
-                      "h-[19px] w-[19px]",
-                      active && "drop-shadow-[0_0_8px_rgba(34,197,94,0.55)]",
-                    )}
-                  />
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </nav>
             </>
           )}
+          {narrow ? (
+            <nav
+              aria-label="Secciones principales"
+              className="relative z-20 flex shrink-0 items-stretch border-t border-line bg-panel/95 backdrop-blur-md"
+            >
+              {MOBILE_TABS.map((tab) => {
+                const Icon = tab.icon;
+                const active = mobileTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-current={active ? "page" : undefined}
+                    onClick={() => {
+                      setViewerOpen(false);
+                      setMobileTab(tab.id);
+                      if (tab.id === "menu") {
+                        if (mobileTab === "menu") setMenuPanel(null);
+                      } else {
+                        setMenuPanel(null);
+                      }
+                    }}
+                    className={cn(
+                      "relative flex h-11 min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-[10px] font-medium leading-none tracking-[0.02em] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20",
+                      active ? "text-brand" : "text-muted active:text-fg",
+                    )}
+                  >
+                    {active ? (
+                      <span
+                        aria-hidden="true"
+                        className="absolute inset-x-6 top-0 h-[2px] rounded-b-full bg-brand shadow-[0_0_14px_rgba(34,197,94,0.85)]"
+                      />
+                    ) : null}
+                    <Icon
+                      className={cn(
+                        "h-[17px] w-[17px]",
+                        active && "drop-shadow-[0_0_8px_rgba(34,197,94,0.55)]",
+                      )}
+                    />
+                    <span>{tab.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          ) : null}
         </div>
 
         <CommandPalette

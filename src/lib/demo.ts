@@ -1050,7 +1050,7 @@ export async function demoCall<T>(
     case "app_info":
       return {
         name: "WATATRADING",
-        version: "0.3.6",
+        version: "0.3.7",
         dataDir: "navegador (modo demo)",
         stateFile: "localStorage",
         platform: "web",

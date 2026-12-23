@@ -239,7 +239,7 @@ export class HeatmapPrimitive implements ISeriesPrimitive<Time> {
       // 4. Leyenda (esquina inferior izquierda): modo, intensidad, totales
       // arriba/abajo y mayores clústeres abiertos, con texto legible.
       const labelRows = state.showLabels ? state.labels : [];
-      if (state.showMap && (state.legend || labelRows.length > 0)) {
+      if (state.showMap && state.legend) {
         const legend = state.legend;
         const hasTotals = Boolean(legend && legend.aboveText && legend.belowText);
         const padX = 12;

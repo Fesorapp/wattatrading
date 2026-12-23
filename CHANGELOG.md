@@ -4,6 +4,21 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.3.7] — 2026-12-23
+
+### Cambiado — Interfaz Android estilo TradingView (2026-12-23)
+
+- **Navegación inferior en móvil** (`src/App.tsx`, `src/lib/useIsNarrow.ts`, `src/components/MobileMenu.tsx` y `src/components/RightPanel.tsx`): en pantallas de menos de 1024 px desaparece la barra de título superior y la app se organiza con cuatro pestañas abajo — **Mercado**, **Gráfico**, **Noticias** y **Menú** —, abriendo por **Noticias**. Tocar un activo de la lista abre directamente la pestaña Gráfico.
+- **Menú con todo lo que estaba arriba:** tarjeta de cuenta, buscador de activos y comandos, y accesos agrupados a **Panel** (Órdenes, Alertas y Cartera contable, con las mismas vistas del panel lateral en subpantallas), **Herramientas** (Laboratorio, Centro de análisis, Multi-gráfico, Respaldo y datos y Atajos de teclado) y **Apariencia** (tema y apariencia).
+- **Gráfico limpio con barra anclada abajo** (`src/components/ChartViewer.tsx`): la barra de herramientas del gráfico queda fija sobre la navegación, con el activo/velas/rango en una hoja desplegable, Indicadores, Tipo de gráfico, herramientas de dibujo y un botón **Más** con las acciones del gráfico en otra hoja. Las herramientas de dibujo y el menú de visualización se comparten con el raíl vertical de escritorio sin duplicar código.
+- **Más espacio para las velas:** en móvil se oculta el bloque superior de activo, fecha y OHLC/Vol (el activo y las velas se ven en la barra inferior y en la lista/panel de Mercado) y la barra del gráfico y la navegación bajan de 48/52 px a 40/44 px. El escritorio mantiene la barra de título, las tres columnas, el panel lateral y el raíl vertical sin cambios.
+
+### Corregido — Leyenda del mapa de calor ocultable por completo (2026-12-23)
+
+- **«Leyenda» en el módulo Etiquetas y leyenda** (`src/lib/heatmapPrimitive.ts:242`): al desactivarla se oculta ahora todo el cuadro de «Liquidez estimada» (cabecera, gradiente, totales y clústeres) en lugar de dejar los clústeres flotando; al activarla vuelve completo. Comprobado en móvil 390×844 con el indicador configurado.
+
+**Verificado (2026-12-23):** typecheck sin errores; `npx oxlint src` con 0 errores (64 avisos preexistentes); `npm run indicators:test` 11/11; `npm run lab:test` 66/66; `npm run build` correcto. Visto renderizado a 390×844 (táctil, 2×) y 1440×900: Noticias de inicio, cambio entre las cuatro pestañas, hojas de activo/velas/rango y Más, Menú y subpantallas de Órdenes y Contable, gráfico con y sin el bloque superior, leyenda del heatmap con el interruptor apagado/encendido y escritorio intacto.
+
 ## [0.3.6] — 2026-12-23
 
 ### Añadido — Mapa de calor de liquidaciones (2026-12-23)
