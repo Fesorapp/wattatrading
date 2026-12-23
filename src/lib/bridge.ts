@@ -537,7 +537,7 @@ function uiNavigate(ctx: BridgeContext, params: Record<string, unknown>) {
     interval = rangeDef(range).defaultInterval;
   }
   if (explicitInterval && !rangeDef(range).intervals.includes(interval)) {
-    range = rangeForInterval(interval, range);
+    range = rangeForInterval(interval);
   }
   // El exchange puede no dar el intervalo pedido: los cripto no tienen 2m ni 90m.
   const allowed = intervalsForSymbol(symbol);
@@ -552,7 +552,7 @@ function uiNavigate(ctx: BridgeContext, params: Record<string, unknown>) {
       interval = fitting.includes("15m") ? "15m" : fitting[0];
     } else {
       interval = allowed.includes("15m") ? "15m" : allowed[0];
-      range = rangeForInterval(interval, range);
+      range = rangeForInterval(interval);
     }
   }
   const viewer = asBoolean(params.viewer);

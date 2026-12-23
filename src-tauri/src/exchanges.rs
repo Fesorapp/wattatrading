@@ -635,6 +635,7 @@ pub fn open_interest_period(interval: &str) -> Option<&'static str> {
         "15m" => Some("15m"),
         "30m" => Some("30m"),
         "60m" | "1h" => Some("1h"),
+        "4h" => Some("4h"),
         "1d" => Some("1d"),
         _ => None,
     }
@@ -1181,6 +1182,7 @@ pub fn interval_seconds(interval: &str) -> Option<u64> {
         "30m" => 1800,
         "60m" | "1h" => 3600,
         "90m" => 5400,
+        "4h" => 14_400,
         "1d" => 86_400,
         "1wk" => 604_800,
         "1mo" | "3mo" => 2_592_000,
@@ -1223,6 +1225,7 @@ pub fn binance_interval(interval: &str) -> Option<&'static str> {
         "15m" => "15m",
         "30m" => "30m",
         "60m" | "1h" => "1h",
+        "4h" => "4h",
         "1d" => "1d",
         "1wk" => "1w",
         "1mo" => "1M",
@@ -1235,7 +1238,7 @@ pub fn coinbase_granularity(interval: &str) -> Option<u32> {
         "1m" | "2m" => 60,
         "5m" => 300,
         "15m" | "30m" => 900,
-        "60m" | "1h" | "90m" => 3600,
+        "60m" | "1h" | "90m" | "4h" => 3600,
         "1d" | "1wk" | "1mo" => 86_400,
         _ => return None,
     })
@@ -1248,6 +1251,7 @@ pub fn bybit_interval(interval: &str) -> Option<&'static str> {
         "15m" => "15",
         "30m" => "30",
         "60m" | "1h" => "60",
+        "4h" => "240",
         "1d" => "D",
         "1wk" => "W",
         "1mo" => "M",
@@ -1562,11 +1566,15 @@ mod tests {
         assert_eq!(monthly[0].time, days_from_civil(2026, 12, 1) * 86_400);
 
         assert_eq!(binance_interval("60m"), Some("1h"));
+        assert_eq!(binance_interval("4h"), Some("4h"));
         assert_eq!(binance_interval("1wk"), Some("1w"));
         assert_eq!(binance_interval("2m"), None);
         assert_eq!(bybit_interval("1mo"), Some("M"));
+        assert_eq!(bybit_interval("4h"), Some("240"));
         assert_eq!(coinbase_granularity("30m"), Some(900));
+        assert_eq!(coinbase_granularity("4h"), Some(3600));
         assert_eq!(interval_seconds("90m"), Some(5400));
+        assert_eq!(interval_seconds("4h"), Some(14_400));
         assert_eq!(iso8601_utc(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso8601_utc(1_700_000_000), "2023-11-14T22:13:20Z");
     }

@@ -5,12 +5,15 @@ import {
   Loader2,
   Menu as MenuIcon,
   Newspaper,
+  PanelRightOpen,
   Star,
 } from "lucide-react";
 import { AccountDialog } from "@/components/AccountDialog";
 import { ChartViewer } from "@/components/ChartViewer";
 import { CommandPalette } from "@/components/CommandPalette";
+import { CryptoBubblesView } from "@/components/crypto/CryptoBubblesView";
 import { InstrumentHeader } from "@/components/InstrumentHeader";
+import { ResizeHandle } from "@/components/ResizeHandle";
 import { MarketNewsPanel } from "@/components/MarketNewsPanel";
 import { MobileMenu } from "@/components/MobileMenu";
 import { RightPanel, type RightPanelTab } from "@/components/RightPanel";
@@ -68,7 +71,6 @@ import {
 } from "@/lib/format";
 import { type LiveTick } from "@/lib/live";
 import {
-  RANGES,
   TICKER_SYMBOLS,
   isTradable,
   rangeDef,
@@ -111,6 +113,10 @@ const NO_DRAWINGS_BY_CHART: Record<string, Drawing[]> = {};
 const NO_DRAWINGS: Drawing[] = [];
 
 type MobileTab = "market" | "chart" | "news" | "menu";
+
+function clampWidth(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
+}
 
 const MOBILE_TABS: Array<{
   id: MobileTab;
@@ -155,6 +161,7 @@ export default function App() {
 
   const [paletteOpen, setPaletteOpen] = React.useState(false);
   const [viewerOpen, setViewerOpen] = React.useState(false);
+  const [cryptoOpen, setCryptoOpen] = React.useState(false);
   const [shortcutsOpen, setShortcutsOpen] = React.useState(false);
   const [researchOpen, setResearchOpen] = React.useState(false);
   const [multiOpen, setMultiOpen] = React.useState(false);
@@ -167,7 +174,23 @@ export default function App() {
   const [lastSyncedAt, setLastSyncedAt] = React.useState<number | null>(null);
   const [syncError, setSyncError] = React.useState<string | null>(null);
   const narrow = useIsNarrow();
+  const desktop =
+    appInfo != null &&
+    appInfo.backend !== "demo" &&
+    !isMobilePlatform() &&
+    appInfo.platform !== "android";
   const [rightTab, setRightTab] = React.useState<RightPanelTab>("orders");
+  const [rightCollapsed, setRightCollapsed] = React.useState(false);
+  const [leftWidth, setLeftWidth] = React.useState<number | null>(null);
+  const [rightWidth, setRightWidth] = React.useState<number | null>(null);
+  const leftPanelRef = React.useRef<HTMLDivElement>(null);
+  const rightPanelRef = React.useRef<HTMLDivElement>(null);
+  const defaultRightWidth =
+    rightTab === "ledger" ? 410 : rightTab === "alerts" ? 372 : 318;
+  const effectiveRightWidth = Math.max(
+    rightWidth ?? defaultRightWidth,
+    rightTab === "ledger" ? 360 : 280,
+  );
   const [mobileTab, setMobileTab] = React.useState<MobileTab>("news");
   const [menuPanel, setMenuPanel] = React.useState<RightPanelTab | null>(null);
   const [toasts, setToasts] = React.useState<ToastItem[]>([]);
@@ -270,21 +293,22 @@ export default function App() {
       setState(next);
 
       const settings = next.settings;
-      const validRanges = RANGES.map((r) => r.key as string);
-      const restoredRange: RangeKey = validRanges.includes(settings.lastRange)
-        ? settings.lastRange
-        : "6M";
-      const def = rangeDef(restoredRange);
-      const restoredInterval: IntervalKey = def.intervals.includes(
-        settings.lastInterval,
-      )
-        ? settings.lastInterval
-        : def.defaultInterval;
       const startSymbol = settings.lastSymbol || "AAPL";
       const savedPref = settings.chartPrefs[startSymbol];
+      const allowedStart = intervalsForSymbol(startSymbol);
+      const fallbackInterval: IntervalKey = allowedStart.includes("1d")
+        ? "1d"
+        : allowedStart.includes("15m")
+          ? "15m"
+          : allowedStart[0];
+      const wantedInterval =
+        savedPref?.interval ?? settings.lastInterval;
+      const startInterval: IntervalKey = allowedStart.includes(wantedInterval)
+        ? wantedInterval
+        : fallbackInterval;
       setSymbol(startSymbol);
-      setRangeKey(savedPref?.range ?? restoredRange);
-      setIntervalKey(savedPref?.interval ?? restoredInterval);
+      setIntervalKey(startInterval);
+      setRangeKey(rangeForInterval(startInterval));
       setBooted(true);
       if (accountStatus?.signedIn) {
         window.setTimeout(() => {
@@ -516,7 +540,7 @@ export default function App() {
     if (allowed.includes(intervalKey)) return;
     const fallback = allowed.includes("15m") ? "15m" : allowed[0];
     setIntervalKey(fallback);
-    setRangeKey((prev) => rangeForInterval(fallback, prev));
+    setRangeKey(rangeForInterval(fallback));
   }, [booted, symbol, intervalKey]);
 
   // Velas del activo seleccionado.
@@ -763,8 +787,8 @@ export default function App() {
     const sym = next.toUpperCase();
     const pref = stateRef.current?.settings.chartPrefs[sym];
     if (pref && intervalsForSymbol(sym).includes(pref.interval)) {
-      setRangeKey(pref.range);
       setIntervalKey(pref.interval);
+      setRangeKey(rangeForInterval(pref.interval));
     }
     setSymbol(sym);
     // En móvil, elegir un activo lleva a la pestaña Gráfico; en escritorio es inofensivo.
@@ -788,17 +812,9 @@ export default function App() {
     [],
   );
 
-  const changeRange = React.useCallback((key: RangeKey) => {
-    setRangeKey(key);
-    const def = rangeDef(key);
-    setIntervalKey((prev) =>
-      def.intervals.includes(prev) ? prev : def.defaultInterval,
-    );
-  }, []);
-
   const changeInterval = React.useCallback((next: IntervalKey) => {
     setIntervalKey(next);
-    setRangeKey((prev) => rangeForInterval(next, prev));
+    setRangeKey(rangeForInterval(next));
   }, []);
 
   const refreshChart = React.useCallback(() => {
@@ -1329,9 +1345,9 @@ export default function App() {
               loading={chartLoading}
               error={chartError}
               live={chartLive}
+              desktop={desktop}
               settings={state.settings}
               onUpdateSettings={updateSettings}
-              onRange={changeRange}
               onInterval={changeInterval}
               onRefresh={refreshChart}
               onClose={() => {
@@ -1343,6 +1359,19 @@ export default function App() {
               dialogRequest={dialogRequest}
               onOpenResearch={() => setResearchOpen(true)}
               onOpenPalette={() => setPaletteOpen(true)}
+              // Panel izquierdo del visor: lista de seguimiento y cotizaciones.
+              watchlist={state?.watchlist ?? []}
+              quotes={quotes}
+              onSelectSymbol={selectSymbol}
+              alerts={state.settings.alerts}
+              alertLog={state.settings.alertLog}
+              alertChannels={state.settings.alertChannels}
+              onChangeAlerts={(alerts) => updateSettings(() => ({ alerts }))}
+              onChangeAlertChannels={(alertChannels) =>
+                updateSettings(() => ({ alertChannels }))
+              }
+              onClearAlertLog={() => updateSettings(() => ({ alertLog: [] }))}
+              pushToast={pushToast}
             />
           ) : (
             <>
@@ -1351,18 +1380,15 @@ export default function App() {
                   feed={feed}
                   savedAt={savedAt}
                   onOpenPalette={() => setPaletteOpen(true)}
-                  desktop={
-                    appInfo != null &&
-                    appInfo.backend !== "demo" &&
-                    !isMobilePlatform() &&
-                    appInfo.platform !== "android"
-                  }
+                  desktop={desktop}
                   appearance={state.settings.appearance}
                   onAppearanceChange={(next) =>
                     updateSettings(() => ({ appearance: next }))
                   }
                   onOpenShortcuts={() => setShortcutsOpen(true)}
                   onOpenResearch={() => setResearchOpen(true)}
+                  onOpenCharts={() => setViewerOpen(true)}
+                  onOpenCrypto={() => setCryptoOpen(true)}
                   onOpenMultiChart={() => setMultiOpen(true)}
                   onOpenLab={() => setLabOpen(true)}
                   onOpenBackup={() => setBackupOpen(true)}
@@ -1390,14 +1416,16 @@ export default function App() {
 
           <main className="flex min-h-0 flex-1 gap-3 px-3 pb-3 pt-2.5 max-lg:flex-col max-lg:gap-0 max-lg:px-0 max-lg:pb-0 max-lg:pt-0">
             <div
+              ref={leftPanelRef}
               className={cn(
-                "min-h-0 min-w-0 max-lg:px-3 max-lg:pb-3 max-lg:pt-3 lg:flex lg:shrink-0",
+                "relative min-h-0 min-w-0 max-lg:px-3 max-lg:pb-3 max-lg:pt-3 lg:flex lg:shrink-0",
                 mobileTab === "market"
                   ? "max-lg:flex max-lg:flex-1"
                   : "max-lg:hidden",
               )}
             >
             <WatchSidebar
+              width={narrow ? undefined : (leftWidth ?? undefined)}
               watchlist={state.watchlist}
               quotes={quotes}
               sparks={sparks}
@@ -1445,6 +1473,20 @@ export default function App() {
               onDeleteList={deleteWatchList}
               pushToast={pushToast}
             />
+            <ResizeHandle
+              label="Redimensionar lista de seguimiento"
+              className="right-[-6px]"
+              onDelta={(dx) => {
+                const current =
+                  leftPanelRef.current?.getBoundingClientRect().width ?? 268;
+                const rightCurrent = rightCollapsed ? 52 : effectiveRightWidth;
+                const max = Math.max(
+                  240,
+                  Math.min(640, window.innerWidth - rightCurrent - 400),
+                );
+                setLeftWidth(clampWidth(current + dx, 220, max));
+              }}
+            />
             </div>
 
             <section
@@ -1454,14 +1496,13 @@ export default function App() {
                 mobileTab === "news" ? "max-lg:flex" : "max-lg:hidden",
               )}
             >
+              {narrow ? (
               <InstrumentHeader
                 symbol={symbol}
                 fallbackName={selectedName}
                 quote={selectedQuote}
                 meta={meta}
-                rangeKey={rangeKey}
                 intervalKey={intervalKey}
-                onRange={changeRange}
                 onInterval={changeInterval}
                 onRefresh={refreshChart}
                 onExpand={() => {
@@ -1489,8 +1530,11 @@ export default function App() {
                   updateSettings(() => ({ timeframes }))
                 }
               />
+              ) : null}
 
-              <MarketNewsPanel className="max-lg:min-h-[420px]" />
+              <MarketNewsPanel
+                className={narrow ? "max-lg:min-h-[420px]" : "min-h-0 flex-1"}
+              />
             </section>
 
             {mobileTab === "menu" ? (
@@ -1529,6 +1573,7 @@ export default function App() {
                       setRightTab(tab);
                       setMenuPanel(tab);
                     }}
+                    onOpenCrypto={() => setCryptoOpen(true)}
                     onOpenLab={() => setLabOpen(true)}
                     onOpenResearch={() => setResearchOpen(true)}
                     onOpenMultiChart={() => setMultiOpen(true)}
@@ -1543,20 +1588,57 @@ export default function App() {
               </div>
             ) : null}
 
-            <aside
-              className={cn(
-                "flex shrink-0 flex-col gap-3 pb-0.5 pr-0.5",
-                rightTab === "ledger" ? "overflow-hidden" : "overflow-y-auto",
-                rightTab === "ledger"
-                  ? "w-[410px]"
-                  : rightTab === "alerts"
-                    ? "w-[372px]"
-                    : "w-[318px]",
-                "max-lg:hidden",
-              )}
-            >
-              <RightPanel {...rightPanelProps} />
-            </aside>
+            {rightCollapsed ? (
+              <aside className="flex shrink-0 flex-col pb-0.5 pr-0.5 max-lg:hidden">
+                <button
+                  type="button"
+                  onClick={() => setRightCollapsed(false)}
+                  title="Mostrar panel derecho"
+                  aria-label="Mostrar panel derecho"
+                  className="panel flex min-h-0 w-10 flex-1 flex-col items-center gap-2 py-3 text-muted transition-colors duration-150 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                >
+                  <PanelRightOpen className="h-4 w-4" />
+                  <span className="text-[10px] font-semibold uppercase tracking-[0.12em] [writing-mode:vertical-rl]">
+                    Panel
+                  </span>
+                </button>
+              </aside>
+            ) : (
+              <div
+                ref={rightPanelRef}
+                style={{ width: effectiveRightWidth }}
+                className="relative flex min-w-0 shrink-0 max-lg:hidden"
+              >
+                <aside
+                  className={cn(
+                    "flex min-h-0 w-full flex-col gap-3 pb-0.5 pr-0.5",
+                    rightTab === "ledger" ? "overflow-hidden" : "overflow-y-auto",
+                  )}
+                >
+                  <RightPanel
+                    {...rightPanelProps}
+                    onCollapse={() => setRightCollapsed(true)}
+                  />
+                </aside>
+                <ResizeHandle
+                  label="Redimensionar panel derecho"
+                  className="left-[-6px]"
+                  onDelta={(dx) => {
+                    const current =
+                      rightPanelRef.current?.getBoundingClientRect().width ??
+                      effectiveRightWidth;
+                    const leftCurrent =
+                      leftPanelRef.current?.getBoundingClientRect().width ?? 268;
+                    const min = rightTab === "ledger" ? 360 : 280;
+                    const max = Math.max(
+                      min,
+                      Math.min(640, window.innerWidth - leftCurrent - 400),
+                    );
+                    setRightWidth(clampWidth(current - dx, min, max));
+                  }}
+                />
+              </div>
+            )}
           </main>
             </>
           )}
@@ -1618,7 +1700,6 @@ export default function App() {
           onSelectSymbol={selectSymbol}
           onAddSymbol={addToWatchlist}
           onRemoveSymbol={removeFromWatchlist}
-          onSelectRange={changeRange}
           onRefresh={refreshChart}
           onTrade={(side) => requestTrade(symbol, side)}
           onOpenLab={() => setLabOpen(true)}
@@ -1706,7 +1787,20 @@ export default function App() {
           onInstall={() => void update.install()}
           onDismiss={update.dismiss}
         />
-        {labOpen ? <LabView onClose={() => setLabOpen(false)} /> : null}
+        {cryptoOpen ? (
+          <CryptoBubblesView
+            desktop={desktop}
+            onClose={() => setCryptoOpen(false)}
+            onOpenChart={(nextSymbol) => {
+              selectSymbol(nextSymbol);
+              setCryptoOpen(false);
+              setViewerOpen(true);
+            }}
+          />
+        ) : null}
+        {labOpen ? (
+          <LabView desktop={desktop} onClose={() => setLabOpen(false)} />
+        ) : null}
       </div>
     </TooltipProvider>
   );

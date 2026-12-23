@@ -190,7 +190,14 @@ function directionOptions(
   }
   return DIRECTIONS.map((value) => ({
     value,
-    label: value === "above" ? "Por encima" : value === "below" ? "Por debajo" : "Cualquiera",
+    label:
+      value === "above"
+        ? "Por encima"
+        : value === "below"
+          ? "Por debajo"
+          : type === "price_cross"
+            ? "Toca el nivel"
+            : "Cualquiera",
   }));
 }
 

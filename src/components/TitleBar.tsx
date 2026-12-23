@@ -4,6 +4,8 @@ import { Popover as PopoverPrimitive } from "radix-ui";
 import {
   BarChart3,
   Bell,
+  Bitcoin,
+  CandlestickChart,
   Check,
   DatabaseBackup,
   Download,
@@ -48,6 +50,72 @@ const LABEL: Record<FeedStatus["tone"], string> = {
 const MORE_ITEM =
   "flex w-full items-center gap-2.5 rounded-[9px] px-2.5 py-2.5 text-left text-[12.5px] font-medium text-fg/90 transition-colors duration-150 hover:bg-white/[0.06] active:bg-white/[0.09] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20";
 
+/** Controles de ventana para la barra de título y la cabecera del visor. */
+export function WindowControls({
+  desktop,
+  variant = "bar",
+  className,
+}: {
+  desktop: boolean;
+  variant?: "bar" | "inline";
+  className?: string;
+}) {
+  if (!desktop) return null;
+  const withWindow = (action: (win: ReturnType<typeof getCurrentWindow>) => void) => {
+    try {
+      action(getCurrentWindow());
+    } catch {
+      // Fuera del runtime de Tauri (navegador de desarrollo).
+    }
+  };
+  const base =
+    variant === "bar"
+      ? "inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
+      : "inline-flex h-8 w-8 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20";
+  return (
+    <div
+      className={cn(
+        "flex",
+        variant === "bar" ? "h-full items-stretch" : "items-center gap-0.5",
+        className,
+      )}
+    >
+      <button
+        type="button"
+        onClick={() => withWindow((win) => void win.minimize())}
+        aria-label="Minimizar"
+        title="Minimizar"
+        className={base}
+      >
+        <Minus className="h-3.5 w-3.5" strokeWidth={1.6} />
+      </button>
+      <button
+        type="button"
+        onClick={() => withWindow((win) => void win.toggleMaximize())}
+        aria-label="Maximizar o restaurar"
+        title="Maximizar o restaurar"
+        className={base}
+      >
+        <Square className="h-3 w-3" strokeWidth={1.6} />
+      </button>
+      <button
+        type="button"
+        onClick={() => withWindow((win) => void win.close())}
+        aria-label="Cerrar"
+        title="Cerrar"
+        className={cn(
+          base,
+          variant === "bar"
+            ? "hover:bg-[#E81123] hover:text-white"
+            : "hover:bg-[#E81123] hover:text-white",
+        )}
+      >
+        <X className="h-3.5 w-3.5" strokeWidth={1.6} />
+      </button>
+    </div>
+  );
+}
+
 export function TitleBar({
   feed,
   savedAt,
@@ -59,6 +127,8 @@ export function TitleBar({
   alertCount = 0,
   onOpenAlerts,
   onOpenResearch,
+  onOpenCharts,
+  onOpenCrypto,
   onOpenMultiChart,
   onOpenLab,
   onOpenBackup,
@@ -77,6 +147,8 @@ export function TitleBar({
   alertCount?: number;
   onOpenAlerts?: () => void;
   onOpenResearch?: () => void;
+  onOpenCharts?: () => void;
+  onOpenCrypto?: () => void;
   onOpenMultiChart?: () => void;
   onOpenLab?: () => void;
   onOpenBackup?: () => void;
@@ -86,24 +158,14 @@ export function TitleBar({
   updateVersion?: string | null;
   onOpenUpdate?: () => void;
 }) {
-  const win = desktop ? getCurrentWindow() : null;
   const isMac =
     typeof navigator !== "undefined" && /Mac/i.test(navigator.platform);
   const [moreOpen, setMoreOpen] = React.useState(false);
 
-  const minimize = () => {
-    if (win) void win.minimize();
-  };
-  const toggleMaximize = () => {
-    if (win) void win.toggleMaximize();
-  };
-  const close = () => {
-    if (win) void win.close();
-  };
-
   const hasMoreTools = Boolean(
     onOpenMultiChart ||
       onOpenResearch ||
+      onOpenCrypto ||
       onOpenLab ||
       onOpenBackup ||
       onOpenShortcuts ||
@@ -117,21 +179,59 @@ export function TitleBar({
     >
       <div
         data-tauri-drag-region
-        className="pointer-events-none flex min-w-0 items-center gap-2 max-sm:gap-1.5"
+        className="flex min-w-0 items-center gap-2 max-sm:gap-1.5"
       >
-        <WattMark className="h-[25px] w-[25px] shrink-0 rounded-[6px] shadow-[0_0_22px_-3px_rgba(34,211,238,0.65)] max-sm:h-[22px] max-sm:w-[22px]" />
-        <span className="brand-wordmark whitespace-nowrap text-[16.5px] leading-none max-sm:text-[13px]">
-          WATATRADING
-        </span>
-        <span className="ml-1 hidden rounded-[6px] border border-[#22D3EE]/25 bg-[#22D3EE]/[0.06] px-1.5 py-[2px] text-[9px] font-medium uppercase tracking-[0.16em] text-[#8BE9FD]/80 sm:inline-block">
-          Terminal
-        </span>
+        <div
+          data-tauri-drag-region
+          className="pointer-events-none flex min-w-0 items-center gap-2 max-sm:gap-1.5"
+        >
+          <WattMark className="h-[25px] w-[25px] shrink-0 rounded-[6px] shadow-[0_0_22px_-3px_rgba(34,211,238,0.65)] max-sm:h-[22px] max-sm:w-[22px]" />
+          <span className="brand-wordmark whitespace-nowrap text-[16.5px] leading-none max-sm:text-[13px]">
+            WATATRADING
+          </span>
+        </div>
+        {onOpenCharts ? (
+          <button
+            type="button"
+            onClick={onOpenCharts}
+            title="Ir a los gráficos"
+            aria-label="Ir a los gráficos"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] border border-brand/35 bg-brand/10 px-2.5 text-[11.5px] font-semibold text-brand transition-colors duration-150 hover:bg-brand/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+          >
+            <CandlestickChart className="h-3.5 w-3.5" />
+            Gráficos
+          </button>
+        ) : null}
+        {onOpenLab ? (
+          <button
+            type="button"
+            onClick={onOpenLab}
+            title="Abrir laboratorio"
+            aria-label="Abrir laboratorio"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] border border-[#22D3EE]/30 bg-[#22D3EE]/[0.08] px-2.5 text-[11.5px] font-semibold text-[#8BE9FD] transition-colors duration-150 hover:bg-[#22D3EE]/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+          >
+            <FlaskConical className="h-3.5 w-3.5" />
+            Laboratorio
+          </button>
+        ) : null}
+        {onOpenCrypto ? (
+          <button
+            type="button"
+            onClick={onOpenCrypto}
+            title="Abrir Crypto Burbujas"
+            aria-label="Abrir Crypto Burbujas"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[8px] border border-amber-400/30 bg-amber-400/[0.08] px-2.5 text-[11.5px] font-semibold text-amber-300 transition-colors duration-150 hover:bg-amber-400/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-sm:hidden xl:px-2"
+          >
+            <Bitcoin className="h-3.5 w-3.5" />
+            <span className="max-[1439px]:hidden">Crypto Burbujas</span>
+          </button>
+        ) : null}
       </div>
 
       <button
         type="button"
         onClick={onOpenPalette}
-        className="group absolute left-1/2 top-1/2 hidden h-[26px] w-[320px] -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-[9px] border border-line bg-white/[0.03] px-2.5 text-[11.5px] text-muted transition-colors duration-150 hover:border-line-strong hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/15 lg:flex"
+        className="group absolute left-1/2 top-1/2 hidden h-[26px] w-[320px] -translate-x-1/2 -translate-y-1/2 items-center gap-2 rounded-[9px] border border-line bg-white/[0.03] px-2.5 text-[11.5px] text-muted transition-colors duration-150 hover:border-line-strong hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/15 xl:flex"
         aria-label="Abrir búsqueda y comandos"
       >
         <Search className="h-3.5 w-3.5 text-dim transition-colors group-hover:text-muted" />
@@ -174,17 +274,6 @@ export function TitleBar({
               className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:inline-flex lg:h-7 lg:w-7"
             >
               <BarChart3 className="h-3.5 w-3.5" />
-            </button>
-          ) : null}
-          {onOpenLab ? (
-            <button
-              type="button"
-              onClick={onOpenLab}
-              title="Laboratorio"
-              aria-label="Laboratorio"
-              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-[8px] text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 sm:inline-flex lg:h-7 lg:w-7"
-            >
-              <FlaskConical className="h-3.5 w-3.5" />
             </button>
           ) : null}
           {updateVersion && onOpenUpdate ? (
@@ -337,6 +426,19 @@ export function TitleBar({
                       Laboratorio
                     </button>
                   ) : null}
+                  {onOpenCrypto ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        onOpenCrypto();
+                      }}
+                      className={MORE_ITEM}
+                    >
+                      <Bitcoin className="h-4 w-4 shrink-0 text-muted" />
+                      Crypto Burbujas
+                    </button>
+                  ) : null}
                   {onOpenBackup ? (
                     <button
                       type="button"
@@ -412,34 +514,7 @@ export function TitleBar({
           </span>
         </div>
 
-        {desktop ? (
-          <div className="flex h-full items-stretch">
-            <button
-              type="button"
-              onClick={minimize}
-              aria-label="Minimizar"
-              className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
-            >
-              <Minus className="h-3.5 w-3.5" strokeWidth={1.6} />
-            </button>
-            <button
-              type="button"
-              onClick={toggleMaximize}
-              aria-label="Maximizar o restaurar"
-              className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
-            >
-              <Square className="h-3 w-3" strokeWidth={1.6} />
-            </button>
-            <button
-              type="button"
-              onClick={close}
-              aria-label="Cerrar"
-              className="inline-flex h-full w-[42px] items-center justify-center text-muted transition-colors duration-150 hover:bg-[#E81123] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20"
-            >
-              <X className="h-3.5 w-3.5" strokeWidth={1.6} />
-            </button>
-          </div>
-        ) : null}
+        <WindowControls desktop={desktop} />
       </div>
     </header>
   );

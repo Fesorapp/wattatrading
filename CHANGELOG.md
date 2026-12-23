@@ -4,6 +4,44 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.3.8] — 2026-12-23
+
+### Añadido — Crypto Burbujas: burbujas interactivas, lista y mapa de calor (2026-12-23)
+
+- **Nueva sección «Crypto Burbujas»** (botón ámbar en la barra de título, menú «Más herramientas» y menú móvil; `src/components/crypto/CryptoBubblesView.tsx` y `src/lib/cryptoHeatmap.ts`): vista a pantalla completa con datos reales de `api.cryptoheatmap.app/api/v1/snapshot` (1000 monedas con precio, capitalización, volumen y variación en 15m, 1h, 4h, 24h, 7d, 30d y 1a; logos de CoinMarketCap). La CSP de `src-tauri/tauri.conf.json` permite la API y las imágenes.
+- **Burbujas vivas:** la nube se reparte por todo el lienzo, flota y rebota con física propia; al pasar el ratón las burbujas cercanas se apartan y se pueden arrastrar con inercia y colisiones. El tamaño representa la capitalización y el color la variación del periodo elegido. Un clic abre la ficha de la moneda con los siete periodos, capitalización, volumen, categorías, ecosistemas, exchanges y «Abrir en Gráficos».
+- **Modos y filtros:** Top o Favoritos (estrellas guardadas en el navegador), vista de burbujas, lista o mapa de calor rectangular; cambio de precio, movimientos (todas, al alza, a la baja), búsqueda, exchange, categoría (memes, DeFi, IA, acciones…), ecosistema, paginación de 100 en 100 e interruptor de stablecoins. En móvil los filtros se abren en un cajón lateral.
+
+### Añadido — Panel derecho con notificaciones, alertas, calendario y métricas (2026-12-23)
+
+- **Muelle derecho del gráfico** (`src/components/ChartViewer.tsx`): cuatro accesos — Notificaciones, Alertas, Calendario y Métricas — que abren su panel y se pliegan a la barra de iconos.
+- **Alertas completas** (`src/components/AlertEditorDialog.tsx`, `src/components/AlertsPanel.tsx`, `src/lib/alerts.ts`): crear, editar, activar y borrar reglas, con dirección «Toca el nivel» para las que cruzan un precio.
+- **Calendario** (`src/components/CalendarPanel.tsx`): resultados de acciones y ETF (sin índices, cripto ni materias primas).
+
+### Añadido — Gráficos: pestañas, plantillas y captura para compartir (2026-12-23)
+
+- **Pestañas de gráfico** (`src/App.tsx`): varias pestañas con activo y temporalidad propios, botón «+» para añadir y persistencia en `localStorage` (`wata:chart-tabs:v1`).
+- **Plantillas y captura** (`src/components/ChartViewer.tsx`): guardar y aplicar plantillas de gráfico (tipo de gráfico, indicadores y dibujos) y un diálogo de captura para copiar, descargar en PNG o compartir la imagen.
+
+### Añadido — Temporalidad de 4 horas y selector único de velas (2026-12-23)
+
+- **4h en todos los proveedores** (`src-tauri/src/exchanges.rs`, `src-tauri/src/market.rs`): Binance, Bybit y Coinbase usan su intervalo de 4 horas y Yahoo agrupa velas de 60 minutos en bloques de 4 horas (con `adj_close` alineado). Aparece en el selector de temporalidades.
+- **Un solo selector** (`src/App.tsx`, `src/components/ChartViewer.tsx`): la barra del gráfico muestra solo las velas; el rango se deriva del intervalo elegido, sin el selector duplicado de rango. Se corrige además el historial de velas de 5 minutos.
+
+### Cambiado — Panel de seguimiento con categorías y panel lateral en Gráficos (2026-12-23)
+
+- **Categorías de la lista** (`src/components/WatchSidebar.tsx`, `src/lib/types.ts`): 42 activos por defecto con migración automática de las listas antiguas y filtros por categoría y exchange.
+- **Watchlist en el visor** (`src/App.tsx`): el panel izquierdo de la lista de seguimiento aparece en Gráficos, plegable y redimensionable, como el panel derecho. Se quita el bloque de activo de escritorio (`InstrumentHeader`) para dejar más sitio al gráfico.
+
+### Cambiado — Controles de ventana en Laboratorio y Crypto Burbujas (2026-12-23)
+
+- **Minimizar, maximizar/restaurar y cerrar** (`WindowControls` en `src/components/TitleBar.tsx`, usado en `LabView.tsx` y `CryptoBubblesView.tsx`): las vistas a pantalla completa llevan los controles de ventana en la cabecera, que además sirve para arrastrar la ventana; en móvil/navegador se mantiene la X para cerrar la vista.
+
+### Verificado (2026-12-23)
+
+- Typecheck sin errores; `npx oxlint src` con 0 errores (70 avisos preexistentes); `npm run indicators:test` 11/11; `npm run lab:test` 66/66; `cargo test` 74/74; `npm run build` correcto.
+- Visto renderizado en Chrome headless a 1440×900, 1280×800 y 390×844: Crypto Burbujas con 100 burbujas (cobertura del 99 % en ancho y 98–99 % en alto, 60 fps de media), hover, arrastre sin abrir la ficha, clic posterior con ficha de BNB, lista, mapa de calor, detalle, favoritos y cajón de filtros móvil; sin errores de consola. En la ventana nativa de desarrollo se comprobó la carga de datos y logos con la CSP nueva y los controles de ventana en Crypto Burbujas.
+
 ## [0.3.7] — 2026-12-23
 
 ### Cambiado — Interfaz Android estilo TradingView (2026-12-23)

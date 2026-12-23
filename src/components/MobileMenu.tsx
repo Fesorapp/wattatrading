@@ -2,6 +2,7 @@ import * as React from "react";
 import {
   BarChart3,
   Bell,
+  Bitcoin,
   ChevronRight,
   DatabaseBackup,
   Download,
@@ -19,7 +20,7 @@ import type { RightPanelTab } from "@/components/RightPanel";
 import type { AccountStatus } from "@/lib/accounts";
 import type { AppearanceSettings } from "@/lib/types";
 
-export interface MobileMenuProps {
+export type MobileMenuProps = {
   account: AccountStatus | null;
   onOpenAccount: () => void;
   appVersion: string | null;
@@ -29,13 +30,15 @@ export interface MobileMenuProps {
   alertCount: number;
   onOpenPanel: (tab: RightPanelTab) => void;
   onOpenLab?: () => void;
+  /** Abre la sección Crypto Burbujas. */
+  onOpenCrypto?: () => void;
   onOpenResearch?: () => void;
   onOpenMultiChart?: () => void;
   onOpenBackup?: () => void;
   onOpenShortcuts?: () => void;
   appearance?: AppearanceSettings;
   onAppearanceChange?: (next: AppearanceSettings) => void;
-}
+};
 
 const ROW =
   "flex w-full items-center gap-3 px-3 py-3 text-left transition-colors duration-150 active:bg-white/[0.07] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white/20";
@@ -118,6 +121,7 @@ export function MobileMenu({
   alertCount,
   onOpenPanel,
   onOpenLab,
+  onOpenCrypto,
   onOpenResearch,
   onOpenMultiChart,
   onOpenBackup,
@@ -209,6 +213,14 @@ export function MobileMenu({
               label="Laboratorio"
               description="Simulación y backtesting"
               onClick={onOpenLab}
+            />
+          ) : null}
+          {onOpenCrypto ? (
+            <MenuRow
+              icon={<Bitcoin className="h-4 w-4" />}
+              label="Crypto Burbujas"
+              description="Burbujas, lista y mapa de calor"
+              onClick={onOpenCrypto}
             />
           ) : null}
           {onOpenResearch ? (

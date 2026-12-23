@@ -1,7 +1,15 @@
 import { sanitizeChartDrawings } from "@/lib/drawings";
 import { formatMoney, formatQuantity } from "@/lib/format";
 import { sanitizeIndicators, sanitizeScripts } from "@/lib/indicators";
-import { DEFAULT_TIMEFRAMES, DEFAULT_WATCHLIST, TICKER_SYMBOLS, sanitizeChartPrefs, sanitizeTimeframes } from "@/lib/market";
+import {
+  DEFAULT_TIMEFRAMES,
+  DEFAULT_WATCHLIST,
+  SECTIONS,
+  TICKER_SYMBOLS,
+  normalizeWatchSection,
+  sanitizeChartPrefs,
+  sanitizeTimeframes,
+} from "@/lib/market";
 import type {
   AlertChannel,
   AlertChannelSettings,
@@ -15,6 +23,7 @@ import type {
   Fill,
   HeatmapPeriod,
   HeatmapWeight,
+  ChartTemplate,
   IndicatorTemplate,
   LedgerAccount,
   LedgerEntry,
@@ -28,6 +37,7 @@ import type {
   SavedScreen,
   Settings,
   ThesisEntry,
+  WatchItem,
   WatchList,
 } from "@/lib/types";
 
@@ -290,6 +300,7 @@ export function defaultSettings(): Settings {
     watchLists: [],
     activeWatchListId: null,
     indicatorTemplates: [],
+    chartTemplates: [],
     drawingTools: { ...DEFAULT_DRAWING_TOOLS },
     stripSymbols: [...TICKER_SYMBOLS],
     timeframes: [...DEFAULT_TIMEFRAMES],
@@ -340,6 +351,35 @@ export function defaultState(): AppStateData {
   };
 }
 
+function normalizeWatchlist(raw: unknown): WatchItem[] | null {
+  if (!Array.isArray(raw)) return null;
+  const list = normalizeArray<WatchItem & { section?: string }>(raw).filter(
+    (item) => typeof item.symbol === "string" && item.symbol.length > 0,
+  );
+  const legacy = list.some(
+    (item) => !(SECTIONS as readonly string[]).includes(item.section ?? ""),
+  );
+  if (!legacy) return list as WatchItem[];
+  // Migración de secciones antiguas (Favoritos / Índices / Macro): reorganiza y
+  // completa las categorías nuevas con la lista por defecto (cripto primero).
+  const merged: WatchItem[] = list.map((item) => ({
+    ...item,
+    name: item.name || item.symbol,
+    section: normalizeWatchSection(item.section, item.symbol),
+  }));
+  const seen = new Set(merged.map((item) => item.symbol));
+  for (const item of DEFAULT_WATCHLIST) {
+    if (seen.has(item.symbol)) continue;
+    merged.push({ ...item });
+    seen.add(item.symbol);
+  }
+  const order = new Map(DEFAULT_WATCHLIST.map((item, index) => [item.symbol, index]));
+  merged.sort(
+    (a, b) => (order.get(a.symbol) ?? 999) - (order.get(b.symbol) ?? 999),
+  );
+  return merged;
+}
+
 export function normalizeState(raw: Partial<AppStateData>): AppStateData {
   const base = defaultState();
   return {
@@ -351,7 +391,7 @@ export function normalizeState(raw: Partial<AppStateData>): AppStateData {
     positions: Array.isArray(raw.positions) ? raw.positions : base.positions,
     orders: Array.isArray(raw.orders) ? raw.orders : [],
     fills: Array.isArray(raw.fills) ? raw.fills : [],
-    watchlist: Array.isArray(raw.watchlist) ? raw.watchlist : base.watchlist,
+    watchlist: normalizeWatchlist(raw.watchlist) ?? base.watchlist,
     equityHistory: Array.isArray(raw.equityHistory) ? raw.equityHistory : [],
     dayHistory: Array.isArray(raw.dayHistory) ? raw.dayHistory : [],
     settings: {
@@ -388,6 +428,7 @@ export function normalizeState(raw: Partial<AppStateData>): AppStateData {
           ? raw.settings.activeWatchListId
           : null,
       indicatorTemplates: normalizeArray<IndicatorTemplate>(raw.settings?.indicatorTemplates),
+      chartTemplates: normalizeArray<ChartTemplate>(raw.settings?.chartTemplates),
       drawingTools: normalizeDrawingTools(raw.settings?.drawingTools),
       stripSymbols: normalizeStringList(
         raw.settings?.stripSymbols,

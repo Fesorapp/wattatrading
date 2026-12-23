@@ -41,6 +41,7 @@ import {
   replayIntervalMs,
   type LabReplaySpeed,
 } from "@/lib/lab/replay";
+import { WindowControls } from "@/components/TitleBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { LabSetupDialog, type LabSetupPayload } from "./LabSetupDialog";
@@ -102,7 +103,7 @@ function isDemoMeta(meta: LabDatasetMeta): boolean {
   return meta.exchange === "demo" || meta.id === DEMO_DATASET_ID;
 }
 
-export function LabView({ onClose }: { onClose: () => void }) {
+export function LabView({ onClose, desktop = false }: { onClose: () => void; desktop?: boolean }) {
   const [phase, setPhase] = React.useState<LabPhase>("config");
   const [runStage, setRunStage] = React.useState<"loading" | "simulating">("loading");
   const [progress, setProgress] = React.useState(0);
@@ -401,8 +402,11 @@ export function LabView({ onClose }: { onClose: () => void }) {
       aria-modal="true"
       aria-label="Laboratorio de simulación"
     >
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line bg-[#0B0D12]/95 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
+      <header
+        data-tauri-drag-region
+        className="flex shrink-0 select-none flex-wrap items-center justify-between gap-x-3 gap-y-1.5 border-b border-line bg-[#0B0D12]/95 px-3 py-2"
+      >
+        <div data-tauri-drag-region className="flex min-w-0 items-center gap-2">
           <Button
             type="button"
             variant="ghost"
@@ -460,6 +464,13 @@ export function LabView({ onClose }: { onClose: () => void }) {
               <RotateCcw className="h-3.5 w-3.5" />
               Nuevo experimento
             </Button>
+          ) : null}
+          {desktop ? (
+            <WindowControls
+              desktop={desktop}
+              variant="inline"
+              className="ml-1 shrink-0 border-l border-line/70 pl-2"
+            />
           ) : null}
         </div>
       </header>

@@ -38,7 +38,7 @@ const COINBASE_WAVE: usize = 6;
 const FRED_BASE: &str = "https://fred.stlouisfed.org/";
 
 pub const INTERVALS: &[&str] = &[
-    "1m", "2m", "5m", "15m", "30m", "60m", "90m", "1h", "1d", "5d", "1wk", "1mo", "3mo",
+    "1m", "2m", "5m", "15m", "30m", "60m", "90m", "4h", "1h", "1d", "5d", "1wk", "1mo", "3mo",
 ];
 pub const CHART_RANGES: &[&str] = &[
     "1d", "5d", "2d", "7d", "10d", "20d", "30d", "60d", "1mo", "3mo", "6mo", "1y", "2y", "5y",
@@ -202,15 +202,20 @@ impl MarketService {
             return self.chart_exchange(exchange, &raw, range, interval, ttl).await;
         }
         let sym = raw;
+        // Yahoo no ofrece 4h: se pide 60m y se agrupa en cubos de 4 horas.
+        let request_interval = if interval == "4h" { "60m" } else { interval };
         let url = format!(
             "{YAHOO_BASE}v8/finance/chart/{}?range={}&interval={}&includePrePost={}&events=div,split&includeAdjustedClose=true",
             encode_component(&sym),
             range,
-            interval,
+            request_interval,
             if prepost { "true" } else { "false" }
         );
         let (body, cache, age) = self.fetch(&url, ttl, false).await?;
         let mut parsed = parse_chart(&body, &sym)?;
+        if interval == "4h" {
+            resample_chart(&mut parsed, 14_400);
+        }
         parsed.cache = cache;
         parsed.age = age;
         Ok(parsed)
@@ -1167,6 +1172,48 @@ pub fn parse_chart(body: &Value, symbol: &str) -> Result<ChartResponse, String> 
         post_market_high: num_from(&meta, "postMarketHigh"),
         post_market_low: num_from(&meta, "postMarketLow"),
     })
+}
+
+/// Agrupa las velas de un gráfico de Yahoo en cubos de `target_secs` manteniendo
+/// `adj_close` alineado (último valor del cubo).
+fn resample_chart(parsed: &mut ChartResponse, target_secs: i64) {
+    if target_secs <= 0 || parsed.candles.len() < 2 {
+        return;
+    }
+    let mut candles: Vec<Candle> = Vec::new();
+    let old_adj = parsed.adj_close.take();
+    let mut adj: Vec<Option<f64>> = Vec::new();
+    let mut bucket = i64::MIN;
+    for (index, candle) in parsed.candles.iter().enumerate() {
+        let start = candle.time.div_euclid(target_secs) * target_secs;
+        let value = old_adj
+            .as_ref()
+            .and_then(|list| list.get(index).copied().flatten());
+        if start != bucket {
+            bucket = start;
+            candles.push(Candle {
+                time: start,
+                open: candle.open,
+                high: candle.high,
+                low: candle.low,
+                close: candle.close,
+                volume: candle.volume,
+            });
+            adj.push(value);
+        } else if let Some(last) = candles.last_mut() {
+            last.high = last.high.max(candle.high);
+            last.low = last.low.min(candle.low);
+            last.close = candle.close;
+            last.volume += candle.volume;
+            if value.is_some() {
+                if let Some(slot) = adj.last_mut() {
+                    *slot = value;
+                }
+            }
+        }
+    }
+    parsed.candles = candles;
+    parsed.adj_close = old_adj.map(|_| adj);
 }
 
 fn fmt_plain(value: f64) -> String {

@@ -51,7 +51,8 @@ import {
   type ExchangeId,
 } from "@/lib/catalog";
 import { formatQuotePrice, formatSignedPercent, toneClass } from "@/lib/format";
-import { SECTIONS, sectionForSymbol } from "@/lib/market";
+// Categorías actuales de la lista y migración de las secciones antiguas.
+import { SECTIONS, normalizeWatchSection, sectionForSymbol } from "@/lib/market";
 import {
   filterScreenerRows,
   parseTvList,
@@ -102,6 +103,8 @@ export interface WatchSidebarProps {
   onSwitchList?: (id: string | null) => void;
   onDeleteList?: (id: string) => void;
   pushToast?: (tone: ToastTone, title: string, description?: string) => void;
+  /** Ancho fijado por el usuario en escritorio; sin valor usa el ancho por vista. */
+  width?: number;
 }
 
 const VIEW_OPTIONS: Array<{
@@ -155,6 +158,7 @@ export function WatchSidebar({
   onSwitchList,
   onDeleteList,
   pushToast,
+  width,
 }: WatchSidebarProps) {
   const [localView, setLocalView] = React.useState<WatchlistView>("list");
   const view = viewProp ?? localView;
@@ -258,10 +262,9 @@ export function WatchSidebar({
     const map = new Map<string, WatchItem[]>();
     for (const section of SECTION_ORDER) map.set(section, []);
     for (const item of watchlist) {
-      const key = SECTION_ORDER.includes(item.section)
-        ? item.section
-        : "Favoritos";
-      map.get(key)?.push(item);
+      const key = normalizeWatchSection(item.section, item.symbol);
+      if (map.has(key)) map.get(key)?.push(item);
+      else map.get(sectionForSymbol(item.symbol))?.push(item);
     }
     return SECTION_ORDER.map((section) => ({
       section,
@@ -556,9 +559,10 @@ export function WatchSidebar({
   const wide = view !== "list" || screenerOpen;
   return (
     <aside
+      style={width != null ? { width } : undefined}
       className={cn(
         "panel flex shrink-0 flex-col overflow-hidden",
-        wide ? "w-[468px]" : "w-[268px]",
+        width == null && (wide ? "w-[468px]" : "w-[268px]"),
         "max-lg:w-full",
       )}
     >

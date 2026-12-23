@@ -1,4 +1,5 @@
 export type RangeKey = "1D" | "5D" | "1M" | "3M" | "6M" | "YTD" | "1A" | "5A" | "MAX";
+/** Temporalidades de las velas; la app deriva el rango de cada una. */
 export type IntervalKey =
   | "1m"
   | "2m"
@@ -7,6 +8,7 @@ export type IntervalKey =
   | "30m"
   | "60m"
   | "90m"
+  | "4h"
   | "1d"
   | "1wk"
   | "1mo";
@@ -449,6 +451,8 @@ export interface Settings {
   activeWatchListId: string | null;
   /** Conjuntos de indicadores guardados como plantilla. */
   indicatorTemplates: IndicatorTemplate[];
+  /** Plantillas completas de gráfico (tipo, indicadores y dibujos). */
+  chartTemplates: ChartTemplate[];
   /** Preferencias de las herramientas de dibujo. */
   drawingTools: DrawingToolSettings;
   /** Símbolos de la cinta superior, editables por el usuario. */
@@ -814,6 +818,16 @@ export interface IndicatorTemplate {
   id: string;
   name: string;
   indicators: IndicatorConfig[];
+  createdAt: number;
+}
+
+/** Plantilla completa de gráfico: tipo de serie, indicadores y dibujos. */
+export interface ChartTemplate {
+  id: string;
+  name: string;
+  display: ChartDisplaySettings;
+  indicators: IndicatorConfig[];
+  drawings: Drawing[];
   createdAt: number;
 }
 

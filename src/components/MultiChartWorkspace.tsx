@@ -34,7 +34,6 @@ import {
 import {
   INTERVAL_BAR,
   INTERVAL_SHORT_LABELS,
-  RANGES,
   rangeDef,
   rangeForInterval,
 } from "@/lib/market";
@@ -88,15 +87,7 @@ const LAYOUT_OPTIONS: Array<{
   { id: "grid", label: "Cuadrícula 2×2", icon: Grid2X2 },
 ];
 
-const MULTI_TIMEFRAME_PRESETS: Array<{
-  interval: IntervalKey;
-  range: RangeKey;
-}> = [
-  { interval: "1d", range: "1A" },
-  { interval: "1wk", range: "1A" },
-  { interval: "60m", range: "5D" },
-  { interval: "5m", range: "1D" },
-];
+const MULTI_TIMEFRAME_PRESETS: IntervalKey[] = ["1d", "1wk", "60m", "5m"];
 
 let idCounter = 0;
 
@@ -106,12 +97,9 @@ function nextId(prefix: string): string {
 }
 
 function sanitizePane(pane: LayoutPaneConfig): LayoutPaneConfig {
-  const def = rangeDef(pane.range);
-  const interval = def.intervals.includes(pane.interval)
-    ? pane.interval
-    : def.defaultInterval;
+  const interval = INTERVAL_BAR.includes(pane.interval) ? pane.interval : "1d";
   const symbol = pane.symbol.trim().toUpperCase() || "AAPL";
-  return { ...pane, symbol, range: def.key, interval };
+  return { ...pane, symbol, range: rangeForInterval(interval), interval };
 }
 
 function makePane(
@@ -199,7 +187,6 @@ interface MultiPaneProps {
   onToggleSyncAll: () => void;
   onSymbolChange: (id: string, symbol: string) => void;
   onIntervalChange: (id: string, interval: IntervalKey) => void;
-  onRangeChange: (id: string, range: RangeKey) => void;
   onOpenSymbol: (symbol: string) => void;
   onCrosshairSync: (id: string, point: CrosshairSyncPoint | null) => void;
   onChartHandle: (id: string, handle: PriceChartHandle | null) => void;
@@ -218,7 +205,6 @@ function MultiPane({
   onToggleSyncAll,
   onSymbolChange,
   onIntervalChange,
-  onRangeChange,
   onOpenSymbol,
   onCrosshairSync,
   onChartHandle,
@@ -320,9 +306,9 @@ function MultiPane({
       <div className="flex h-full flex-col items-center justify-center gap-1 px-4 text-center">
         <p className="text-[12px] font-medium text-fg">Sin velas disponibles</p>
         <p className="max-w-[280px] text-[10.5px] leading-relaxed text-muted">
-          El proveedor no devolvió datos para {pane.symbol} en {pane.range} con
-          intervalo {INTERVAL_SHORT_LABELS[pane.interval]}. Prueba con otro rango
-          o intervalo.
+          El proveedor no devolvió datos para {pane.symbol} en
+          intervalo {INTERVAL_SHORT_LABELS[pane.interval]}. Prueba con otro
+          intervalo.
         </p>
       </div>
     );
@@ -373,21 +359,6 @@ function MultiPane({
           {INTERVAL_BAR.map((item) => (
             <option key={item} value={item}>
               {INTERVAL_SHORT_LABELS[item]}
-            </option>
-          ))}
-        </select>
-        <select
-          value={pane.range}
-          aria-label={`Rango del panel ${index + 1}`}
-          title="Rango"
-          onChange={(event) =>
-            onRangeChange(pane.id, event.target.value as RangeKey)
-          }
-          className="h-6 rounded-[7px] border border-line bg-panel px-1.5 font-mono text-[10.5px] text-fg outline-none transition-colors [color-scheme:dark] focus:border-brand/60 max-lg:h-8 max-lg:px-2"
-        >
-          {RANGES.map((item) => (
-            <option key={item.key} value={item.key}>
-              {item.key}
             </option>
           ))}
         </select>
@@ -1063,8 +1034,8 @@ export function MultiChartWorkspace({
           next.push(
             makePane(
               symbol,
-              preset?.interval ?? intervalKey,
-              preset?.range ?? rangeKey,
+              preset ?? intervalKey,
+              rangeForInterval(preset ?? intervalKey),
             ),
           );
         }
@@ -1075,8 +1046,8 @@ export function MultiChartWorkspace({
               ? {
                   ...pane,
                   symbol,
-                  interval: preset.interval,
-                  range: preset.range,
+                  interval: preset,
+                  range: rangeForInterval(preset),
                 }
               : { ...pane, symbol };
           });
@@ -1112,7 +1083,7 @@ export function MultiChartWorkspace({
             ? {
                 ...pane,
                 interval: nextInterval,
-                range: rangeForInterval(nextInterval, pane.range),
+                range: rangeForInterval(nextInterval),
               }
             : pane,
         ),
@@ -1120,24 +1091,6 @@ export function MultiChartWorkspace({
       markDirty();
     },
     [syncInterval, markDirty],
-  );
-
-  const setPaneRange = React.useCallback(
-    (id: string, nextRange: RangeKey) => {
-      setNotice(null);
-      const def = rangeDef(nextRange);
-      setPanes((prev) =>
-        prev.map((pane) => {
-          if (pane.id !== id && !syncTime) return pane;
-          const interval = def.intervals.includes(pane.interval)
-            ? pane.interval
-            : def.defaultInterval;
-          return { ...pane, range: nextRange, interval };
-        }),
-      );
-      markDirty();
-    },
-    [syncTime, markDirty],
   );
 
   const toggleSyncSymbol = React.useCallback(() => {
@@ -1232,7 +1185,7 @@ export function MultiChartWorkspace({
       prev.map((pane, index) => {
         const preset = MULTI_TIMEFRAME_PRESETS[index];
         return preset
-          ? { ...pane, symbol, interval: preset.interval, range: preset.range }
+          ? { ...pane, symbol, interval: preset, range: rangeForInterval(preset) }
           : { ...pane, symbol };
       }),
     );
@@ -1579,7 +1532,6 @@ export function MultiChartWorkspace({
               onToggleSyncAll={toggleSyncSymbol}
               onSymbolChange={setPaneSymbol}
               onIntervalChange={setPaneInterval}
-              onRangeChange={setPaneRange}
               onOpenSymbol={onOpenSymbol}
               onCrosshairSync={handlePaneCrosshair}
               onChartHandle={registerPaneHandle}

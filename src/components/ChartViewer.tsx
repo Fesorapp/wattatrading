@@ -7,7 +7,10 @@ import {
   ArrowUpRight,
   BarChart3,
   Bell,
+  BellRing,
   Calculator,
+  CalendarDays,
+  Camera,
   CandlestickChart,
   Check,
   ChevronDown,
@@ -23,6 +26,7 @@ import {
   ImageDown,
   Info,
   Layers,
+  LayoutTemplate,
   Loader2,
   Lock,
   LockOpen,
@@ -31,6 +35,9 @@ import {
   Minus,
   MoreHorizontal,
   MousePointer2,
+  PanelLeftClose,
+  PanelLeftOpen,
+  PanelRightClose,
   Pencil,
   Pin,
   Plus,
@@ -39,11 +46,13 @@ import {
   Rows3,
   Search,
   SeparatorVertical,
+  Share2,
   Settings as SettingsIcon,
   Settings2,
   Shapes,
   SlidersHorizontal,
   Square,
+  Star,
   Target,
   Timer,
   Trash2,
@@ -52,6 +61,10 @@ import {
   X,
 } from "lucide-react";
 import { AlertEditorDialog } from "@/components/AlertEditorDialog";
+import { AlertsPanel } from "@/components/AlertsPanel";
+import { CalendarPanel } from "@/components/CalendarPanel";
+import { WindowControls } from "@/components/TitleBar";
+import { ResizeHandle } from "@/components/ResizeHandle";
 import { IndicatorParamInput } from "@/components/IndicatorParamInput";
 import { IndicatorSettingsWindow } from "@/components/IndicatorSettingsWindow";
 import { MAX_ALERTS } from "@/lib/alerts";
@@ -82,6 +95,7 @@ import { prepareBars, timeKey, timeLabel, type ChartBar } from "@/lib/chartTime"
 import { drawingPointCount, isAnnotationKind } from "@/lib/drawings";
 import {
   formatCompact,
+  formatDateTime,
   formatPercent,
   formatQuotePrice,
   formatSignedPercent,
@@ -107,9 +121,8 @@ import {
   INTERVAL_LABELS,
   INTERVAL_SECONDS,
   INTERVAL_SHORT_LABELS,
-  RANGE_HINTS,
-  RANGE_LABELS,
-  RANGES,
+  SECTIONS,
+  normalizeWatchSection,
 } from "@/lib/market";
 import { intervalsForSymbol, prettySymbol } from "@/lib/catalog";
 import { isMobilePlatform } from "@/lib/platform";
@@ -129,11 +142,15 @@ import {
   WRUN_TEMPLATE_PINE,
 } from "@/lib/wrun/template";
 import { useScriptResults, type ScriptView } from "@/lib/wrun/useScriptResults";
-import { uid } from "@/lib/trading";
+import { DEFAULT_ALERT_CHANNELS, uid } from "@/lib/trading";
 import type {
+  AlertChannelSettings,
+  AlertLogEntry,
+  AlertRule,
   Candle,
   ChartDisplaySettings,
   ChartResponse,
+  ChartTemplate,
   ChartTimezoneMode,
   ChartType,
   Drawing,
@@ -146,6 +163,8 @@ import type {
   Quote,
   RangeKey,
   ScriptConfig,
+  ToastTone,
+  WatchItem,
   Settings,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -154,6 +173,106 @@ import type { Time } from "lightweight-charts";
 const NO_DRAWINGS: Drawing[] = [];
 const MAX_UNDO = 50;
 const MAX_INDICATOR_TEMPLATES = 30;
+const MAX_CHART_TEMPLATES = 30;
+const CHART_TABS_KEY = "wata:chart-tabs:v1";
+
+type RightDockId = "notifications" | "alerts" | "calendar" | "metrics";
+
+const RIGHT_DOCK_ITEMS: Array<{
+  id: RightDockId;
+  label: string;
+  icon: typeof Bell;
+}> = [
+  { id: "notifications", label: "Notificaciones", icon: Bell },
+  { id: "alerts", label: "Alertas", icon: BellRing },
+  { id: "calendar", label: "Calendario", icon: CalendarDays },
+  { id: "metrics", label: "Métricas", icon: Activity },
+];
+
+function notificationAge(at: number): string {
+  if (!Number.isFinite(at)) return "";
+  const diff = Math.max(0, Date.now() - at);
+  if (diff < 60_000) return "ahora";
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 60) return `hace ${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `hace ${hours} h`;
+  return formatDateTime(at);
+}
+
+interface ChartTab {
+  id: string;
+  symbol: string;
+  interval: IntervalKey;
+}
+
+function loadChartTabsState(
+  symbol: string,
+  interval: IntervalKey,
+): { tabs: ChartTab[]; activeId: string } {
+  try {
+    const raw = window.localStorage.getItem(CHART_TABS_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      const record = parsed && typeof parsed === "object"
+        ? (parsed as { tabs?: unknown; activeId?: unknown })
+        : null;
+      if (record && Array.isArray(record.tabs)) {
+        const tabs = record.tabs
+          .filter(
+            (item): item is ChartTab =>
+              Boolean(item) &&
+              typeof item === "object" &&
+              typeof (item as { id?: unknown }).id === "string" &&
+              typeof (item as { symbol?: unknown }).symbol === "string" &&
+              typeof (item as { interval?: unknown }).interval === "string" &&
+              INTERVAL_BAR.includes((item as { interval: IntervalKey }).interval),
+          )
+          .slice(0, 8)
+          .map((item) => ({ ...item, symbol: item.symbol.toUpperCase() }));
+        if (tabs.length > 0) {
+          const existing =
+            tabs.find((tab) => tab.symbol === symbol) ??
+            tabs.find((tab) => tab.id === record.activeId);
+          if (existing) {
+            return {
+              tabs: tabs.map((tab) =>
+                tab.id === existing.id ? { ...tab, interval } : tab,
+              ),
+              activeId: existing.id,
+            };
+          }
+          const id = uid("tab");
+          return {
+            tabs: [...tabs, { id, symbol, interval }].slice(-8),
+            activeId: id,
+          };
+        }
+      }
+    }
+  } catch {
+    /* Almacenamiento no disponible: se usan pestañas en memoria. */
+  }
+  const id = uid("tab");
+  return { tabs: [{ id, symbol, interval }], activeId: id };
+}
+
+function cloneIndicators(list: IndicatorConfig[]): IndicatorConfig[] {
+  return list.map((item) => ({ ...item, params: { ...item.params } }));
+}
+
+function cloneDrawings(list: Drawing[]): Drawing[] {
+  return list.map((item) => ({
+    ...item,
+    points: item.points.map((point) => ({
+      ...point,
+      time:
+        point.time && typeof point.time === "object"
+          ? { ...(point.time as { year: number; month: number; day: number }) }
+          : point.time,
+    })),
+  }));
+}
 
 /** Apila una instantánea de dibujos respetando el límite de deshacer. */
 function pushSnapshot(stack: Drawing[][], snapshot: Drawing[]): Drawing[][] {
@@ -576,15 +695,17 @@ export interface ChartViewerProps {
   interval: IntervalKey;
   /** Intervalo seleccionado en la barra (puede ir un paso por delante mientras carga). */
   selectedInterval: IntervalKey;
+  /** Rango vigente; se deriva del intervalo y no tiene selector propio. */
   rangeKey: RangeKey;
   /** Rango con el que se cargaron las velas actuales. */
   dataRange: RangeKey;
   loading: boolean;
   error: string | null;
   live: LiveTick | null;
+  /** App de escritorio: la cabecera del visor asume los controles de ventana. */
+  desktop: boolean;
   settings: Settings;
   onUpdateSettings: (updater: (settings: Settings) => Partial<Settings>) => void;
-  onRange: (key: RangeKey) => void;
   onInterval: (next: IntervalKey) => void;
   onRefresh: () => void;
   onClose: () => void;
@@ -594,6 +715,18 @@ export interface ChartViewerProps {
   onOpenResearch?: () => void;
   /** Abre la búsqueda de activos (palette) desde la hoja móvil del gráfico. */
   onOpenPalette?: () => void;
+  /** Datos del panel izquierdo del visor: lista de seguimiento, cotizaciones y selección. */
+  watchlist?: WatchItem[];
+  quotes?: Record<string, Quote>;
+  onSelectSymbol?: (symbol: string) => void;
+  /** Datos para el panel derecho: alertas, notificaciones y calendario. */
+  alerts?: AlertRule[];
+  alertLog?: AlertLogEntry[];
+  alertChannels?: AlertChannelSettings;
+  onChangeAlerts?: (next: AlertRule[]) => void;
+  onChangeAlertChannels?: (next: AlertChannelSettings) => void;
+  onClearAlertLog?: () => void;
+  pushToast?: (tone: ToastTone, title: string, description?: string) => void;
 }
 
 export function ChartViewer({
@@ -608,15 +741,25 @@ export function ChartViewer({
   loading,
   error,
   live,
+  desktop,
   settings,
   onUpdateSettings,
-  onRange,
   onInterval,
   onRefresh,
   onClose,
   dialogRequest,
   onOpenResearch,
   onOpenPalette,
+  watchlist,
+  quotes,
+  onSelectSymbol,
+  alerts,
+  alertLog,
+  alertChannels,
+  onChangeAlerts,
+  onChangeAlertChannels,
+  onClearAlertLog,
+  pushToast,
 }: ChartViewerProps) {
   const [tool, setTool] = React.useState<DrawingTool>("cursor");
   const [openGroup, setOpenGroup] = React.useState<{
@@ -629,11 +772,45 @@ export function ChartViewer({
   const [drawingLabel, setDrawingLabel] = React.useState("");
   const [indicatorQuery, setIndicatorQuery] = React.useState("");
   const [indicatorCategory, setIndicatorCategory] = React.useState("Todos");
-  // En móvil el panel de métricas es una hoja superpuesta: empieza cerrado para no tapar el gráfico.
-  const [metricsOpen, setMetricsOpen] = React.useState(() => {
+  // Panel derecho del visor: empieza plegado a la barra de iconos (notificaciones, alertas,
+  // calendario y métricas). Al pulsar un icono se abre su panel; al pulsar otro, cambia.
+  const [rightDock, setRightDock] = React.useState<RightDockId | null>(null);
+  const metricsOpen = rightDock === "metrics";
+  // En escritorio la lista de seguimiento abre a la izquierda; en móvil el visor va limpio.
+  const [watchOpen, setWatchOpen] = React.useState(() => {
     if (typeof window === "undefined") return true;
     return !isMobilePlatform() && !window.matchMedia("(max-width: 1023px)").matches;
   });
+  const [watchWidth, setWatchWidth] = React.useState(248);
+  const watchGroups = React.useMemo(() => {
+    const order: string[] = [...SECTIONS];
+    const map = new Map<string, WatchItem[]>();
+    for (const item of watchlist ?? []) {
+      const section = normalizeWatchSection(item.section, item.symbol);
+      const list = map.get(section);
+      if (list) list.push(item);
+      else map.set(section, [item]);
+    }
+    return Array.from(map.entries()).sort((a, b) => {
+      const ai = order.indexOf(a[0]);
+      const bi = order.indexOf(b[0]);
+      return (ai < 0 ? 99 : ai) - (bi < 0 ? 99 : bi);
+    });
+  }, [watchlist]);
+  // Calendario: solo acciones y ETF (las cripto y materias primas no tienen resultados).
+  const calendarSymbols = React.useMemo(() => {
+    const out: string[] = [];
+    for (const item of watchlist ?? []) {
+      const section = normalizeWatchSection(item.section, item.symbol);
+      const eligible =
+        section === "Acciones" ||
+        (section === "Índices y ETF" && !item.symbol.startsWith("^"));
+      if (eligible) out.push(item.symbol);
+      if (out.length >= 15) break;
+    }
+    return out;
+  }, [watchlist]);
+  const [metricsWidth, setMetricsWidth] = React.useState(300);
   const [dialogOpen, setDialogOpen] = React.useState(false);
   const [dialogTab, setDialogTab] = React.useState<"indicators" | "scripts">("indicators");
   const [objectsOpen, setObjectsOpen] = React.useState(false);
@@ -668,10 +845,88 @@ export function ChartViewer({
   const [alertOpen, setAlertOpen] = React.useState(false);
   const [alertNotice, setAlertNotice] = React.useState<string | null>(null);
   const [posSizeOpen, setPosSizeOpen] = React.useState(false);
+  // Pestañas de gráfico: cada una recuerda activo y temporalidad como en TradingView.
+  const [tabsState, setTabsState] = React.useState<{
+    tabs: ChartTab[];
+    activeId: string;
+  }>(() => loadChartTabsState(symbol, selectedInterval));
+  const [chartTemplatesOpen, setChartTemplatesOpen] = React.useState(false);
+  const [chartTemplateName, setChartTemplateName] = React.useState("");
+  const [chartTemplateMessage, setChartTemplateMessage] = React.useState<{
+    tone: "ok" | "error";
+    text: string;
+  } | null>(null);
+  const [captureOpen, setCaptureOpen] = React.useState(false);
+  const [captureUrl, setCaptureUrl] = React.useState<string | null>(null);
+  const [captureNotice, setCaptureNotice] = React.useState<string | null>(null);
+  const [captureBusy, setCaptureBusy] = React.useState(false);
   const [visibleRange, setVisibleRange] = React.useState<VisibleBarRange | null>(null);
   const [, bumpClock] = React.useState(0);
   const chartHandleRef = React.useRef<PriceChartHandle | null>(null);
   const chartAreaRef = React.useRef<HTMLDivElement>(null);
+
+  const chartTabs = tabsState.tabs;
+  const activeTabId = tabsState.activeId;
+
+  // El activo y la temporalidad actuales siempre quedan reflejados en la pestaña activa.
+  React.useEffect(() => {
+    setTabsState((prev) => {
+      const index = prev.tabs.findIndex((tab) => tab.id === prev.activeId);
+      if (index < 0) return prev;
+      const current = prev.tabs[index];
+      if (current.symbol === symbol && current.interval === selectedInterval) return prev;
+      return {
+        ...prev,
+        tabs: prev.tabs.map((tab, idx) =>
+          idx === index ? { ...tab, symbol, interval: selectedInterval } : tab,
+        ),
+      };
+    });
+  }, [symbol, selectedInterval]);
+
+  React.useEffect(() => {
+    try {
+      window.localStorage.setItem(CHART_TABS_KEY, JSON.stringify(tabsState));
+    } catch {
+      /* Sin almacenamiento: las pestañas duran lo que la ventana. */
+    }
+  }, [tabsState]);
+
+  const activateChartTab = (tab: ChartTab) => {
+    if (tab.id === activeTabId) return;
+    setTabsState((prev) => ({ ...prev, activeId: tab.id }));
+    if (tab.symbol !== symbol) onSelectSymbol?.(tab.symbol);
+    if (
+      tab.interval !== selectedInterval &&
+      intervalsForSymbol(tab.symbol).includes(tab.interval)
+    ) {
+      onInterval(tab.interval);
+    }
+  };
+
+  const addChartTab = () => {
+    if (chartTabs.length >= 8) return;
+    const id = uid("tab");
+    setTabsState((prev) => ({
+      tabs: [...prev.tabs, { id, symbol, interval: selectedInterval }],
+      activeId: id,
+    }));
+    onOpenPalette?.();
+  };
+
+  const closeChartTab = (id: string) => {
+    if (chartTabs.length <= 1) return;
+    const index = chartTabs.findIndex((tab) => tab.id === id);
+    if (index < 0) return;
+    const remaining = chartTabs.filter((tab) => tab.id !== id);
+    const nextActive =
+      activeTabId === id ? remaining[Math.min(index, remaining.length - 1)] : null;
+    setTabsState({
+      tabs: remaining,
+      activeId: nextActive ? nextActive.id : activeTabId,
+    });
+    if (nextActive) activateChartTab(nextActive);
+  };
 
   // Cuenta atrás del cierre de la vela actual (reloj de 1 s solo si está activada).
   React.useEffect(() => {
@@ -1170,6 +1425,78 @@ export function ChartViewer({
     [onUpdateSettings],
   );
 
+  const saveChartTemplate = React.useCallback(() => {
+    if (settings.chartTemplates.length >= MAX_CHART_TEMPLATES) {
+      setChartTemplateMessage({
+        tone: "error",
+        text: `Límite de ${MAX_CHART_TEMPLATES} plantillas alcanzado. Elimina alguna antes de guardar otra.`,
+      });
+      return;
+    }
+    const trimmed = chartTemplateName.trim();
+    const template: ChartTemplate = {
+      id: uid("ctpl"),
+      name: trimmed || `Plantilla ${settings.chartTemplates.length + 1}`,
+      display: { ...settings.chartDisplay },
+      indicators: cloneIndicators(settings.indicators),
+      drawings: cloneDrawings(drawingsRef.current),
+      createdAt: Date.now(),
+    };
+    onUpdateSettings((current) => {
+      if (current.chartTemplates.length >= MAX_CHART_TEMPLATES) return {};
+      return { chartTemplates: [...current.chartTemplates, template] };
+    });
+    setChartTemplateName("");
+    setChartTemplateMessage({
+      tone: "ok",
+      text: `Plantilla «${template.name}» guardada con ${template.indicators.length} indicadores y ${template.drawings.length} dibujos.`,
+    });
+  }, [
+    chartTemplateName,
+    onUpdateSettings,
+    settings.chartDisplay,
+    settings.chartTemplates.length,
+    settings.indicators,
+  ]);
+
+  const applyChartTemplate = React.useCallback(
+    (template: ChartTemplate) => {
+      const nextIndicators = cloneIndicators(template.indicators ?? []).map((item) => ({
+        ...item,
+        id: uid("ind"),
+      }));
+      const nextDrawings = cloneDrawings(template.drawings ?? []).map((item) => ({
+        ...item,
+        id: uid("drw"),
+      }));
+      onUpdateSettings((current) => {
+        const chartDrawings = { ...current.chartDrawings };
+        if (nextDrawings.length > 0) chartDrawings[drawingsKey] = nextDrawings;
+        else delete chartDrawings[drawingsKey];
+        return {
+          chartDisplay: { ...current.chartDisplay, ...(template.display ?? {}) },
+          indicators: nextIndicators,
+          chartDrawings,
+        };
+      });
+      setChartTemplateMessage({
+        tone: "ok",
+        text: `Plantilla «${template.name}» aplicada al gráfico.`,
+      });
+    },
+    [drawingsKey, onUpdateSettings],
+  );
+
+  const deleteChartTemplate = React.useCallback(
+    (id: string) => {
+      onUpdateSettings((current) => ({
+        chartTemplates: current.chartTemplates.filter((item) => item.id !== id),
+      }));
+      setChartTemplateMessage(null);
+    },
+    [onUpdateSettings],
+  );
+
   const setIndicatorParam = React.useCallback(
     (id: string, key: string, value: number | string) => {
       onUpdateSettings((current) => ({
@@ -1579,15 +1906,103 @@ export function ChartViewer({
   const handlePaneLayout = React.useCallback((layout: IndicatorPaneLayout[]) => {
     setPaneLayout(layout);
   }, []);
-  const downloadChartImage = () => {
-    const url = chartHandleRef.current?.screenshot();
-    if (!url) return;
+  const chartImageName = () =>
+    `${prettySymbol(symbol).replace(/[^A-Za-z0-9_-]+/g, "_")}_${interval}.png`;
+
+  const downloadImageUrl = (url: string) => {
     const link = document.createElement("a");
     link.href = url;
-    link.download = `${prettySymbol(symbol).replace(/[^A-Za-z0-9_-]+/g, "_")}_${interval}.png`;
+    link.download = chartImageName();
     document.body.appendChild(link);
     link.click();
     link.remove();
+  };
+
+  const downloadChartImage = () => {
+    const url = chartHandleRef.current?.screenshot();
+    if (!url) return;
+    downloadImageUrl(url);
+  };
+
+  const openCapture = () => {
+    const url = chartHandleRef.current?.screenshot();
+    if (!url) return;
+    setCaptureUrl(url);
+    setCaptureNotice(null);
+    setCaptureOpen(true);
+  };
+
+  const captureBlob = async (): Promise<Blob | null> => {
+    if (!captureUrl) return null;
+    const response = await fetch(captureUrl);
+    return response.blob();
+  };
+
+  const copyCaptureToClipboard = async () => {
+    setCaptureBusy(true);
+    try {
+      const blob = await captureBlob();
+      if (!blob) throw new Error("Sin captura");
+      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+        throw new Error("Portapapeles de imágenes no disponible");
+      }
+      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+      setCaptureNotice("Imagen copiada al portapapeles.");
+    } catch {
+      setCaptureNotice(
+        "No se pudo copiar la imagen al portapapeles. Puedes descargarla en PNG.",
+      );
+    } finally {
+      setCaptureBusy(false);
+    }
+  };
+
+  const shareCapture = async () => {
+    setCaptureBusy(true);
+    try {
+      const blob = await captureBlob();
+      if (!blob) throw new Error("Sin captura");
+      const file = new File([blob], chartImageName(), { type: "image/png" });
+      const canShareFiles =
+        typeof navigator.share === "function" &&
+        (typeof navigator.canShare !== "function" || navigator.canShare({ files: [file] }));
+      if (canShareFiles) {
+        await navigator.share({
+          files: [file],
+          title: `${prettySymbol(symbol)} · ${INTERVAL_LABELS[interval]}`,
+          text: `Gráfico de ${prettySymbol(symbol)} en WATATRADING`,
+        });
+        setCaptureNotice("Captura compartida.");
+      } else {
+        let copied = false;
+        try {
+          if (navigator.clipboard?.write && typeof ClipboardItem !== "undefined") {
+            await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+            copied = true;
+          }
+        } catch {
+          copied = false;
+        }
+        if (copied) {
+          setCaptureNotice(
+            "Compartir no está disponible en este entorno; la imagen se copió al portapapeles.",
+          );
+        } else if (captureUrl) {
+          downloadImageUrl(captureUrl);
+          setCaptureNotice(
+            "Compartir no está disponible aquí; la captura se descargó en PNG.",
+          );
+        } else {
+          throw new Error("Compartir no disponible");
+        }
+      }
+    } catch (error) {
+      if ((error as Error)?.name !== "AbortError") {
+        setCaptureNotice("No se pudo compartir la captura. Puedes copiarla o descargarla.");
+      }
+    } finally {
+      setCaptureBusy(false);
+    }
   };
 
   const price = quote?.price ?? data?.regularMarketPrice ?? null;
@@ -1865,7 +2280,13 @@ export function ChartViewer({
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col gap-2.5 px-3 pb-3 pt-2.5 max-lg:gap-0 max-lg:px-0 max-lg:pb-0 max-lg:pt-0">
-      <header className="panel relative flex flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 max-lg:hidden">
+      <header
+        data-tauri-drag-region
+        className={cn(
+          "panel relative flex select-none flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 max-lg:hidden",
+          desktop && "pr-[118px]",
+        )}
+      >
         <div className="flex min-w-0 basis-full items-center gap-2 max-lg:gap-1.5 lg:contents">
           <Button
             variant="ghost"
@@ -1945,32 +2366,6 @@ export function ChartViewer({
               </button>
             ))}
           </div>
-          <div
-            className="flex items-center rounded-[10px] border border-line bg-panel-2 p-0.5 max-lg:shrink-0"
-            role="group"
-            aria-label="Rango temporal"
-          >
-            <span className="pl-1.5 pr-1 text-[10px] font-semibold uppercase tracking-[0.08em] text-muted">
-              Rango
-            </span>
-            {RANGES.map((range) => (
-              <button
-                key={range.key}
-                type="button"
-                onClick={() => onRange(range.key)}
-                aria-pressed={range.key === rangeKey}
-                title={RANGE_HINTS[range.key]}
-                className={cn(
-                  "h-7 rounded-[8px] px-2 text-[11.5px] font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]",
-                  range.key === rangeKey
-                    ? "bg-white/[0.09] text-fg shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
-                    : "text-muted hover:text-fg",
-                )}
-              >
-                {RANGE_LABELS[range.key]}
-              </button>
-            ))}
-          </div>
           </div>
           <div className="no-scrollbar flex w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain px-0.5 pb-0.5 lg:contents max-lg:[&>*]:shrink-0">
           <Button
@@ -1997,17 +2392,19 @@ export function ChartViewer({
               </span>
             ) : null}
           </Button>
-          <Button
-            variant={metricsOpen ? "default" : "outline"}
-            size="sm"
-            onClick={() => setMetricsOpen((open) => !open)}
-            aria-pressed={metricsOpen}
-            title={metricsOpen ? "Ocultar métricas" : "Mostrar métricas"}
-            className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
-          >
-            <Activity className="h-3.5 w-3.5" />
-            Métricas
-          </Button>
+          <span className="hidden max-lg:contents">
+            <Button
+              variant={metricsOpen ? "default" : "outline"}
+              size="sm"
+              onClick={() => setRightDock((current) => (current === "metrics" ? null : "metrics"))}
+              aria-pressed={metricsOpen}
+              title={metricsOpen ? "Ocultar métricas" : "Mostrar métricas"}
+              className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
+            >
+              <Activity className="h-3.5 w-3.5" />
+              Métricas
+            </Button>
+          </span>
           <div className="relative" data-display-menu>
             <Button
               variant={displayMenuOpen ? "default" : "outline"}
@@ -2043,19 +2440,21 @@ export function ChartViewer({
             <Database className="h-3.5 w-3.5" />
             Datos
           </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setAlertNotice(null);
-              setAlertOpen(true);
-            }}
-            title="Crear alerta sobre este activo"
-            className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
-          >
-            <Bell className="h-3.5 w-3.5" />
-            Alerta
-          </Button>
+          <span className="hidden max-lg:contents">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setAlertNotice(null);
+                setAlertOpen(true);
+              }}
+              title="Crear alerta sobre este activo"
+              className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
+            >
+              <Bell className="h-3.5 w-3.5" />
+              Alerta
+            </Button>
+          </span>
           <Button
             variant="ghost"
             size="icon"
@@ -2080,18 +2479,206 @@ export function ChartViewer({
           <Button
             variant="ghost"
             size="icon"
-            onClick={downloadChartImage}
-            title="Guardar imagen del gráfico (PNG)"
-            aria-label="Guardar imagen del gráfico en PNG"
+            onClick={() => {
+              setChartTemplateMessage(null);
+              setChartTemplatesOpen(true);
+            }}
+            title="Plantillas de gráfico"
+            aria-label="Abrir plantillas de gráfico"
           >
-            <ImageDown className="h-3.5 w-3.5" />
+            <LayoutTemplate className="h-3.5 w-3.5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={openCapture}
+            title="Capturar y compartir gráfico"
+            aria-label="Capturar y compartir gráfico"
+          >
+            <Camera className="h-3.5 w-3.5" />
           </Button>
           </div>
+          <WindowControls
+            desktop={desktop}
+            variant="inline"
+            className="absolute right-2 top-2"
+          />
         </div>
       </header>
 
+      <div
+        role="tablist"
+        aria-label="Gráficos abiertos"
+        className="no-scrollbar panel hidden h-9 shrink-0 items-center gap-1 overflow-x-auto overscroll-x-contain px-2 lg:flex"
+      >
+        {chartTabs.map((tab) => {
+          const active = tab.id === activeTabId;
+          return (
+            <div
+              key={tab.id}
+              className={cn(
+                "flex h-7 shrink-0 items-center gap-0.5 rounded-[8px] border px-1 transition-colors duration-150",
+                active
+                  ? "border-brand/40 bg-brand/10 text-fg"
+                  : "border-transparent text-muted hover:bg-white/[0.04] hover:text-fg",
+              )}
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => activateChartTab(tab)}
+                title={`${tab.symbol} · ${INTERVAL_LABELS[tab.interval]}`}
+                className="flex h-full items-center gap-1.5 rounded-[6px] px-1.5 text-[11.5px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+              >
+                <span
+                  className={cn(
+                    "h-1.5 w-1.5 rounded-full",
+                    active ? "bg-brand" : "bg-line",
+                  )}
+                  aria-hidden="true"
+                />
+                <span className="num">{prettySymbol(tab.symbol)}</span>
+                <span className="num text-[10px] text-dim">{INTERVAL_SHORT_LABELS[tab.interval]}</span>
+              </button>
+              {chartTabs.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => closeChartTab(tab.id)}
+                  title={`Cerrar pestaña de ${prettySymbol(tab.symbol)}`}
+                  aria-label={`Cerrar pestaña de ${prettySymbol(tab.symbol)}`}
+                  className="flex h-5 w-5 items-center justify-center rounded-[5px] text-muted transition-colors hover:bg-white/[0.08] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+        <button
+          type="button"
+          onClick={addChartTab}
+          disabled={chartTabs.length >= 8}
+          title={
+            chartTabs.length >= 8
+              ? "Máximo de 8 pestañas de gráfico"
+              : "Abrir otro gráfico con otro activo"
+          }
+          aria-label="Abrir otro gráfico"
+          className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border border-line bg-panel-2 text-muted transition-colors duration-150 hover:border-brand/40 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
       <div className="relative flex min-h-0 flex-1 gap-2.5">
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 max-lg:gap-0">
+        {watchOpen ? (
+          <div
+            style={{ width: watchWidth }}
+            className="relative hidden shrink-0 lg:block"
+          >
+            <aside className="panel flex h-full w-full flex-col overflow-hidden">
+              <div className="flex items-center justify-between gap-2 border-b border-line px-3 py-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Star className="h-3.5 w-3.5 shrink-0 text-brand" />
+                  <h2 className="truncate text-[12px] font-semibold text-fg">
+                    Lista de seguimiento
+                  </h2>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setWatchOpen(false)}
+                  title="Plegar lista de seguimiento"
+                  aria-label="Plegar lista de seguimiento"
+                  className={ICON_BUTTON}
+                >
+                  <PanelLeftClose className="h-3.5 w-3.5" />
+                </button>
+              </div>
+              <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
+                {watchGroups.length === 0 ? (
+                  <p className="px-2 py-4 text-[11.5px] text-muted">
+                    Sin activos en la lista.
+                  </p>
+                ) : (
+                  watchGroups.map(([section, items]) => (
+                    <section key={section} className="mb-3 last:mb-0">
+                      <h3 className="mb-1 px-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
+                        {section}
+                      </h3>
+                      <div className="space-y-0.5">
+                        {items.map((item) => {
+                          const quote = quotes?.[item.symbol];
+                          const active = item.symbol === symbol;
+                          return (
+                            <button
+                              key={item.symbol}
+                              type="button"
+                              onClick={() => onSelectSymbol?.(item.symbol)}
+                              aria-current={active ? "true" : undefined}
+                              title={`${item.symbol} · ${quote?.name ?? item.name}`}
+                              className={cn(
+                                "flex w-full flex-col gap-0.5 rounded-[8px] px-2 py-1.5 text-left transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                                active
+                                  ? "bg-brand/10 ring-1 ring-inset ring-brand/30"
+                                  : "hover:bg-white/[0.04]",
+                              )}
+                            >
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="truncate text-[11.5px] font-semibold text-fg">
+                                  {prettySymbol(item.symbol)}
+                                </span>
+                                <span className="num shrink-0 text-[11px] font-medium text-fg">
+                                  {quote ? formatQuotePrice(item.symbol, quote.price) : "—"}
+                                </span>
+                              </span>
+                              <span className="flex items-center justify-between gap-2">
+                                <span className="truncate text-[10px] text-muted">
+                                  {quote?.name ?? item.name}
+                                </span>
+                                <span
+                                  className={cn(
+                                    "num shrink-0 text-[10px] font-medium",
+                                    toneClass(quote?.changePercent ?? null),
+                                  )}
+                                >
+                                  {formatSignedPercent(quote?.changePercent ?? null)}
+                                </span>
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </section>
+                  ))
+                )}
+              </div>
+            </aside>
+            <ResizeHandle
+              label="Redimensionar lista de seguimiento"
+              className="right-[-6px]"
+              onDelta={(dx) =>
+                setWatchWidth((width) => Math.max(190, Math.min(380, width + dx)))
+              }
+            />
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setWatchOpen(true)}
+            title="Mostrar lista de seguimiento"
+            aria-label="Mostrar lista de seguimiento"
+            className="panel hidden w-10 shrink-0 flex-col items-center gap-2 py-3 text-muted transition-colors duration-150 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 lg:flex"
+          >
+            <Star className="h-3.5 w-3.5 text-brand" />
+            <PanelLeftOpen className="h-3.5 w-3.5" />
+            <span className="text-[10px] font-semibold uppercase tracking-[0.12em] [writing-mode:vertical-rl]">
+              Lista
+            </span>
+          </button>
+        )}
+
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col gap-2.5 max-lg:gap-0">
         <section className="panel relative flex min-h-0 min-w-0 flex-1 overflow-hidden max-lg:flex-col max-lg:rounded-none max-lg:border-0">
           <div
             className="no-scrollbar flex w-11 shrink-0 flex-col items-center gap-1 border-r border-line bg-panel-2/40 py-2 max-lg:hidden"
@@ -2544,7 +3131,7 @@ export function ChartViewer({
               onClick={() =>
                 setMobileSheet((current) => (current === "symbol" ? null : "symbol"))
               }
-              aria-label={`Activo, velas y rango: ${prettySymbol(symbol)} ${INTERVAL_SHORT_LABELS[selectedInterval]}`}
+              aria-label={`Activo y velas: ${prettySymbol(symbol)} ${INTERVAL_SHORT_LABELS[selectedInterval]}`}
               aria-expanded={mobileSheet === "symbol"}
               className="flex h-8 shrink-0 items-center gap-1 rounded-[8px] border border-line bg-panel-2 px-2 text-left transition-colors duration-150 active:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
             >
@@ -2624,14 +3211,14 @@ export function ChartViewer({
               <div
                 role="dialog"
                 aria-label={
-                  mobileSheet === "symbol" ? "Activo, velas y rango" : "Más acciones del gráfico"
+                  mobileSheet === "symbol" ? "Activo y velas" : "Más acciones del gráfico"
                 }
                 className="absolute inset-x-0 bottom-0 z-50 flex max-h-[78%] flex-col overflow-hidden rounded-t-[18px] border-t border-line bg-panel shadow-[0_-24px_80px_-20px_rgba(0,0,0,0.9)]"
               >
                 <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-3">
                   <div className="min-w-0">
                     <p className="truncate text-[13px] font-semibold text-fg">
-                      {mobileSheet === "symbol" ? "Activo, velas y rango" : "Más acciones"}
+                      {mobileSheet === "symbol" ? "Activo y velas" : "Más acciones"}
                     </p>
                     {mobileSheet === "symbol" ? (
                       <p className="truncate text-[11px] text-muted">
@@ -2697,70 +3284,14 @@ export function ChartViewer({
                         )}
                       </div>
                     </div>
-                    <div>
-                      <p className="pb-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
-                        Rango
-                      </p>
-                      <div
-                        className="grid grid-cols-3 gap-1.5"
-                        role="group"
-                        aria-label="Rango temporal"
-                      >
-                        {RANGES.map((range) => (
-                          <button
-                            key={range.key}
-                            type="button"
-                            onClick={() => {
-                              onRange(range.key);
-                              setMobileSheet(null);
-                            }}
-                            aria-pressed={range.key === rangeKey}
-                            title={RANGE_HINTS[range.key]}
-                            className={cn(
-                              "flex h-10 items-center justify-center rounded-[10px] border px-2 text-[12px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
-                              range.key === rangeKey
-                                ? "border-white/20 bg-white/[0.09] text-fg"
-                                : "border-line bg-panel-2 text-muted active:bg-white/[0.06]",
-                            )}
-                          >
-                            {RANGE_LABELS[range.key]}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
                   </div>
                 ) : (
                   <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 py-2">
-                    <p className="px-2.5 pb-1.5 pt-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
-                      Rango
-                    </p>
-                    <div className="mb-2 flex flex-wrap gap-1.5 px-1.5">
-                      {RANGES.map((range) => (
-                        <button
-                          key={range.key}
-                          type="button"
-                          onClick={() => {
-                            onRange(range.key);
-                            setMobileSheet(null);
-                          }}
-                          aria-pressed={range.key === rangeKey}
-                          title={RANGE_HINTS[range.key]}
-                          className={cn(
-                            "rounded-[9px] border px-2.5 py-1.5 text-[11.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
-                            range.key === rangeKey
-                              ? "border-white/20 bg-white/[0.09] text-fg"
-                              : "border-line bg-panel-2 text-muted active:bg-white/[0.06]",
-                          )}
-                        >
-                          {RANGE_LABELS[range.key]}
-                        </button>
-                      ))}
-                    </div>
                     <button
                       type="button"
                       onClick={() => {
                         setMobileSheet(null);
-                        setMetricsOpen((open) => !open);
+                        setRightDock((current) => (current === "metrics" ? null : "metrics"));
                       }}
                       className={MORE_ACTION_ROW}
                     >
@@ -2856,33 +3387,140 @@ export function ChartViewer({
             formatPrice={priceText}
           />
         ) : null}
+        {rightDock !== null ? (
+          <ResizeHandle
+            label="Redimensionar panel derecho"
+            className="right-[-6px]"
+            onDelta={(dx) =>
+              setMetricsWidth((width) => Math.max(240, Math.min(520, width - dx)))
+            }
+          />
+        ) : null}
         </div>
 
-        {metricsOpen ? (
+        {rightDock !== null ? (
           <>
             <div
               className="absolute inset-0 z-20 bg-black/50 backdrop-blur-[1px] lg:hidden"
-              onClick={() => setMetricsOpen(false)}
+              onClick={() => setRightDock(null)}
               aria-hidden="true"
             />
-          <aside className="panel flex w-[300px] shrink-0 flex-col overflow-hidden max-lg:absolute max-lg:inset-2 max-lg:z-30 max-lg:w-auto max-lg:shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)]">
-            <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
-              <div className="flex items-center gap-2">
-                <Activity className="h-3.5 w-3.5 text-brand" />
-                <h2 className="text-[12px] font-semibold text-fg">Métricas</h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setMetricsOpen(false)}
-                title="Ocultar métricas"
-                aria-label="Ocultar métricas"
-                className={ICON_BUTTON}
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            </div>
+          <aside
+            style={{ "--metrics-w": `${metricsWidth}px` } as React.CSSProperties}
+            className={cn(
+              "flex shrink-0 flex-col overflow-hidden max-lg:absolute max-lg:inset-2 max-lg:z-30 max-lg:w-auto max-lg:shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] lg:w-[var(--metrics-w)]",
+              rightDock !== "alerts" && rightDock !== "calendar" && "panel",
+            )}
+            aria-label={
+              RIGHT_DOCK_ITEMS.find((item) => item.id === rightDock)?.label ?? "Panel"
+            }
+          >
+            {rightDock === "alerts" ? (
+              <AlertsPanel
+                symbol={symbol}
+                name={name}
+                price={live?.price ?? metrics.last ?? quote?.price ?? null}
+                alerts={alerts ?? []}
+                log={alertLog ?? []}
+                channels={alertChannels ?? DEFAULT_ALERT_CHANNELS}
+                drawings={drawings}
+                onChangeAlerts={onChangeAlerts ?? (() => {})}
+                onChangeChannels={onChangeAlertChannels ?? (() => {})}
+                onClearLog={onClearAlertLog ?? (() => {})}
+                onSelectSymbol={(next) => onSelectSymbol?.(next)}
+                onOpenInChart={(alert) => onSelectSymbol?.(alert.symbol)}
+                pushToast={pushToast}
+              />
+            ) : rightDock === "calendar" ? (
+              <CalendarPanel
+                symbols={calendarSymbols}
+                onSelectSymbol={onSelectSymbol}
+                className="h-full"
+              />
+            ) : (
+              <>
+                <div className="flex items-center justify-between border-b border-line px-3.5 py-2.5">
+                  <div className="flex items-center gap-2">
+                    {rightDock === "metrics" ? (
+                      <Activity className="h-3.5 w-3.5 text-brand" />
+                    ) : (
+                      <Bell className="h-3.5 w-3.5 text-brand" />
+                    )}
+                    <h2 className="text-[12px] font-semibold text-fg">
+                      {rightDock === "metrics" ? "Métricas" : "Notificaciones"}
+                    </h2>
+                    {rightDock === "notifications" && (alertLog?.length ?? 0) > 0 ? (
+                      <span className="num rounded-full border border-line bg-white/[0.03] px-1.5 py-px text-[9.5px] text-dim">
+                        {alertLog?.length}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {rightDock === "notifications" && (alertLog?.length ?? 0) > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => onClearAlertLog?.()}
+                        title="Vaciar notificaciones"
+                        className="rounded-[7px] px-1.5 py-1 text-[10.5px] font-medium text-muted transition-colors hover:bg-white/[0.06] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                      >
+                        Limpiar
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      onClick={() => setRightDock(null)}
+                      title={`Plegar ${rightDock === "metrics" ? "métricas" : "notificaciones"}`}
+                      aria-label={`Plegar ${rightDock === "metrics" ? "métricas" : "notificaciones"}`}
+                      className={ICON_BUTTON}
+                    >
+                      <PanelRightClose className="hidden h-3.5 w-3.5 lg:block" />
+                      <X className="h-3.5 w-3.5 lg:hidden" />
+                    </button>
+                  </div>
+                </div>
 
-            <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3.5 py-3 max-lg:space-y-4 max-lg:px-3 max-lg:py-2.5">
+                {rightDock === "notifications" ? (
+                  <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3.5 py-3">
+                    {(alertLog?.length ?? 0) === 0 ? (
+                      <div className="flex flex-col items-center justify-center gap-1.5 rounded-[10px] border border-dashed border-line px-4 py-8 text-center">
+                        <Bell className="h-5 w-5 text-dim" />
+                        <p className="text-[12px] text-muted">Sin notificaciones</p>
+                        <p className="text-[10.5px] leading-relaxed text-dim">
+                          Cuando se dispare una alerta, su aviso aparecerá aquí.
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {[...(alertLog ?? [])]
+                          .sort((a, b) => b.at - a.at)
+                          .map((entry) => (
+                            <div
+                              key={entry.id}
+                              className="rounded-[10px] border border-line bg-panel-2/70 p-2.5"
+                            >
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="text-[11.5px] font-medium leading-snug text-fg [overflow-wrap:anywhere]">
+                                  {entry.title}
+                                </p>
+                                <span
+                                  className="num shrink-0 text-[10px] text-dim"
+                                  title={formatDateTime(entry.at)}
+                                >
+                                  {notificationAge(entry.at)}
+                                </span>
+                              </div>
+                              {entry.detail ? (
+                                <p className="mt-1 text-[10.5px] leading-snug text-muted [overflow-wrap:anywhere]">
+                                  {entry.detail}
+                                </p>
+                              ) : null}
+                            </div>
+                          ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                <div className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-3.5 py-3 max-lg:space-y-4 max-lg:px-3 max-lg:py-2.5">
               <section>
                 <h3 className="mb-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-dim">
                   Resumen del periodo · {rangeKey}
@@ -3181,10 +3819,56 @@ export function ChartViewer({
                   </div>
                 )}
               </section>
-            </div>
+                </div>
+                )}
+              </>
+            )}
           </aside>
           </>
         ) : null}
+
+        <div
+          className="panel flex w-11 shrink-0 flex-col items-center gap-1 py-2 max-lg:hidden"
+          role="toolbar"
+          aria-label="Paneles del gráfico"
+          aria-orientation="vertical"
+        >
+          {RIGHT_DOCK_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = rightDock === item.id;
+            const badge =
+              item.id === "alerts"
+                ? (alerts ?? []).filter((rule) => rule.enabled).length
+                : item.id === "notifications"
+                  ? (alertLog ?? []).length
+                  : 0;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() =>
+                  setRightDock((current) => (current === item.id ? null : item.id))
+                }
+                title={item.label}
+                aria-label={`${active ? "Plegar" : "Abrir"} ${item.label.toLocaleLowerCase("es-ES")}`}
+                aria-pressed={active}
+                className={cn(
+                  "relative inline-flex h-8 w-8 items-center justify-center rounded-[8px] transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20",
+                  active
+                    ? "bg-brand/12 text-brand"
+                    : "text-muted hover:bg-white/[0.06] hover:text-fg",
+                )}
+              >
+                <Icon className="h-4 w-4" />
+                {badge > 0 ? (
+                  <span className="num absolute -right-0.5 -top-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full border border-panel bg-brand px-1 text-[8.5px] font-semibold leading-none text-black">
+                    {badge > 99 ? "99+" : badge}
+                  </span>
+                ) : null}
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       <Dialog open={dialogOpen} onOpenChange={handleDialogOpenChange}>
@@ -3974,6 +4658,185 @@ export function ChartViewer({
               </TabsContent>
             </div>
           </Tabs>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={chartTemplatesOpen}
+        onOpenChange={(open) => {
+          setChartTemplatesOpen(open);
+          if (!open) {
+            setChartTemplateMessage(null);
+            setChartTemplateName("");
+          }
+        }}
+      >
+        <DialogContent className="max-w-[560px] p-0 max-lg:w-[calc(100%-16px)]" showClose>
+          <DialogHeader className="pb-2 pr-10 max-lg:px-4 max-lg:pb-2 max-lg:pt-3.5">
+            <DialogTitle>Plantillas de gráfico</DialogTitle>
+            <DialogDescription>
+              Guarda el tipo de gráfico, los indicadores y los dibujos para aplicarlos a cualquier
+              activo.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 px-5 pb-5 max-lg:px-4 max-lg:pb-4">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Input
+                value={chartTemplateName}
+                maxLength={60}
+                placeholder="Nombre de la plantilla"
+                aria-label="Nombre de la plantilla de gráfico"
+                onChange={(event) => {
+                  setChartTemplateName(event.target.value);
+                  setChartTemplateMessage(null);
+                }}
+                className="h-8 min-w-0 flex-1 text-[12px] max-lg:h-9 max-lg:text-[13px]"
+              />
+              <Button
+                variant="default"
+                size="sm"
+                onClick={saveChartTemplate}
+                title="Guardar la configuración actual como plantilla de gráfico"
+                className="max-lg:h-8"
+              >
+                <Check className="h-3.5 w-3.5" />
+                Guardar plantilla
+              </Button>
+            </div>
+            {chartTemplateMessage ? (
+              <p
+                role="status"
+                className={cn(
+                  "rounded-[10px] border px-3 py-2 text-[11px] leading-relaxed",
+                  chartTemplateMessage.tone === "error"
+                    ? "border-down/25 bg-down/10 text-down"
+                    : "border-up/25 bg-up/10 text-up",
+                )}
+              >
+                {chartTemplateMessage.text}
+              </p>
+            ) : null}
+            {settings.chartTemplates.length === 0 ? (
+              <p className="rounded-[10px] border border-dashed border-line px-3 py-3 text-[11px] leading-relaxed text-muted">
+                Aún no hay plantillas. Guarda la vista actual para recuperar su tipo de gráfico,
+                indicadores y dibujos en cualquier activo.
+              </p>
+            ) : (
+              <div className="max-h-[300px] space-y-1.5 overflow-y-auto overscroll-contain pr-0.5">
+                {settings.chartTemplates.map((template) => (
+                  <div
+                    key={template.id}
+                    className="flex items-center gap-2 rounded-[10px] border border-line bg-panel-2/60 px-3 py-2"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-[12px] font-medium text-fg">
+                        {template.name}
+                      </p>
+                      <p className="truncate text-[10.5px] text-dim">
+                        {CHART_TYPE_OPTIONS.find((item) => item.id === template.display?.chartType)
+                          ?.label ?? "Velas"}{" "}
+                        · {(template.indicators ?? []).length} indicadores ·{" "}
+                        {(template.drawings ?? []).length} dibujos
+                      </p>
+                    </div>
+                    <Button
+                      variant="default"
+                      size="sm"
+                      onClick={() => applyChartTemplate(template)}
+                      title="Aplicar esta plantilla al gráfico actual"
+                      className="max-lg:h-8 max-lg:shrink-0"
+                    >
+                      Aplicar
+                    </Button>
+                    <button
+                      type="button"
+                      onClick={() => deleteChartTemplate(template.id)}
+                      title="Eliminar plantilla"
+                      aria-label="Eliminar plantilla de gráfico"
+                      className={ICON_BUTTON}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="text-[10.5px] text-dim">
+              {settings.chartTemplates.length} de {MAX_CHART_TEMPLATES} plantillas
+            </p>
+          </div>
+        </DialogContent>
+      </Dialog>
+      <Dialog
+        open={captureOpen}
+        onOpenChange={(open) => {
+          setCaptureOpen(open);
+          if (!open) setCaptureNotice(null);
+        }}
+      >
+        <DialogContent className="max-w-[820px] p-0 max-lg:w-[calc(100%-16px)]" showClose>
+          <DialogHeader className="pb-2 pr-10 max-lg:px-4 max-lg:pb-2 max-lg:pt-3.5">
+            <DialogTitle>Captura del gráfico</DialogTitle>
+            <DialogDescription>
+              {prettySymbol(symbol)} · {INTERVAL_LABELS[interval]} · cópiala, compártela o
+              descárgala en PNG.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-3 px-5 pb-5 max-lg:px-4 max-lg:pb-4">
+            {captureUrl ? (
+              <div className="overflow-hidden rounded-[10px] border border-line bg-black/40">
+                <img
+                  src={captureUrl}
+                  alt={`Captura del gráfico de ${prettySymbol(symbol)}`}
+                  className="block max-h-[52vh] w-full object-contain"
+                />
+              </div>
+            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => void copyCaptureToClipboard()}
+                disabled={captureBusy || !captureUrl}
+                className="max-lg:h-8"
+              >
+                <Copy className="h-3.5 w-3.5" />
+                Copiar imagen
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void shareCapture()}
+                disabled={captureBusy || !captureUrl}
+                className="max-lg:h-8"
+              >
+                <Share2 className="h-3.5 w-3.5" />
+                Compartir
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (captureUrl) downloadImageUrl(captureUrl);
+                }}
+                disabled={!captureUrl}
+                className="max-lg:h-8"
+              >
+                <ImageDown className="h-3.5 w-3.5" />
+                Descargar PNG
+              </Button>
+              {captureBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-muted" aria-hidden="true" />
+              ) : null}
+            </div>
+            {captureNotice ? (
+              <p
+                role="status"
+                className="rounded-[10px] border border-line bg-panel-2/60 px-3 py-2 text-[11.5px] leading-relaxed text-fg"
+              >
+                {captureNotice}
+              </p>
+            ) : null}
+          </div>
         </DialogContent>
       </Dialog>
       <AlertEditorDialog

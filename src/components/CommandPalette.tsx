@@ -8,7 +8,6 @@ import {
   Star,
   StarOff,
   Terminal,
-  TrendingUp,
 } from "lucide-react";
 import {
   Command,
@@ -46,11 +45,9 @@ import {
   formatSignedPercent,
   toneClass,
 } from "@/lib/format";
-import { RANGES } from "@/lib/market";
 import type {
   OrderSide,
   Quote,
-  RangeKey,
   SearchResult,
   WatchItem,
 } from "@/lib/types";
@@ -127,7 +124,6 @@ export interface CommandPaletteProps {
   onSelectSymbol: (symbol: string) => void;
   onAddSymbol: (item: { symbol: string; name: string }) => void;
   onRemoveSymbol: (symbol: string) => void;
-  onSelectRange: (key: RangeKey) => void;
   onRefresh: () => void;
   onTrade: (side: OrderSide) => void;
   onOpenLab?: () => void;
@@ -144,7 +140,6 @@ export function CommandPalette({
   onSelectSymbol,
   onAddSymbol,
   onRemoveSymbol,
-  onSelectRange,
   onRefresh,
   onTrade,
   onOpenLab,
@@ -282,16 +277,6 @@ export function CommandPalette({
       keywords: ["actualizar", "refrescar", "recargar", "refresh"],
       run: onRefresh,
     });
-    for (const range of RANGES) {
-      list.push({
-        id: `range-${range.key}`,
-        label: `Rango temporal: ${range.key}`,
-        hint: range.range,
-        icon: <TrendingUp />,
-        keywords: ["rango", "periodo", "tiempo", "range", range.key.toLowerCase()],
-        run: () => onSelectRange(range.key),
-      });
-    }
     if (onOpenLab) {
       list.push({
         id: "lab",
@@ -319,7 +304,6 @@ export function CommandPalette({
     onTrade,
     onAddSymbol,
     onRemoveSymbol,
-    onSelectRange,
     onRefresh,
     onOpenLab,
   ]);

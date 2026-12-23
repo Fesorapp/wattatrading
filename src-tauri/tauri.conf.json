@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "WATATRADING",
-  "version": "0.3.7",
+  "version": "0.3.8",
   "identifier": "com.wattatrading.desktop",
   "build": {
     "frontendDist": "../dist",
@@ -31,7 +31,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost data:; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'"
+      "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost data: https://api.cryptoheatmap.app; img-src 'self' data: https://s2.coinmarketcap.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; script-src 'self' 'wasm-unsafe-eval'"
     }
   },
   "bundle": {
