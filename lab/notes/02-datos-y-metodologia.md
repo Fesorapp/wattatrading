@@ -1,6 +1,6 @@
 # 02 · Datos y metodología
 
-Nota Maestra del Auditor y del Agente de Datos. Fija cómo se construye el dato, cómo se parte, cómo se cuentan los costes y qué métricas se publican. Los umbrales cripto v1 viven en `rulesets/lab-rules-v1.json`; los añadidos de cortos y forex viven en `rulesets/lab-rules-v2.json`.
+Nota Maestra del Auditor y del Agente de Datos. Fija cómo se construye el dato, cómo se parte, cómo se cuentan los costes y qué métricas se publican. Los umbrales cripto v1 viven en `rulesets/lab-rules-v1.json`; los añadidos de cortos y forex viven en `rulesets/lab-rules-v2.json`; la cuenta realista de 100 $, el margen forex y la corrección USDJPY viven en `rulesets/lab-rules-v3.json`.
 
 ## Dato OHLCV canónico
 
@@ -68,8 +68,16 @@ Coste típico ida y vuelta: 16–25 bps, visible en la ficha de cada operación.
 - **Stop en precio**: el stop de seguridad en modo `price` se ancla a la entrada (`entrada ± valor` según lado); en USDJPY 15 pips = 0,15. El tamaño por riesgo usa esa distancia y el stop se evalúa con el alto/bajo de cada vela en sentido pesimista.
 - **Costes en pips**: el spread y el deslizamiento en pips se aplican como distancia absoluta de precio en cada pata; para el B&H neto se convierten a bps con la apertura de la primera vela del tramo.
 - **Tope de velas**: v2 admite hasta 500.000 velas por dataset para cubrir ~5 años de 5M (~350.000 velas).
-- **Sin apalancamiento**: el tamaño de una operación no puede superar el capital disponible (`capital / precio`). En USDJPY con stop de 15 pips y riesgo 0,5 %, ese tope limita el corto a ~100 unidades (riesgo efectivo ~0,15 %) y marca `sizedDown` en todas las operaciones; el R y la expectancy de la estrategia no se ven afectados.
+- **Sin apalancamiento (v2, histórico)**: el tamaño de una operación no puede superar el capital disponible (`capital / precio`). En USDJPY con stop de 15 pips y riesgo 0,5 %, ese tope limita el corto a ~100 unidades (riesgo efectivo ~0,15 %) y marca `sizedDown` en todas las operaciones; el R y la expectancy de la estrategia no se ven afectados.
 - **Uso personal**: el CSV de Candl Replay se guarda solo en este equipo y no se redistribuye.
+
+## Añadidos v3 (`lab-rules-v3`, motor `0.3.0`): cuenta realista de 100 $ y corrección USDJPY
+
+- **Capital inicial**: 100 $ por defecto y editable (10–1.000.000 $) en todas las plantillas; se guarda en el experimento.
+- **Forex con margen**: solo en plantillas forex con contrato (USDJPY: 100.000 USD por lote). Apalancamiento editable 1–500 (base 1:100), lote mínimo y paso 0,01, lote máximo 1,0 y margen máximo del 30 % del margen libre por operación. Si el riesgo no llega al lote mínimo o el margen no cabe, la entrada se salta; el lote se redondea a la baja. `sizedDown` solo marca el recorte por lote máximo (forex) o capital (spot), no el redondeo.
+- **P&L en USD**: USDJPY cotiza en yenes; el P&L realizado y abierto se divide por el precio actual para expresarlo en dólares. Riesgo, comisiones y costes se convierten igual. El motor 0.2.0 no lo hacía: PF, R y expectancy eran válidos, pero neto % e importes USD no.
+- **Spot cripto**: sin margen ni apalancamiento; la cantidad sigue limitada al capital.
+- **Perfil micro operable (decisión de Teachme, 2026-12-24)**: con 100 $, riesgo 1,5 %, apalancamiento 1:100, lote 0,01–1,0 y margen máximo 30 %. Con riesgo 0,5 % el lote mínimo de 0,01 no se alcanza y no habría operaciones.
 
 ## Métricas y fórmulas clave
 
@@ -84,7 +92,7 @@ Coste típico ida y vuelta: 16–25 bps, visible en la ficha de cada operación.
 - **Exposición** = `exposurePct`: porcentaje de velas con posición abierta.
 - **Buy & Hold neto** = compra en la apertura de la primera vela del tramo y venta en el cierre de la última, **con los mismos costes**; se publica bruto y neto (`buyHoldGrossPct`, `buyHoldNetPct`).
 - **Sharpe**: informativo (`OOS > 0,5` solo como dato), nunca requisito.
-- **`tradesSizedDown`**: número de trades cuyo tamaño recortó la capa de riesgo/seguridad. Si > 20 % de los trades → «no evaluable a tamaño real»; el aviso se refleja en `metrics.warnings` y en `flags` (`sizedDown`).
+- **`tradesSizedDown`**: número de trades cuyo tamaño recortó la capa de riesgo/seguridad. Si > 20 % de los trades → «no evaluable a tamaño real»; el aviso se refleja en `metrics.warnings` y en `flags` (`sizedDown`). En v3 el redondeo a la baja al lote mínimo no cuenta como `sizedDown`; solo el tope de lote (forex) o de capital (spot).
 - **Flags**: `sizedDown`, `pf_infinite`, `insufficient_sample`, `short_sample`, `position_open_at_end`.
 - **`exitReason`**: `stop | safety_stop | target | trail | signal | end`; `safety_stop` cuenta como pérdida real.
 

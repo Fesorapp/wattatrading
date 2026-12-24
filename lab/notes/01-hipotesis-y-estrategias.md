@@ -11,6 +11,7 @@ Nota Maestra del Estratega. Una hipótesis registrada aquí es **texto inmutable
 - Una estrategia no se considera «rentable» en N1: con < 10 operaciones cerradas se etiqueta «muestra insuficiente».
 - Mercado v1: spot long/flat; sin cortos, funding, margen ni apalancamiento.
 - **v2 (`lab-rules-v2`)**: permite cortos y forex (USDJPY 5M de Candl Replay) con perfiles de ejecución editables por plantilla; los costes siguen siendo obligatorios y no nulos. Las estrategias cripto de v1 conservan su perfil 5/1/2 bps y solo largo.
+- **v3 (`lab-rules-v3`, motor `0.3.0`)**: simulación con cuentas realistas de 100 $ editables; en forex añade margen y apalancamiento (1:100 base), lote mínimo/paso 0,01, lote máximo 1,0 y margen máximo del 30 %; corrige la conversión de P&L de USDJPY (yenes → dólares). El spot cripto sigue sin apalancamiento.
 
 ## Índice de estrategias
 
@@ -72,7 +73,9 @@ Nota Maestra del Estratega. Una hipótesis registrada aquí es **texto inmutable
 - **Mecanismo**: en los días 5, 10, 15, 20, 25, 30 o último del mes abundan los flujos corporativos de exportadores y fondos de pensiones japoneses antes del fixing; tras el fixing, el flujo se agota y el precio tiende a corregir. No se filtra por festivos japoneses y un Gotobi en fin de semana se salta, nunca se traslada.
 - **Mercado / horizonte**: forex USDJPY, velas de 5M UTC (Candl Replay), 2022-01-01 → 2026-11-12; horizonte de ~1 h 5 min por operación.
 - **Reglas**: fecha de Tokio laborable con día 5, 10, 15, 20, 25, 30 o último del mes; señal al cierre de la vela 00:50 UTC; entrada en la apertura de 00:55 UTC; stop de seguridad a 15 pips (0,15 en USDJPY) anclado a la entrada; salida al cierre de la vela 01:55 UTC con llenado en la apertura de 02:00 UTC; máximo una operación por fecha; solo corto.
-- **Ejecución**: riesgo 0,5 %, capital 10.000, caída máxima 20 %, spread 1 pip por lado (2 pips ida y vuelta), comisión 0, deslizamiento 0; todos editables en Ejecución. Sin apalancamiento (regla v2): el tope de capital limita el corto a ~86–100 unidades y lo marca `sizedDown`; el riesgo efectivo ronda 0,1–0,15 % y el R/expectancy por operación no cambian.
+- **Ejecución original (v2, histórica; superada por v3)**: riesgo 0,5 %, capital 10.000, caída máxima 20 %, spread 1 pip por lado (2 pips ida y vuelta), comisión 0, deslizamiento 0; todos editables en Ejecución. Sin apalancamiento (regla v2): el tope de capital limita el corto a ~86–100 unidades y lo marca `sizedDown`; el riesgo efectivo ronda 0,1–0,15 % y el R/expectancy por operación no cambian.
+- **Ejecución efectiva v3 (`lab-rules-v3`, motor `0.3.0`, 2026-12-24)**: perfil micro operable: capital 100 $, riesgo 1,5 %, apalancamiento 1:100, lote mínimo y paso 0,01, lote máximo 1,0, margen máximo 30 % del margen libre, caída máxima 20 %, spread 1 pip por lado (2 pips ida y vuelta), comisión 0, deslizamiento 0; todo editable en Ejecución.
+- **Corrección de motor y OOS (2026-12-24)**: el motor 0.2.0 contaba el P&L de USDJPY en yenes como dólares; PF, R y expectancy no cambian, pero el neto % y los importes USD de los experimentos 0.2.0 no son válidos. El OOS de H-004 y H-005 ya se observó con 0.2.0 (dato conocido y declarado); se repite con motor 0.3.0 para tener cifras realistas y el OOS nuevo se revela una sola vez.
 - **Parámetros (0)**: sin parámetros ajustables; las reglas de calendario y horario son fijas.
 - **Predicción falsable**: con la ejecución base y datos 5M (no ticks), el tramo OOS (último 30 %) debe dar PF ≥ 1,20, neto > 0 y expectancy R > 0 tras costes; el control H-005 debe rendir peor. Si el OOS da PF < 1,20 o neto ≤ 0, la hipótesis queda falsada.
 - **Referencia externa**: EA ForexLab, `open-source-forex-ea`, experimento `tokyo-fix-usdjpy-h1-darwinex-2022-2026` (resultado publicado: 264 operaciones, PF 1,77, neto $401,28, MaxDD 7,44 % en ticks reales; no es OOS ni fue replicado por el autor). Implementación propia en wrun-ts.
@@ -87,7 +90,8 @@ Nota Maestra del Estratega. Una hipótesis registrada aquí es **texto inmutable
 - **Mecanismo**: control negativo con idéntico horario, stop, costes y ejecución que H-004. Aísla el efecto calendario de cualquier sesgo direccional general del USDJPY en la ventana de Tokio.
 - **Mercado / horizonte**: forex USDJPY, velas de 5M UTC (Candl Replay), 2022-01-01 → 2026-11-12; horizonte de ~1 h 5 min por operación.
 - **Reglas**: fecha de Tokio laborable que **no** es Gotobi (distinto de 5, 10, 15, 20, 25, 30 y del último día del mes); misma señal, entrada, salida, stop de 15 pips y una operación por fecha; solo corto.
-- **Ejecución**: idéntica a H-004 (riesgo 0,5 %, spread 2 pips ida y vuelta, sin comisión ni deslizamiento; editable en Ejecución).
+- **Ejecución original (v2, histórica; superada por v3)**: idéntica a H-004 (riesgo 0,5 %, spread 2 pips ida y vuelta, sin comisión ni deslizamiento; editable en Ejecución).
+- **Ejecución efectiva v3**: idéntica a H-004 (capital 100 $, riesgo 1,5 %, apalancamiento 1:100, lote 0,01–1,0, margen máx. 30 %, spread 2 pips ida y vuelta).
 - **Parámetros (0)**.
 - **Predicción falsable**: su PF OOS debe ser al menos 0,20 inferior al de H-004 y su expectancy R ≤ 0 (o claramente menor). Si el control iguala o supera a Gotobi, el calendario no aporta ventaja y H-004 queda en duda aunque su PF sea alto.
 - **`registeredAt`**: 2026-12-24.
@@ -115,3 +119,4 @@ tokyo-fix-control (raíz)
 3. Auditoría N1 → N2 de la primera candidata que cumpla los umbrales de `rulesets/lab-rules-v1.json`.
 4. Sincronizar USDJPY 5M (Candl Replay, 2022-01-01 → 2026-11-12), ejecutar IS de H-004 y H-005 con el perfil `lab-rules-v2` y revelar el OOS una sola vez por experimento.
 5. Comparar Gotobi contra control (PF, expectancy R y neto OOS) antes de cualquier auditoría N1 → N2.
+6. Re-ejecutar H-004 y H-005 con motor 0.3.0 y perfil `lab-rules-v3` (capital 100 $) tras la corrección USDJPY; el OOS anterior (motor 0.2.0) queda declarado como ya observado.

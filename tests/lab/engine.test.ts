@@ -208,7 +208,7 @@ test("golden: entrada en la apertura siguiente con costes, salida por señal y h
   const run = await runLab(input, (pct) => progress.push(pct));
 
   assert.equal(run.schemaVersion, 1);
-  assert.equal(run.engineVersion, "0.2.0");
+  assert.equal(run.engineVersion, "0.3.0");
   assert.match(run.inputHash, /^[0-9a-f]{64}$/);
 
   // Progreso: i = 0 (0 % 256 == 0) y última vela.
@@ -1036,6 +1036,128 @@ function onBar(): void {
   assert.ok(shortOnly.events.some((event) => event.kind === "blocked" && event.reason === "long"));
 });
 
+/* ---------------------- 11-ter. v3: cuenta forex realista ---------------------- */
+
+const USDJPY_FOREX = {
+  quoteCurrency: "JPY",
+  contractSize: 100_000,
+  minLot: 0.01,
+  lotStep: 0.01,
+  maxLot: 1.0,
+  maxMarginPercent: 30,
+} as const;
+
+const USDJPY_EXECUTION: Partial<LabExecution> = {
+  initialCapital: 100,
+  commissionBps: 0,
+  halfSpreadBps: 0,
+  slippageBps: 0,
+  pipSize: 0.01,
+  halfSpreadPips: 1,
+  slippagePips: 0,
+  safetyStop: { mode: "price", value: 0.15 },
+  allowedSide: "short",
+  sizing: { type: "risk", riskPct: 1.5 },
+  leverage: 100,
+  forex: USDJPY_FOREX,
+};
+
+function usdjpyBars(): LabBars {
+  return barsFrom([
+    { o: 150, h: 150.02, l: 149.98, c: 150 },
+    { o: 150, h: 150.02, l: 149.98, c: 150 },
+    { o: 150, h: 150.05, l: 149.9, c: 149.95 },
+    { o: 149.95, h: 150.1, l: 149.78, c: 149.8 },
+    { o: 149.8, h: 149.9, l: 149.7, c: 149.75 },
+    { o: 149.75, h: 149.8, l: 149.7, c: 149.78 },
+  ]);
+}
+
+test("v3: USDJPY opera 0,01 lotes con 100 $ y convierte el P&L a dólares", SLOW, async () => {
+  const run = await runLab(
+    makeInput(SHORT_PRICE_SOURCE, usdjpyBars(), {
+      params: { entrada: 1, salida: 3 },
+      execution: USDJPY_EXECUTION,
+    }),
+  );
+
+  assert.equal(run.trades.length, 1);
+  const trade = run.trades[0];
+  assert.equal(run.metrics.initialCapital, 100);
+  assert.equal(trade.side, "short");
+  approx(trade.entryPrice, 149.99, 1e-9, "venta en corto con 1 pip de medio spread");
+  approx(trade.exitPrice, 149.81, 1e-9, "recompra con 1 pip de medio spread");
+  assert.equal(trade.qty, 1_000, "0,01 lotes de 100.000 USD");
+  assert.equal(trade.sizedDown, false, "el redondeo a la baja no marca sizedDown");
+
+  const risk = (1_000 * 0.15) / 149.99;
+  const pnl = (1_000 * (149.99 - 149.81)) / 149.81;
+  approx(trade.riskAmount, risk, 1e-9, "riesgo en dólares al precio de entrada");
+  approx(trade.pnl, pnl, 1e-9, "P&L en yenes convertido a dólares al precio de salida");
+  approx(trade.pnlR, pnl / risk, 1e-9, "R sobre el riesgo en dólares");
+  approx(run.metrics.netPnl, pnl, 1e-9, "neto del experimento en dólares");
+  approx(run.equity[run.equity.length - 1], 100 + pnl, 1e-9, "capital final");
+});
+
+test("v3: salta la entrada si no llega al lote mínimo o el margen no cabe", SLOW, async () => {
+  const lowRisk = await runLab(
+    makeInput(SHORT_PRICE_SOURCE, usdjpyBars(), {
+      params: { entrada: 1, salida: 3 },
+      execution: { ...USDJPY_EXECUTION, sizing: { type: "risk", riskPct: 0.5 } },
+    }),
+  );
+  assert.equal(lowRisk.trades.length, 0, "riesgo 0,5 % con 100 $ no alcanza 0,01 lotes");
+  assert.ok(lowRisk.events.some((event) => event.kind === "signal"), "la señal sí existe");
+  assert.ok(!lowRisk.events.some((event) => event.kind === "entry"), "no se abre posición");
+
+  const noMargin = await runLab(
+    makeInput(SHORT_PRICE_SOURCE, usdjpyBars(), {
+      params: { entrada: 1, salida: 3 },
+      execution: { ...USDJPY_EXECUTION, leverage: 10 },
+    }),
+  );
+  assert.equal(noMargin.trades.length, 0, "margen de 0,01 lotes a 1:10 = 100 $ > 30 % de 100 $");
+  assert.ok(!noMargin.events.some((event) => event.kind === "entry"));
+});
+
+test("v3: el tope de lote máximo recorta el tamaño y marca sizedDown", SLOW, async () => {
+  const run = await runLab(
+    makeInput(SHORT_PRICE_SOURCE, usdjpyBars(), {
+      params: { entrada: 1, salida: 3 },
+      execution: {
+        ...USDJPY_EXECUTION,
+        initialCapital: 100_000,
+        sizing: { type: "risk", riskPct: 2 },
+      },
+    }),
+  );
+  assert.equal(run.trades.length, 1);
+  const trade = run.trades[0];
+  assert.equal(trade.qty, 100_000, "1,0 lote máximo");
+  assert.equal(trade.sizedDown, true, "el tope de lote reduce el 2 % objetivo");
+  approx(trade.riskAmount, (100_000 * 0.15) / 149.99, 1e-9, "riesgo real de 1,0 lote");
+});
+
+test("v3: valida apalancamiento solo en forex", async () => {
+  const bars = flatBars(5);
+  await assert.rejects(
+    runLab(makeInput(GOLDEN_SOURCE, bars, { execution: { leverage: 100 } })),
+    /solo se admite en plantillas forex/,
+  );
+  await assert.rejects(
+    runLab(makeInput(SHORT_PRICE_SOURCE, bars, { execution: { ...USDJPY_EXECUTION, leverage: 0 } })),
+    /apalancamiento/,
+  );
+  await assert.rejects(
+    runLab(
+      makeInput(SHORT_PRICE_SOURCE, bars, {
+        execution: { ...USDJPY_EXECUTION, forex: { ...USDJPY_FOREX, minLot: 0 } },
+      }),
+    ),
+    /lote mínimo/,
+  );
+});
+
 /* ---------------------- 12. Constantes y worker ---------------------- */
 
 test("constantes públicas del laboratorio", () => {
@@ -1043,7 +1165,11 @@ test("constantes públicas del laboratorio", () => {
     defaultRiskPct: 1,
     maxRiskPct: 2,
     defaultRuinPct: 20,
-    defaultCapital: 10_000,
+    defaultCapital: 100,
+    minCapital: 10,
+    maxCapital: 1_000_000,
+    defaultLeverage: 100,
+    maxLeverage: 500,
   });
   assert.deepEqual(LAB_COSTS, { commissionBps: 5, halfSpreadBps: 1, slippageBps: 2 });
 });

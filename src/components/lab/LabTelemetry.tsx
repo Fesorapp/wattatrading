@@ -27,6 +27,8 @@ import {
   formatLabR,
   formatLabSignedMoney,
   formatLabSignedPercent,
+  formatLeverage,
+  formatLotSize,
   formatStopRule,
   metricsAtCursor,
   type LabEventTone,
@@ -307,12 +309,13 @@ export function LabTelemetry({
   oosError,
   onRevealOos,
 }: LabTelemetryProps) {
-  const state = metricsAtCursor(run, bars, cursor);
+  const state = metricsAtCursor(run, bars, cursor, { execution: template.execution });
   const equityPoints = equityPointsUpTo(run, cursor);
   const initialCapital = run.metrics.initialCapital;
   const oosBars = Math.max(0, bars.t.length - isBars);
   const metrics = run.metrics;
   const openTrade = state.openTrade;
+  const forex = template.execution.forex;
 
   return (
     <div className="flex flex-col gap-2.5">
@@ -331,6 +334,7 @@ export function LabTelemetry({
           label="Capital simulado (equity)"
           value={formatLabMoney(state.equity)}
           tone={signedTone(state.equity - initialCapital)}
+          hint={`Inicial: ${formatLabMoney(initialCapital)}`}
         />
         <MetricRow
           label="Riesgo por operación"
@@ -338,6 +342,14 @@ export function LabTelemetry({
           tone="text-fg/90"
           hint="Ajustable en Ejecución · presupuesto de riesgo"
         />
+        {forex ? (
+          <MetricRow
+            label="Apalancamiento"
+            value={formatLeverage(template.execution.leverage)}
+            tone="text-fg/90"
+            hint={`Lote mínimo ${formatLabNumber(forex.minLot, forex.lotStep < 0.01 ? 3 : 2)} · margen máx. ${formatLabCompact(forex.maxMarginPercent)} %`}
+          />
+        ) : null}
         <MetricRow
           label="Caída actual"
           value={formatLabPercent(state.drawdownPct)}
@@ -366,7 +378,7 @@ export function LabTelemetry({
               <span className="font-medium text-fg/85">
                 {openTrade.side === "short" ? "Corto" : "Largo"}
               </span>{" "}
-              · {formatLabQty(openTrade.qty)} u. · entrada{" "}
+              · {forex ? formatLotSize(openTrade.qty, forex) : `${formatLabQty(openTrade.qty)} u.`} · entrada{" "}
               <span className="text-fg/85">{formatLabPrice(openTrade.entryPrice)}</span> · stop{" "}
               <span className="text-fg/85">{formatLabPrice(openTrade.stopPrice)}</span>
             </div>

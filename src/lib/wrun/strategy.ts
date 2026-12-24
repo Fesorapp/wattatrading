@@ -46,6 +46,16 @@ export interface WrunTrade {
   sizedDown?: boolean;
 }
 
+/** Contrato forex con margen (solo USDJPY por ahora). */
+export interface BrokerForexSpec {
+  quoteCurrency: "JPY";
+  contractSize: number;
+  minLot: number;
+  lotStep: number;
+  maxLot: number;
+  maxMarginPercent: number;
+}
+
 /** Protección opcional del Laboratorio (retrocompatible: sin ella todo sigue igual). */
 export interface BrokerProtection {
   riskPct?: number;
@@ -57,6 +67,10 @@ export interface BrokerProtection {
   pipSize?: number;
   halfSpreadPips?: number;
   slippagePips?: number;
+  /** Apalancamiento de la cuenta forex (100 = 1:100). */
+  leverage?: number;
+  /** Si existe, el broker opera con margen y P&L convertido a la moneda de la cuenta. */
+  forex?: BrokerForexSpec;
 }
 
 export interface WrunFill {
@@ -210,11 +224,13 @@ export class StrategyBroker {
   private maxDrawdownPercent = 0;
   private pendingHaltClose = false;
   private readonly protection: BrokerProtection | null;
+  private readonly forex: BrokerForexSpec | null;
 
   constructor(config: WrunStrategyDef, bars: ChartBar[], protection?: BrokerProtection) {
     this.config = config;
     this.bars = bars;
     this.protection = protection ?? null;
+    this.forex = protection?.forex ?? null;
     this.cash = config.initialCapital;
     this.lastEquity = config.initialCapital;
     this.peakEquity = config.initialCapital;
@@ -288,7 +304,10 @@ export class StrategyBroker {
       entryOrderId: pos.entryOrderId,
       safetyStop: pos.safetyStop,
       riskAmount: Number.isFinite(pos.safetyStop)
-        ? Math.abs(pos.qty) * Math.abs(pos.avgPrice - pos.safetyStop)
+        ? this.toAccount(
+            Math.abs(pos.qty) * Math.abs(pos.avgPrice - pos.safetyStop),
+            pos.avgPrice,
+          )
         : NaN,
       entryFee: pos.entryFee,
       sizedDown: pos.sizedDown,
@@ -338,7 +357,7 @@ export class StrategyBroker {
   position(field: number): number {
     const price = this.currentBar ? this.currentBar.close : NaN;
     const qty = this.pos ? this.pos.qty : 0;
-    const equity = this.cash + (this.pos ? qty * price : 0);
+    const equity = this.markEquity(price);
     switch (field) {
       case 0:
         return qty;
@@ -459,9 +478,9 @@ export class StrategyBroker {
   }
 
   afterBar(bar: ChartBar): void {
-    const price = Number.isFinite(bar.close) ? bar.close : this.lastEquity;
+    const price = Number.isFinite(bar.close) ? bar.close : NaN;
     if (this.pos) this.barsInMarket += 1;
-    const equity = this.cash + (this.pos ? this.pos.qty * price : 0);
+    const equity = this.markEquity(price);
     const safeEquity = Number.isFinite(equity) ? equity : this.lastEquity;
     this.lastEquity = safeEquity;
     this.equity.push(safeEquity);
@@ -563,16 +582,19 @@ export class StrategyBroker {
     const sized = this.sizeQty(qtyMode, price, safety.stop);
     const units = sized.units;
     if (!Number.isFinite(units) || units <= 0) return;
-    const notional = units * price;
+    const notional = this.forex ? this.toAccount(units * price, price) : units * price;
     const fee = (notional * this.config.commissionPercent) / 100;
-    if (side === 1) {
+    if (this.forex) {
+      // Margen: el nocional no sale de la caja; solo se paga la comisión.
+      this.cash -= fee;
+    } else if (side === 1) {
       this.cash -= notional + fee;
     } else {
       this.cash += notional - fee;
     }
     this.feesPaid += fee;
-    this.slippageCost += units * costs.slippagePerUnit;
-    this.spreadCost += units * costs.spreadPerUnit;
+    this.slippageCost += this.toAccount(units * costs.slippagePerUnit, price);
+    this.spreadCost += this.toAccount(units * costs.spreadPerUnit, price);
     this.pos = {
       qty: side === 1 ? units : -units,
       avgPrice: price,
@@ -628,6 +650,7 @@ export class StrategyBroker {
   }
 
   private sizeQty(qtyMode: number, price: number, safetyStop: number): { units: number; sizedDown: boolean } {
+    if (this.forex) return this.sizeForexQty(price, safetyStop);
     const equity = this.equityNow();
     let requested: number;
     if (Number.isFinite(qtyMode)) {
@@ -664,9 +687,75 @@ export class StrategyBroker {
     return { units, sizedDown: capitalUnits < 0.8 * riskUnits };
   }
 
+  /**
+   * Tamaño forex por riesgo como el EA: lote = riesgo / pérdida por lote al
+   * stop, redondeado hacia abajo al paso de lote. Si queda por debajo del lote
+   * mínimo o el margen necesario supera el tope, la entrada se salta.
+   */
+  private sizeForexQty(price: number, safetyStop: number): { units: number; sizedDown: boolean } {
+    const spec = this.forex;
+    const riskPct = this.protection?.riskPct;
+    const leverage = this.protection?.leverage;
+    if (
+      !spec ||
+      typeof riskPct !== "number" ||
+      !Number.isFinite(riskPct) ||
+      riskPct <= 0 ||
+      typeof leverage !== "number" ||
+      !Number.isFinite(leverage) ||
+      leverage < 1 ||
+      !Number.isFinite(safetyStop) ||
+      !(Math.abs(price - safetyStop) > 0)
+    ) {
+      return { units: 0, sizedDown: false };
+    }
+    const equity = this.equityNow();
+    if (!(equity > 0)) return { units: 0, sizedDown: false };
+    const riskObjective = (equity * riskPct) / 100;
+    const lossPerLot = this.toAccount(
+      spec.contractSize * Math.abs(price - safetyStop),
+      price,
+    );
+    if (!(lossPerLot > 0)) return { units: 0, sizedDown: false };
+    const rawLots = riskObjective / lossPerLot;
+    const cappedLots = Math.min(rawLots, spec.maxLot);
+    const step = spec.lotStep;
+    const lots =
+      Math.round(Math.floor(cappedLots / step + 1e-7) * step * 1e8) / 1e8;
+    if (lots < spec.minLot - 1e-9) return { units: 0, sizedDown: false };
+    const units = lots * spec.contractSize;
+    // El nocional en USD de un par con base USD (USDJPY) es `units`.
+    const marginNeeded = units / leverage;
+    if (
+      spec.maxMarginPercent > 0 &&
+      marginNeeded > equity * (spec.maxMarginPercent / 100) + 1e-9
+    ) {
+      return { units: 0, sizedDown: false };
+    }
+    return {
+      units,
+      sizedDown: rawLots > spec.maxLot + 1e-9 && lots < 0.8 * rawLots,
+    };
+  }
+
   private equityNow(): number {
     const price = this.currentBar ? this.currentBar.close : this.lastEquity;
-    return this.cash + (this.pos ? this.pos.qty * price : 0);
+    return this.markEquity(price);
+  }
+
+  /** Capital en la moneda de la cuenta: caja + valor de mercado (spot) o P&L abierto (forex). */
+  private markEquity(price: number): number {
+    if (!this.pos) return this.cash;
+    if (!Number.isFinite(price)) return NaN;
+    return this.cash + (this.forex ? this.unrealized(price) : this.pos.qty * price);
+  }
+
+  /** Convierte un importe en moneda cotizada a la moneda de la cuenta (USD). */
+  private toAccount(amountQuote: number, price: number): number {
+    if (!this.forex) return amountQuote;
+    if (!Number.isFinite(price) || !(price > 0)) return NaN;
+    // JPY por USD: 1 JPY = 1 / price USD.
+    return amountQuote / price;
   }
 
   /**
@@ -718,7 +807,8 @@ export class StrategyBroker {
 
   private unrealized(price: number): number {
     if (!this.pos || !Number.isFinite(price)) return 0;
-    return (price - this.pos.avgPrice) * this.pos.qty;
+    const grossQuote = (price - this.pos.avgPrice) * this.pos.qty;
+    return this.forex ? this.toAccount(grossQuote, price) : grossQuote;
   }
 
   private executeClose(
@@ -746,21 +836,25 @@ export class StrategyBroker {
     const long = pos.qty > 0;
     const costs = this.applyMarketCosts(rawPrice, !long, !slippage);
     const price = costs.price;
-    const notional = units * price;
+    const notional = this.forex ? this.toAccount(units * price, price) : units * price;
     const fee = (notional * this.config.commissionPercent) / 100;
-    if (long) {
+    const share = units / Math.abs(pos.qty);
+    const entryFeePart = pos.entryFee * share;
+    const grossQuote = (price - pos.avgPrice) * (long ? units : -units);
+    const gross = this.forex ? this.toAccount(grossQuote, price) : grossQuote;
+    if (this.forex) {
+      // Se libera el margen y se liquida el P&L convertido a USD.
+      this.cash += gross - fee;
+    } else if (long) {
       this.cash += notional - fee;
     } else {
       this.cash -= notional + fee;
     }
     this.feesPaid += fee;
-    this.slippageCost += units * costs.slippagePerUnit;
-    this.spreadCost += units * costs.spreadPerUnit;
-    const share = units / Math.abs(pos.qty);
-    const entryFeePart = pos.entryFee * share;
-    const gross = (price - pos.avgPrice) * (long ? units : -units);
+    this.slippageCost += this.toAccount(units * costs.slippagePerUnit, price);
+    this.spreadCost += this.toAccount(units * costs.spreadPerUnit, price);
     const pnl = gross - entryFeePart - fee;
-    const basis = pos.avgPrice * units;
+    const basis = this.forex ? this.toAccount(units * pos.avgPrice, price) : pos.avgPrice * units;
     const trade: WrunTrade = {
       index: pos.entryIndex,
       exitIndex: this.currentIndex,
@@ -778,7 +872,8 @@ export class StrategyBroker {
     if (this.protection) {
       if (Number.isFinite(pos.safetyStop)) {
         trade.stopPrice = pos.safetyStop;
-        trade.riskAmount = units * Math.abs(pos.avgPrice - pos.safetyStop);
+        const riskQuote = units * Math.abs(pos.avgPrice - pos.safetyStop);
+        trade.riskAmount = this.forex ? this.toAccount(riskQuote, pos.avgPrice) : riskQuote;
         trade.pnlR = trade.riskAmount > 0 ? pnl / trade.riskAmount : 0;
       }
       trade.sizedDown = pos.sizedDown;

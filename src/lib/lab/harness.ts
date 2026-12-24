@@ -20,7 +20,9 @@ export const LAB_CUSTOM_MAX_DRAWDOWN_PERCENT = 20;
 
 /** Campos de ejecución que la UI y el MCP pueden ajustar sobre la plantilla. */
 export interface LabExecutionOverrides {
+  initialCapital?: number;
   riskPct?: number;
+  leverage?: number;
   safetyStop?: { mode: LabSafetyStopMode; value: number };
   allowedSide?: LabAllowedSide;
   commissionBps?: number;
@@ -71,10 +73,20 @@ export function makeExecution(
           slippagePips: base.slippagePips ?? 0,
         }
       : {}),
+    ...(base.forex !== undefined
+      ? {
+          leverage: base.leverage ?? LAB_LIMITS.defaultLeverage,
+          forex: { ...base.forex },
+        }
+      : {}),
   };
   if (!overrides) return merged;
+  if (overrides.initialCapital !== undefined) merged.initialCapital = overrides.initialCapital;
   if (overrides.riskPct !== undefined) {
     merged.sizing = { type: "risk", riskPct: overrides.riskPct };
+  }
+  if (overrides.leverage !== undefined && merged.forex !== undefined) {
+    merged.leverage = overrides.leverage;
   }
   if (overrides.safetyStop !== undefined) {
     merged.safetyStop = { ...overrides.safetyStop };
@@ -103,7 +115,9 @@ export function resolveExecutionOverrides(
   }
   const input = raw as Record<string, unknown>;
   const allowedKeys = new Set([
+    "initialCapital",
     "riskPct",
+    "leverage",
     "safetyStop",
     "allowedSide",
     "commissionBps",
@@ -119,6 +133,27 @@ export function resolveExecutionOverrides(
   }
   const usesPips = template.execution.pipSize !== undefined;
   const out: LabExecutionOverrides = {};
+  if (input.initialCapital !== undefined) {
+    const capital = finiteNumber(input.initialCapital, "El capital inicial");
+    if (capital < LAB_LIMITS.minCapital || capital > LAB_LIMITS.maxCapital) {
+      throw new Error(
+        `El capital inicial debe estar entre ${LAB_LIMITS.minCapital} y ${LAB_LIMITS.maxCapital} $.`,
+      );
+    }
+    out.initialCapital = capital;
+  }
+  if (input.leverage !== undefined) {
+    if (template.execution.forex === undefined) {
+      throw new Error("El apalancamiento solo se puede editar en plantillas forex.");
+    }
+    const leverage = finiteNumber(input.leverage, "El apalancamiento");
+    if (!Number.isInteger(leverage) || leverage < 1 || leverage > LAB_LIMITS.maxLeverage) {
+      throw new Error(
+        `El apalancamiento debe ser un entero entre 1 y ${LAB_LIMITS.maxLeverage} (p. ej. 100 = 1:100).`,
+      );
+    }
+    out.leverage = leverage;
+  }
   if (input.riskPct !== undefined) {
     const risk = finiteNumber(input.riskPct, "El riesgo por operación");
     if (!(risk > 0) || risk > LAB_LIMITS.maxRiskPct) {
@@ -398,6 +433,12 @@ export function templateForRecord(record: LabExperimentRecord): LabTemplate {
           pipSize: record.execution.pipSize,
           halfSpreadPips: record.execution.halfSpreadPips ?? 0,
           slippagePips: record.execution.slippagePips ?? 0,
+        }
+      : {}),
+    ...(record.execution.forex !== undefined
+      ? {
+          leverage: record.execution.leverage ?? LAB_LIMITS.defaultLeverage,
+          forex: { ...record.execution.forex },
         }
       : {}),
   };

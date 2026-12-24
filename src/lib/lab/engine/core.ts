@@ -34,7 +34,11 @@ export const LAB_LIMITS = {
   defaultRiskPct: 1,
   maxRiskPct: 2,
   defaultRuinPct: 20,
-  defaultCapital: 10000,
+  defaultCapital: 100,
+  minCapital: 10,
+  maxCapital: 1_000_000,
+  defaultLeverage: 100,
+  maxLeverage: 500,
 };
 
 export const LAB_COSTS = {
@@ -43,7 +47,7 @@ export const LAB_COSTS = {
   slippageBps: 2,
 };
 
-export const LAB_ENGINE_VERSION = "0.2.0";
+export const LAB_ENGINE_VERSION = "0.3.0";
 
 const EPS = 1e-9;
 const ATR_PERIOD = 14;
@@ -142,6 +146,40 @@ function validateInput(input: LabRunInput, tradeFromBar: number): void {
   }
   if (!(ex.commissionBps + ex.halfSpreadBps + ex.slippageBps + pipCostPips > 0)) {
     fail("Los costes deben ser mayores que cero: el Laboratorio no simula ejecución sin fricción.");
+  }
+  if (ex.forex !== undefined) {
+    const fx = ex.forex;
+    if (fx.quoteCurrency !== "JPY") {
+      fail('Cotización forex no soportada: por ahora solo se admite "JPY" (USDJPY).');
+    }
+    if (!Number.isFinite(fx.contractSize) || !(fx.contractSize > 0)) {
+      fail("El tamaño del contrato forex debe ser mayor que cero.");
+    }
+    if (!Number.isFinite(fx.minLot) || !(fx.minLot > 0)) {
+      fail("El lote mínimo debe ser mayor que cero.");
+    }
+    if (!Number.isFinite(fx.lotStep) || !(fx.lotStep > 0)) {
+      fail("El paso de lote debe ser mayor que cero.");
+    }
+    if (!Number.isFinite(fx.maxLot) || fx.maxLot < fx.minLot) {
+      fail("El lote máximo debe ser mayor o igual que el lote mínimo.");
+    }
+    if (
+      !Number.isFinite(fx.maxMarginPercent) ||
+      fx.maxMarginPercent < 0 ||
+      fx.maxMarginPercent > 100
+    ) {
+      fail("El margen máximo por operación debe estar entre 0 y 100 %.");
+    }
+    if (
+      !Number.isFinite(ex.leverage) ||
+      (ex.leverage ?? 0) < 1 ||
+      (ex.leverage ?? 0) > LAB_LIMITS.maxLeverage
+    ) {
+      fail(`El apalancamiento debe estar entre 1 y ${LAB_LIMITS.maxLeverage} (p. ej. 100 = 1:100).`);
+    }
+  } else if (ex.leverage !== undefined && ex.leverage !== 1) {
+    fail("El apalancamiento solo se admite en plantillas forex con margen.");
   }
   const stop = ex.safetyStop;
   if (!stop || (stop.mode !== "pct" && stop.mode !== "atr" && stop.mode !== "price")) {
@@ -347,6 +385,19 @@ function canonicalInput(input: LabRunInput, tradeFromBar: number): string {
             slippagePips: ex.slippagePips ?? 0,
           }
         : {}),
+      ...(ex.forex !== undefined
+        ? {
+            leverage: ex.leverage,
+            forex: {
+              quoteCurrency: ex.forex.quoteCurrency,
+              contractSize: ex.forex.contractSize,
+              minLot: ex.forex.minLot,
+              lotStep: ex.forex.lotStep,
+              maxLot: ex.forex.maxLot,
+              maxMarginPercent: ex.forex.maxMarginPercent,
+            },
+          }
+        : {}),
     },
     tradeFromBar,
     bars: {
@@ -423,6 +474,8 @@ export async function executeLab(
     pipSize: ex.pipSize,
     halfSpreadPips: ex.halfSpreadPips,
     slippagePips: ex.slippagePips,
+    leverage: ex.leverage,
+    forex: ex.forex,
   };
   const broker = new StrategyBroker(buildStrategyConfig(input), chartBars, protection);
 

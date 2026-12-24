@@ -9,9 +9,12 @@ import {
   equityPointsUpTo,
   eventsAtBar,
   eventsUpToBar,
+  formatAccountSummary,
   formatLabPrice,
   formatLabSignedPercent,
   formatCostsSummary,
+  formatLeverage,
+  formatLotSize,
   formatSideRule,
   formatStopRule,
   labSplit,
@@ -467,6 +470,78 @@ test("metricsAtCursor valora el P&L abierto de un corto con signo inverso", () =
   const state = metricsAtCursor(run, bars, 3);
   assert.equal(state.openTrade?.side, "short");
   assert.equal(state.openPnl, 4);
+});
+
+test("metricsAtCursor convierte el P&L abierto de USDJPY a dólares y usa 100 $ por defecto", () => {
+  const shortTrade = makeTrade({ side: "short", qty: 1_000, entryPrice: 150, exitPrice: 149, riskAmount: 1 });
+  const run = {
+    equity: [100, 100],
+    drawdownPct: [0, 0],
+    trades: [shortTrade],
+    metrics: { initialCapital: 100 },
+  } as unknown as LabRun;
+  const bars = makeBars(4);
+  bars.c[2] = 149;
+  const spot = metricsAtCursor(run, bars, 3);
+  assert.equal(spot.openPnl, 1_000, "sin especificación forex se mantiene el cálculo spot");
+  const forex = metricsAtCursor(run, bars, 3, {
+    execution: {
+      forex: {
+        quoteCurrency: "JPY",
+        contractSize: 100_000,
+        minLot: 0.01,
+        lotStep: 0.01,
+        maxLot: 1,
+        maxMarginPercent: 30,
+      },
+    },
+  });
+  assert.ok(Math.abs((forex.openPnl ?? 0) - 1_000 / 149) < 1e-9, `P&L abierto en USD: ${forex.openPnl}`);
+
+  const empty = { equity: [], drawdownPct: [], trades: [] } as unknown as LabRun;
+  assert.equal(metricsAtCursor(empty, bars, 1).equity, 100, "capital por defecto de 100 $");
+});
+
+test("describeLabEvent y helpers muestran lotes, apalancamiento y cuenta forex", () => {
+  const forex = {
+    quoteCurrency: "JPY" as const,
+    contractSize: 100_000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    maxLot: 1,
+    maxMarginPercent: 30,
+  };
+  const entry = describeLabEvent(
+    {
+      kind: "entry",
+      bar: 2,
+      time: T0,
+      side: "short",
+      qty: 1_000,
+      price: 149.99,
+      stop: 150.14,
+      riskAmount: 1,
+      riskPct: 1.5,
+      fee: 0,
+      sizedDown: false,
+    },
+    RULES,
+    { forex },
+  );
+  assert.match(entry.text, /^Venta en corto simulada: 0,01 lotes \(1\.000 USD\) a 149,99\./);
+  assert.match(entry.text, /riesgo 1,00 \$/);
+  assert.equal(formatLotSize(1_000, forex), "0,01 lotes");
+  assert.equal(formatLotSize(100_000, forex), "1,00 lote");
+  assert.equal(formatLeverage(100), "1:100");
+  assert.equal(formatLeverage(undefined), "Sin apalancamiento");
+  assert.equal(
+    formatAccountSummary({ initialCapital: 100, leverage: 100, forex }),
+    "Capital 100,00 $ · apalancamiento 1:100 · lote mínimo 0,01 · margen máx. 30 %",
+  );
+  assert.equal(
+    formatAccountSummary({ initialCapital: 100 }),
+    "Capital 100,00 $ · spot sin apalancamiento",
+  );
 });
 
 test("describeLabFlags traduce los flags conocidos y omite los desconocidos", () => {

@@ -16,8 +16,8 @@ import { runLab } from "../src/lib/lab/engine/index.ts";
 import { makeExecution, templateDatasetError } from "../src/lib/lab/harness.ts";
 import { LAB_TEMPLATES, getLabTemplate } from "../src/lib/lab/templates.ts";
 
-const APP_VERSION = "0.3.5";
-const ENGINE_VERSION = "0.2.0";
+const APP_VERSION = "0.4.0";
+const ENGINE_VERSION = "0.3.0";
 const TRADE_COLUMNS = [
   "entryTime",
   "exitTime",
@@ -248,7 +248,7 @@ function buildExecution(template) {
 }
 
 function rulesetFor(template) {
-  return template.family === "tokio-fix" ? "lab-rules-v2" : "lab-rules-v1";
+  return template.family === "tokio-fix" ? "lab-rules-v3" : "lab-rules-v1";
 }
 
 function makeTradesDoc(trades) {

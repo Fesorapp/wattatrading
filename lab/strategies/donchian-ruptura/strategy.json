@@ -35,7 +35,7 @@
     }
   },
   "execution": {
-    "initialCapital": 10000,
+    "initialCapital": 100,
     "sizing": {
       "type": "risk",
       "riskPct": 1

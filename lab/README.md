@@ -1,6 +1,6 @@
 # Laboratorio de Aprendizaje, Backtesting y Demos
 
-Simulación educativa de estrategias sobre datos históricos. **Nada de aquí toca trading real**: no hay claves de exchange, ni endpoints de órdenes, ni dinero real. La demo N3 es en papel y avanza en el tiempo (forward). Las estrategias cripto de `lab-rules-v1` son **solo largo/flat en spot**; `lab-rules-v2` añade cortos y forex (USDJPY 5M de Candl Replay) mediante perfiles de ejecución editables por plantilla, sin funding, margen ni apalancamiento.
+Simulación educativa de estrategias sobre datos históricos. **Nada de aquí toca trading real**: no hay claves de exchange, ni endpoints de órdenes, ni dinero real. La demo N3 es en papel y avanza en el tiempo (forward). Las estrategias cripto de `lab-rules-v1` son **solo largo/flat en spot**; `lab-rules-v2` añade cortos y forex (USDJPY 5M de Candl Replay) mediante perfiles de ejecución editables por plantilla; `lab-rules-v3` (motor `0.3.0`) simula cuentas realistas de 100 $ editables, con margen y apalancamiento solo en forex (lote 0,01–1,0, margen máx. 30 %) y P&L de USDJPY convertido a dólares.
 
 Todo lo que vive en `lab/` es local y versionado en git; **no entra en el bundle de la app ni en la sincronización** (ni `settings`, ni `userdata.json`, ni Supabase).
 
@@ -10,6 +10,7 @@ Todo lo que vive en `lab/` es local y versionado en git; **no entra en el bundle
 |---|---|
 | `rulesets/lab-rules-v1.json` | Umbrales versionados del embudo N1 → N2 → N3, costes, riesgo, pausa, clonado y veredictos para cripto spot solo largo. Cambiar un umbral = versión nueva del ruleset. |
 | `rulesets/lab-rules-v2.json` | Añade cortos, forex USDJPY 5M (Candl Replay) y perfiles de ejecución editables con costes no nulos; no es retroactivo con v1. |
+| `rulesets/lab-rules-v3.json` | Cuenta realista de 100 $ editable, margen y apalancamiento forex (1:100 base, lote 0,01–1,0, margen máx. 30 %) y corrección de conversión yenes → dólares en USDJPY; no es retroactivo con v2. |
 | `templates/` | Plantillas de `strategy.json`, `experiment.json`, `audit.json` y Reporte Semanal. |
 | `notes/` | Notas Maestras: `01-hipotesis-y-estrategias.md`, `02-datos-y-metodologia.md`, `03-bitacora-de-experimentos.md`, `04-riesgo-y-reglas-de-promocion.md`. |
 | `strategies/<strategy-id>/` | Ficha `strategy.json`, código `strategy.wrun.ts` y `CHANGELOG.md` por estrategia (id kebab-case estable). |

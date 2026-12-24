@@ -14,6 +14,8 @@ import type {
   LabAllowedSide,
   LabBars,
   LabEvent,
+  LabExecution,
+  LabForexSpec,
   LabRun,
   LabTrade,
 } from "./engine/types.ts";
@@ -41,6 +43,32 @@ export function formatStopRule(
     return `${amount} desde la entrada`;
   }
   return `${amount} % desde la entrada`;
+}
+
+export function formatLeverage(leverage?: number | null): string {
+  if (leverage == null || !Number.isFinite(leverage) || leverage <= 0) return "Sin apalancamiento";
+  return `1:${formatLabInteger(leverage)}`;
+}
+
+/** Resumen de capital, apalancamiento y contrato para la ficha y el editor. */
+export function formatAccountSummary(execution: {
+  initialCapital: number;
+  leverage?: number;
+  forex?: LabForexSpec;
+}): string {
+  const capital = `Capital ${formatLabMoney(execution.initialCapital)}`;
+  if (!execution.forex) return `${capital} · spot sin apalancamiento`;
+  const fx = execution.forex;
+  return `${capital} · apalancamiento ${formatLeverage(execution.leverage)} · lote mínimo ${formatLabNumber(fx.minLot, fx.lotStep < 0.01 ? 3 : 2)} · margen máx. ${formatLabNumber(fx.maxMarginPercent, 0)} %`;
+}
+
+export function formatLotSize(
+  qty: number,
+  forex: Pick<LabForexSpec, "contractSize" | "lotStep">,
+): string {
+  const lots = qty / forex.contractSize;
+  const digits = forex.lotStep < 0.01 ? 3 : forex.lotStep < 1 ? 2 : 0;
+  return `${formatLabNumber(lots, digits)} ${lots === 1 ? "lote" : "lotes"}`;
 }
 
 export function formatCostsSummary(execution: {
@@ -201,13 +229,13 @@ export function metricsAtCursor(
   run: Pick<LabRun, "equity" | "drawdownPct" | "trades" | "metrics">,
   bars: Pick<LabBars, "c">,
   cursor: number,
-  options: { tradeFromBar?: number } = {},
+  options: { tradeFromBar?: number; execution?: Pick<LabExecution, "forex"> } = {},
 ): LabCursorState {
   const fromBar = Math.max(0, Math.floor(options.tradeFromBar ?? 0));
   const relative = Math.max(0, Math.round(Number.isFinite(cursor) ? cursor : 1) - 1);
   const bar = fromBar + relative;
   const equityIndex = relative;
-  const initialCapital = run.metrics?.initialCapital ?? 10_000;
+  const initialCapital = run.metrics?.initialCapital ?? 100;
   const equityRaw = run.equity[equityIndex];
   const equity = Number.isFinite(equityRaw)
     ? equityRaw
@@ -219,12 +247,16 @@ export function metricsAtCursor(
   const closeRaw = bars.c[bar];
   const close = Number.isFinite(closeRaw) ? closeRaw : NaN;
   const openTrade = openTradeAt(run, bar);
-  const openPnl =
-    openTrade && Number.isFinite(close)
-      ? openTrade.side === "short"
+  let openPnl: number | null = null;
+  if (openTrade && Number.isFinite(close)) {
+    const gross =
+      openTrade.side === "short"
         ? openTrade.qty * (openTrade.entryPrice - close)
-        : openTrade.qty * (close - openTrade.entryPrice)
-      : null;
+        : openTrade.qty * (close - openTrade.entryPrice);
+    // USDJPY cotiza en yenes: el P&L abierto se convierte a dólares al precio actual.
+    const forex = options.execution?.forex;
+    openPnl = forex ? (close > 0 ? gross / close : NaN) : gross;
+  }
   return { bar, equity, drawdownPct, close, openTrade, openPnl };
 }
 
@@ -415,6 +447,7 @@ function exitResultText(pnl: number, pnlR: number): string {
 export function describeLabEvent(
   event: LabEvent,
   rules: LabEventRuleText,
+  execution?: Pick<LabExecution, "forex">,
 ): LabEventDescription {
   switch (event.kind) {
     case "signal":
@@ -428,12 +461,16 @@ export function describeLabEvent(
     case "entry": {
       const sized = event.sizedDown ? " Tamaño reducido por el tope de capital." : "";
       const short = event.side === "short";
+      const forex = execution?.forex;
+      const qtyText = forex
+        ? `${formatLotSize(event.qty, forex)} (${formatLabInteger(event.qty)} USD)`
+        : `${formatLabQty(event.qty)} unidades`;
       return {
         kind: "entry",
         tone: short ? "down" : "up",
         title: short ? "Venta en corto simulada" : "Compra simulada",
         text:
-          `${short ? "Venta en corto" : "Compra"} simulada: ${formatLabQty(event.qty)} unidades a ${formatLabPrice(event.price)}. ` +
+          `${short ? "Venta en corto" : "Compra"} simulada: ${qtyText} a ${formatLabPrice(event.price)}. ` +
           `Stop de seguridad en ${formatLabPrice(event.stop)}; riesgo ${formatLabMoney(event.riskAmount)} ` +
           `(objetivo ${formatLabCompact(event.riskPct)} % del capital).${sized}`,
         detail: "entry",

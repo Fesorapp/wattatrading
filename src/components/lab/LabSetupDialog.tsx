@@ -35,10 +35,13 @@ import {
 } from "@/lib/lab/harness";
 import {
   datasetValidationError,
+  formatAccountSummary,
   formatCostsSummary,
   formatLabCompact,
   formatLabInteger,
+  formatLabMoney,
   formatLabTime,
+  formatLeverage,
   formatSideRule,
   formatStopRule,
   labSplit,
@@ -116,6 +119,8 @@ function messageOf(error: unknown): string {
 }
 
 interface ExecutionFields {
+  initialCapital: string;
+  leverage: string;
   riskPct: string;
   stop: string;
   allowedSide: LabAllowedSide;
@@ -133,6 +138,8 @@ function executionFieldsFor(template: LabTemplate): ExecutionFields {
       ? ex.safetyStop.value / ex.pipSize
       : ex.safetyStop.value;
   return {
+    initialCapital: String(LAB_LIMITS.defaultCapital),
+    leverage: ex.forex ? String(ex.leverage ?? LAB_LIMITS.defaultLeverage) : "",
     riskPct: String(ex.riskPct),
     stop: String(Number(stopValue.toFixed(6))),
     allowedSide: ex.allowedSide,
@@ -413,6 +420,23 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
       }
       return numeric;
     };
+    const capital = readNumber("initialCapital");
+    if (
+      capital !== null &&
+      (capital < LAB_LIMITS.minCapital || capital > LAB_LIMITS.maxCapital)
+    ) {
+      errors.initialCapital = `Entre ${formatLabCompact(LAB_LIMITS.minCapital)} y ${formatLabCompact(LAB_LIMITS.maxCapital)} $.`;
+    }
+    let leverage: number | null = null;
+    if (base.forex !== undefined) {
+      leverage = readNumber("leverage");
+      if (
+        leverage !== null &&
+        (!Number.isInteger(leverage) || leverage < 1 || leverage > LAB_LIMITS.maxLeverage)
+      ) {
+        errors.leverage = `Entero entre 1 y ${formatLabCompact(LAB_LIMITS.maxLeverage)}.`;
+      }
+    }
     const risk = readNumber("riskPct");
     if (risk !== null && (risk <= 0 || risk > LAB_LIMITS.maxRiskPct)) {
       errors.riskPct = `Debe estar entre 0 y ${formatLabCompact(LAB_LIMITS.maxRiskPct)} % (sin incluir 0).`;
@@ -459,6 +483,8 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
       };
     }
     if (
+      capital === null ||
+      (base.forex !== undefined && leverage === null) ||
       risk === null ||
       stopValue === null ||
       commission === null ||
@@ -475,6 +501,8 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
       };
     }
     const rawOverrides: LabExecutionOverrides = {
+      initialCapital: capital,
+      ...(base.forex !== undefined && leverage !== null ? { leverage } : {}),
       riskPct: risk,
       allowedSide: executionText.allowedSide,
       safetyStop: { mode: base.safetyStop.mode, value: stopValue },
@@ -806,11 +834,48 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
             <SectionCard
               step="3"
               title="Ejecución"
-              description="Ajusta riesgo, stop, lado y costes de esta simulación. Los costes deben ser mayores que cero y se guardan con el experimento."
+              description="Ajusta capital, riesgo, stop, lado y costes de esta simulación. Los costes deben ser mayores que cero y se guardan con el experimento."
             >
               {template && executionText ? (
                 <div className="flex flex-col gap-3">
-                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  <div
+                    className={cn(
+                      "grid gap-3 sm:grid-cols-2",
+                      template.execution.forex !== undefined ? "lg:grid-cols-5" : "lg:grid-cols-4",
+                    )}
+                  >
+                    <ExecField
+                      id="lab-exec-capital"
+                      label="Capital inicial (USD)"
+                      value={executionText.initialCapital}
+                      error={execState.errors.initialCapital}
+                      hint="Cuenta simulada"
+                      min={LAB_LIMITS.minCapital}
+                      max={LAB_LIMITS.maxCapital}
+                      step={10}
+                      onChange={(value) =>
+                        setExecutionText((prev) =>
+                          prev ? { ...prev, initialCapital: value } : prev,
+                        )
+                      }
+                    />
+                    {template.execution.forex !== undefined ? (
+                      <ExecField
+                        id="lab-exec-leverage"
+                        label="Apalancamiento (1:N)"
+                        value={executionText.leverage}
+                        error={execState.errors.leverage}
+                        hint={`Máximo 1:${LAB_LIMITS.maxLeverage}`}
+                        min={1}
+                        max={LAB_LIMITS.maxLeverage}
+                        step={1}
+                        onChange={(value) =>
+                          setExecutionText((prev) =>
+                            prev ? { ...prev, leverage: value } : prev,
+                          )
+                        }
+                      />
+                    ) : null}
                     <label className="flex min-w-0 flex-col gap-1">
                       <span className="text-[11px] font-medium text-fg/90">Lado permitido</span>
                       <Select
@@ -838,7 +903,11 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                       label="Riesgo por operación (%)"
                       value={executionText.riskPct}
                       error={execState.errors.riskPct}
-                      hint={`Máximo ${formatLabCompact(LAB_LIMITS.maxRiskPct)} %`}
+                      hint={
+                        template.execution.forex !== undefined
+                          ? `Máx. ${formatLabCompact(LAB_LIMITS.maxRiskPct)} % · el lote mínimo puede saltar la entrada`
+                          : `Máximo ${formatLabCompact(LAB_LIMITS.maxRiskPct)} %`
+                      }
                       min={0.1}
                       max={LAB_LIMITS.maxRiskPct}
                       step={0.1}
@@ -952,6 +1021,14 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                       </>
                     )}
                   </div>
+                  {template.execution.forex ? (
+                    <p className="text-[10.5px] leading-snug text-muted">
+                      Contrato USDJPY: lote {formatLabCompact(template.execution.forex.minLot, 3)}–
+                      {formatLabCompact(template.execution.forex.maxLot)} · margen máx.{" "}
+                      {formatLabCompact(template.execution.forex.maxMarginPercent)} % del margen libre por
+                      operación · P&L en yenes convertido a dólares.
+                    </p>
+                  ) : null}
                   {execState.general ? (
                     <p
                       role="alert"
@@ -965,6 +1042,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                     <span className="min-w-0 text-[10.5px] leading-snug text-muted">
                       {execution ? (
                         <>
+                          {formatAccountSummary(execution)} ·{" "}
                           <span className="text-fg/85">
                             {formatSideRule(execution.allowedSide)}
                           </span>{" "}
@@ -1523,8 +1601,8 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                 <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
                   <dt className="text-muted">Capital inicial</dt>
                   <dd className="num text-right text-fg/90">
-                    {formatLabInteger(LAB_LIMITS.defaultCapital)}{" "}
-                    <span className="text-[10px] text-dim">(moneda simulada)</span>
+                    {formatLabMoney(execution?.initialCapital ?? LAB_LIMITS.defaultCapital)}{" "}
+                    <span className="text-[10px] text-dim">(cuenta simulada)</span>
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
@@ -1541,6 +1619,26 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                     </span>
                   </dd>
                 </div>
+                {execution?.forex || template?.execution.forex ? (
+                  <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
+                    <dt className="text-muted">Apalancamiento</dt>
+                    <dd className="num text-right text-fg/90">
+                      {formatLeverage(execution?.leverage ?? template?.execution.leverage)}{" "}
+                      <span className="text-[10px] text-dim">
+                        · lote mín.{" "}
+                        {formatLabCompact(
+                          (execution?.forex ?? template?.execution.forex)?.minLot ?? 0.01,
+                          3,
+                        )}{" "}
+                        · margen máx.{" "}
+                        {formatLabCompact(
+                          (execution?.forex ?? template?.execution.forex)?.maxMarginPercent ?? 0,
+                        )}{" "}
+                        %
+                      </span>
+                    </dd>
+                  </div>
+                ) : null}
                 <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
                   <dt className="text-muted">Lado</dt>
                   <dd className="text-right text-fg/90">
@@ -1587,7 +1685,10 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                       : template
                         ? formatSideRule(template.execution.allowedSide)
                         : "Sin lado"}{" "}
-                    · sin apalancamiento · sin dinero real
+                    {execution?.forex
+                      ? `· apalancamiento ${formatLeverage(execution.leverage)}`
+                      : "· sin apalancamiento"}{" "}
+                    · sin dinero real
                   </dd>
                 </div>
               </dl>

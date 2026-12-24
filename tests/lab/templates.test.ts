@@ -133,6 +133,7 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
       family: string;
       hypothesisId: string;
       execution: {
+        initialCapital: number;
         sizing: { type: string; riskPct: number };
         safetyStop: LabTemplate["execution"]["safetyStop"];
         allowedSide: string;
@@ -143,6 +144,8 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
         pipSize?: number;
         halfSpreadPips?: number;
         slippagePips?: number;
+        leverage?: number;
+        forex?: LabTemplate["execution"]["forex"];
       };
       requiresDataset?: LabTemplate["requiresDataset"];
       params: { default: Record<string, number> };
@@ -155,7 +158,7 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
     assert.equal(strategy.version, template.version);
     assert.equal(strategy.family, template.family);
     assert.equal(strategy.hypothesisId, template.hypothesisId);
-    const expectedRuleset = template.family === "tokio-fix" ? "lab-rules-v2" : "lab-rules-v1";
+    const expectedRuleset = template.family === "tokio-fix" ? "lab-rules-v3" : "lab-rules-v1";
     assert.equal(strategy.ruleset, expectedRuleset);
     assert.equal(strategy.code.file, "strategy.wrun.ts");
     assert.equal(strategy.code.sha256, sha256Hex(wrun), `${template.id}: sha256 de strategy.json`);
@@ -163,6 +166,9 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
     assert.equal(strategy.execution.allowedSide, template.execution.allowedSide);
     assert.equal(strategy.execution.maxDrawdownPercent, template.execution.maxDrawdownPercent);
     assert.equal(strategy.execution.sizing.riskPct, template.execution.riskPct);
+    assert.equal(strategy.execution.initialCapital, 100);
+    assert.equal(strategy.execution.leverage, template.execution.leverage);
+    assert.deepEqual(strategy.execution.forex, template.execution.forex);
     assert.equal(strategy.execution.commissionBps, template.execution.commissionBps);
     assert.equal(strategy.execution.halfSpreadBps, template.execution.halfSpreadBps);
     assert.equal(strategy.execution.slippageBps, template.execution.slippageBps);
@@ -175,13 +181,22 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
 
     const profile = template.execution;
     if (template.family === "tokio-fix") {
-      assert.equal(profile.riskPct, 0.5);
+      assert.equal(profile.riskPct, 1.5);
       assert.equal(profile.allowedSide, "short");
       assert.deepEqual(profile.safetyStop, { mode: "price", value: 0.15 });
       assert.equal(profile.pipSize, 0.01);
       assert.equal(profile.halfSpreadPips, 1);
       assert.equal(profile.slippagePips, 0);
       assert.equal(profile.commissionBps, 0);
+      assert.equal(profile.leverage, 100);
+      assert.deepEqual(profile.forex, {
+        quoteCurrency: "JPY",
+        contractSize: 100_000,
+        minLot: 0.01,
+        lotStep: 0.01,
+        maxLot: 1.0,
+        maxMarginPercent: 30,
+      });
       assert.deepEqual(template.requiresDataset, { kind: "forex", symbol: "USDJPY", interval: "5m" });
       assert.equal(template.params.length, 0);
     } else {
@@ -191,7 +206,19 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
       assert.equal(profile.halfSpreadBps, 1);
       assert.equal(profile.slippageBps, 2);
       assert.equal(profile.pipSize, undefined);
+      assert.equal(profile.leverage, undefined);
+      assert.equal(profile.forex, undefined);
       assert.equal(template.requiresDataset, undefined);
+    }
+    const defaultExecution = makeExecution(template);
+    assert.equal(defaultExecution.initialCapital, 100, `${template.id}: capital inicial por defecto`);
+    if (template.family === "tokio-fix") {
+      assert.equal(defaultExecution.leverage, 100);
+      assert.deepEqual(defaultExecution.forex, profile.forex);
+      assert.notEqual(defaultExecution.forex, profile.forex, "copia defensiva del contrato");
+    } else {
+      assert.equal(defaultExecution.leverage, undefined);
+      assert.equal(defaultExecution.forex, undefined);
     }
     assert.deepEqual(
       strategy.params.default,
@@ -223,7 +250,7 @@ test("las plantillas compilan, terminan y respetan su lado permitido en 300 vela
     const run = await runLab(input);
 
     assert.equal(run.schemaVersion, 1);
-    assert.equal(run.engineVersion, "0.2.0");
+    assert.equal(run.engineVersion, "0.3.0");
     assert.equal(run.equity.length, 300, `${template.id}: curva de capital completa`);
     assert.equal(run.drawdownPct.length, 300, `${template.id}: drawdown completo`);
     assert.ok(
@@ -285,9 +312,31 @@ test("resolveExecutionOverrides valida, aplica y exige costes no nulos", () => {
   assert.equal(execution.halfSpreadPips, 1.5);
   assert.equal(execution.slippagePips, 0.25);
   assert.equal(execution.pipSize, 0.01);
+  assert.equal(execution.initialCapital, 100);
+  assert.equal(execution.leverage, 100);
 
   const spec = strategyFromTemplate(template, {}, overrides);
   assert.equal(spec.execution?.sizing.riskPct, 0.75);
+
+  const accountOverrides = resolveExecutionOverrides(template, {
+    initialCapital: 250,
+    leverage: 50,
+  });
+  const accountExecution = makeExecution(template, accountOverrides);
+  assert.equal(accountExecution.initialCapital, 250);
+  assert.equal(accountExecution.leverage, 50);
+  assert.equal(accountExecution.forex?.minLot, 0.01);
+  assert.throws(
+    () => resolveExecutionOverrides(template, { initialCapital: 5 }),
+    /capital inicial debe estar entre/,
+  );
+  assert.throws(
+    () => resolveExecutionOverrides(template, { initialCapital: 2_000_000 }),
+    /capital inicial debe estar entre/,
+  );
+  assert.throws(() => resolveExecutionOverrides(template, { leverage: 0 }), /apalancamiento/);
+  assert.throws(() => resolveExecutionOverrides(template, { leverage: 12.5 }), /apalancamiento/);
+  assert.throws(() => resolveExecutionOverrides(template, { leverage: 501 }), /apalancamiento/);
 
   assert.throws(() => resolveExecutionOverrides(template, "x"), /debe ser un objeto/);
   assert.throws(() => resolveExecutionOverrides(template, { unknown: 1 }), /no permite editar/);
@@ -311,6 +360,8 @@ test("resolveExecutionOverrides valida, aplica y exige costes no nulos", () => {
 
   const crypto = getLabTemplate("cruce-emas-2atr")!;
   assert.throws(() => resolveExecutionOverrides(crypto, { halfSpreadPips: 1 }), /no usa costes en pips/);
+  assert.throws(() => resolveExecutionOverrides(crypto, { leverage: 10 }), /plantillas forex/);
+  assert.equal(makeExecution(crypto).initialCapital, 100);
   assert.throws(
     () => resolveExecutionOverrides(crypto, { commissionBps: 0, halfSpreadBps: 0, slippageBps: 0 }),
     /costes deben ser mayores que cero/,

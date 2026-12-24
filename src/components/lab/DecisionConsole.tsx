@@ -23,6 +23,8 @@ import {
   eventsAtBar,
   eventsUpToBar,
   formatLabHour,
+  formatLabNumber,
+  formatLotSize,
   type LabEventDescription,
   type LabEventTone,
 } from "@/lib/lab/replay";
@@ -74,13 +76,15 @@ function renderEventIcon(description: LabEventDescription): React.ReactElement {
 const EventCard = React.memo(function EventCard({
   event,
   rules,
+  execution,
   current,
 }: {
   event: LabEvent;
   rules: LabTemplate["rules"];
+  execution?: LabTemplate["execution"];
   current: boolean;
 }) {
-  const description = describeLabEvent(event, rules);
+  const description = describeLabEvent(event, rules, execution);
   return (
     <article
       className={cn(
@@ -112,7 +116,10 @@ const EventCard = React.memo(function EventCard({
         </p>
         {description.kind === "entry" && event.kind === "entry" ? (
           <p className="num mt-1 text-[10.5px] text-dim">
-            Cantidad {event.qty.toLocaleString("es-ES", { maximumFractionDigits: 6 })} · comisión{" "}
+            {execution?.forex
+              ? `${formatLotSize(event.qty, execution.forex)} · nocional ${formatLabNumber(event.qty, 0)} USD`
+              : `Cantidad ${event.qty.toLocaleString("es-ES", { maximumFractionDigits: 6 })}`}{" "}
+            · comisión{" "}
             {event.fee.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} $
           </p>
         ) : null}
@@ -157,9 +164,10 @@ export interface DecisionConsoleProps {
   run: Pick<LabRun, "events">;
   cursor: number;
   rules: LabTemplate["rules"];
+  execution?: LabTemplate["execution"];
 }
 
-export function DecisionConsole({ run, cursor, rules }: DecisionConsoleProps) {
+export function DecisionConsole({ run, cursor, rules, execution }: DecisionConsoleProps) {
   const currentBar = Math.max(0, cursor - 1);
   const events = React.useMemo(() => eventsUpToBar(run, currentBar), [run, currentBar]);
   const currentCount = React.useMemo(() => eventsAtBar(run, currentBar).length, [run, currentBar]);
@@ -204,6 +212,7 @@ export function DecisionConsole({ run, cursor, rules }: DecisionConsoleProps) {
               key={`${index}-${event.bar}-${event.kind}`}
               event={event}
               rules={rules}
+              execution={execution}
               current={event.bar === currentBar}
             />
           ))

@@ -5,7 +5,7 @@
  * headless (`scripts/lab-mcp.mjs`): mismos nombres, mismos esquemas, mismas
  * validaciones y mismos textos de error en orden local y en VPS.
  */
-import { LAB_ENGINE_VERSION } from "./engine/core.ts";
+import { LAB_ENGINE_VERSION, LAB_LIMITS } from "./engine/core.ts";
 import { LAB_TEMPLATES, getLabTemplate } from "./templates.ts";
 import {
   LAB_RANK_METRICS,
@@ -99,6 +99,13 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
         maxDrawdownPercent: template.execution.maxDrawdownPercent,
         allowedSide: template.execution.allowedSide,
         riskPct: template.execution.riskPct,
+        initialCapitalDefault: LAB_LIMITS.defaultCapital,
+        ...(template.execution.forex !== undefined
+          ? {
+              leverage: template.execution.leverage ?? LAB_LIMITS.defaultLeverage,
+              forex: template.execution.forex,
+            }
+          : {}),
         costs: {
           commissionBps: template.execution.commissionBps,
           halfSpreadBps: template.execution.halfSpreadBps,
@@ -120,15 +127,18 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
       customStrategy: {
         supported: true,
         execution: {
+          initialCapital: LAB_LIMITS.defaultCapital,
           safetyStop: { mode: "pct", value: 4 },
           maxDrawdownPercent: 20,
         },
-        note: "Si usas 'source', el código wrun-ts debe declarar onBar(); el stop de seguridad es 4 % y la caída máxima 20 %.",
+        note: "Si usas 'source', el código wrun-ts debe declarar onBar(); el capital inicial es 100 $ (editable), el stop de seguridad 4 % y la caída máxima 20 %.",
       },
       harness: {
         split: "70/30 cronológico",
         fills: "next_open",
         executionEditable: [
+          "initialCapital",
+          "leverage",
           "riskPct",
           "safetyStop",
           "allowedSide",
@@ -138,6 +148,8 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
           "halfSpreadPips",
           "slippagePips",
         ],
+        initialCapital: { default: LAB_LIMITS.defaultCapital, min: LAB_LIMITS.minCapital, max: LAB_LIMITS.maxCapital },
+        leverage: { forexOnly: true, default: LAB_LIMITS.defaultLeverage, max: LAB_LIMITS.maxLeverage },
         costsNonZero: true,
         oos: "Congelado hasta wata_lab_reveal_oos; un único revelado por experimento.",
       },

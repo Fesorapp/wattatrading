@@ -8,7 +8,7 @@
  *
  * El texto de `source` es exactamente el de `lab/strategies/<id>/strategy.wrun.ts`.
  */
-import type { LabAllowedSide, LabSafetyStopMode } from "./engine/types.ts";
+import type { LabAllowedSide, LabForexSpec, LabSafetyStopMode } from "./engine/types.ts";
 
 export interface LabTemplateParam {
   name: string;
@@ -31,6 +31,9 @@ export interface LabTemplateExecution {
   pipSize?: number;
   halfSpreadPips?: number;
   slippagePips?: number;
+  /** Forex con margen: apalancamiento por defecto y contrato (lotes, margen). */
+  leverage?: number;
+  forex?: LabForexSpec;
 }
 
 export interface LabTemplateDatasetRule {
@@ -294,7 +297,10 @@ const TOKYO_FIX_GOTOBI_SOURCE = tokyoFixSource(true);
 const TOKYO_FIX_CONTROL_SOURCE = tokyoFixSource(false);
 
 const TOKYO_FIX_EXECUTION: LabTemplateExecution = {
-  riskPct: 0.5,
+  // Perfil micro operable con 100 $: con 0,5 % el lote pedido (~0,005) no llega
+  // al mínimo de 0,01 y se saltaría el día; 1,5 % lo alcanza en todo el rango
+  // histórico de USDJPY (máximo 2 %).
+  riskPct: 1.5,
   safetyStop: { mode: "price", value: 0.15 },
   maxDrawdownPercent: 20,
   allowedSide: "short",
@@ -304,6 +310,15 @@ const TOKYO_FIX_EXECUTION: LabTemplateExecution = {
   pipSize: 0.01,
   halfSpreadPips: 1,
   slippagePips: 0,
+  leverage: 100,
+  forex: {
+    quoteCurrency: "JPY",
+    contractSize: 100_000,
+    minLot: 0.01,
+    lotStep: 0.01,
+    maxLot: 1.0,
+    maxMarginPercent: 30,
+  },
 };
 
 export const LAB_TEMPLATES: LabTemplate[] = [

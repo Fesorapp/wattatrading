@@ -696,6 +696,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
                 run={experiment.run}
                 cursor={cursorSafe}
                 rules={experiment.template.rules}
+                execution={experiment.template.execution}
               />
             </div>
           </div>

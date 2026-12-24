@@ -19,10 +19,10 @@
     "sweep": {}
   },
   "execution": {
-    "initialCapital": 10000,
+    "initialCapital": 100,
     "sizing": {
       "type": "risk",
-      "riskPct": 0.5
+      "riskPct": 1.5
     },
     "commissionBps": 0,
     "halfSpreadBps": 0,
@@ -36,7 +36,16 @@
       "mode": "price",
       "value": 0.15
     },
-    "maxDrawdownPercent": 20
+    "maxDrawdownPercent": 20,
+    "leverage": 100,
+    "forex": {
+      "quoteCurrency": "JPY",
+      "contractSize": 100000,
+      "minLot": 0.01,
+      "lotStep": 0.01,
+      "maxLot": 1.0,
+      "maxMarginPercent": 30
+    }
   },
   "requiresDataset": {
     "kind": "forex",
@@ -54,5 +63,5 @@
     "lastScope": null
   },
   "frozen": null,
-  "ruleset": "lab-rules-v2"
+  "ruleset": "lab-rules-v3"
 }

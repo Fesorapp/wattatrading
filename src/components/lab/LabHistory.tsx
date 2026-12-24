@@ -20,6 +20,7 @@ import {
   Unlock,
   X,
 } from "lucide-react";
+import { LAB_ENGINE_VERSION } from "@/lib/lab/engine/core";
 import type { LabFlag } from "@/lib/lab/engine/types";
 import {
   formatExperimentParams,
@@ -84,6 +85,10 @@ const WARNING_FLAGS: LabFlag[] = [
   "pf_infinite",
   "position_open_at_end",
 ];
+
+function isLegacyForexRecord(record: LabExperimentRecord): boolean {
+  return record.dataset.kind === "forex" && record.engineVersion !== LAB_ENGINE_VERSION;
+}
 
 function FlagBadges({ flags }: { flags: LabFlag[] }) {
   const visible = WARNING_FLAGS.filter((flag) => flags.includes(flag));
@@ -639,7 +644,18 @@ export function LabHistory({
                             <span className="max-w-full truncate text-[10px] text-muted">
                               {formatExperimentParams(record)}
                             </span>
-                            <FlagBadges flags={record.is.flags} />
+                            <span className="flex max-w-full flex-wrap items-center gap-1.5">
+                              <FlagBadges flags={record.is.flags} />
+                              {isLegacyForexRecord(record) ? (
+                                <Badge
+                                  variant="warn"
+                                  className="border-[#F59E0B]/25 text-[9px] text-[#FBBF24]"
+                                  title="El motor 0.2.0 contaba el P&L de USDJPY en yenes como dólares; el neto % y los importes USD no son válidos. Repite el experimento con el motor actual."
+                                >
+                                  Motor {record.engineVersion} · USD no válido
+                                </Badge>
+                              ) : null}
+                            </span>
                           </button>
                         </td>
                         <td className="border-t border-line/60 px-2 py-2">
@@ -757,6 +773,20 @@ export function LabHistory({
                     {formatLabInteger(selected.dataset.bars - selected.split)} velas OOS
                   </p>
                   <p className="mt-1 text-[11px] text-muted">{formatExperimentParams(selected)}</p>
+                  {isLegacyForexRecord(selected) ? (
+                    <p
+                      role="alert"
+                      className="mt-2 flex items-start gap-1.5 rounded-[8px] border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-2.5 py-2 text-[11px] leading-snug text-[#FBBF24]"
+                    >
+                      <ShieldAlert className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>
+                        Motor {selected.engineVersion}: el P&L de USDJPY se contaba en yenes como
+                        dólares. PF y R son válidos, pero el retorno neto y los importes en USD no.
+                        Repite el experimento con el motor {LAB_ENGINE_VERSION} para ver cifras
+                        realistas.
+                      </span>
+                    </p>
+                  ) : null}
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button

@@ -19,6 +19,18 @@ export interface LabBars {
 export type LabAllowedSide = "long" | "short" | "both";
 export type LabSafetyStopMode = "pct" | "atr" | "price";
 
+export interface LabForexSpec {
+  /** Moneda cotizada del par; define la conversión del P&L a la moneda de la cuenta (USD). */
+  quoteCurrency: "JPY";
+  /** Unidades de moneda base por lote (USDJPY: 100 000 USD). */
+  contractSize: number;
+  minLot: number;
+  lotStep: number;
+  maxLot: number;
+  /** Tope de margen por operación como % del margen libre (0 = sin tope). */
+  maxMarginPercent: number;
+}
+
 export interface LabExecution {
   initialCapital: number;
   commissionBps: number;
@@ -34,6 +46,10 @@ export interface LabExecution {
   pipSize?: number;
   halfSpreadPips?: number;
   slippagePips?: number;
+  /** Forex con margen: apalancamiento de la cuenta (100 = 1:100). */
+  leverage?: number;
+  /** Contrato forex; sin él, el instrumento se simula al contado sin margen. */
+  forex?: LabForexSpec;
 }
 
 export interface LabRunInput {
