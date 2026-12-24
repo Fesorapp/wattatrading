@@ -4,6 +4,26 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.4.1] — 2026-12-24
+
+### Añadido — Tema Abisal: azul petróleo con paneles de vidrio (2026-12-24)
+
+- **Quinto tema «Abisal»** (`src/index.css`, `src/lib/appearance.ts`, `src/lib/types.ts`, `src/lib/trading.ts`): azul petróleo con luz suave en el fondo, paneles de vidrio translúcidos con desenfoque, verde menta para subidas y rosa empolvado para bajadas. Mismo diseño y colocación de todos los elementos; solo cambia el estilo visual. Se elige en **Tema y apariencia** y se guarda con el resto de la apariencia.
+- **En toda la app:** portada, gráfico y velas, lista de seguimiento, cartera, menús y diálogos flotantes (casi opacos para leerse sobre cualquier contenido), barra de título, botones de compra y venta (menta y rosa), selección, brillos y foco, y el lienzo del Laboratorio. Cyberpunk, Medianoche, Claro y Dorado no cambian.
+
+### Añadido — Laboratorio: cuenta realista de 100 $ y corrección USDJPY (motor 0.3.0) (2026-12-24)
+
+- **Cuenta realista de 100 $** (`src/lib/lab/engine/`, `src/lib/lab/harness.ts`, `LabSetupDialog.tsx`, `src/lib/lab/tools.ts`, `docs/MCP.md`): capital inicial de 100 $ por defecto y editable (10–1 000 000 $) en todas las plantillas. Las plantillas forex añaden apalancamiento 1:100 editable (entero 1–500), contrato de 100 000 USD, lote mínimo y paso 0,01, lote máximo 1,0, margen máximo del 30 % del margen libre y riesgo 1,5 % por defecto (máx. 2 %). El lote se calcula por el riesgo hasta el stop y se redondea a la baja al paso; si no llega al lote mínimo o el margen supera el tope, la entrada se salta. El spot cripto sigue sin apalancamiento.
+- **Corrección del P&L de USDJPY** (`src/lib/wrun/strategy.ts`, `src/lib/lab/replay.ts`, `LabTelemetry.tsx`, `DecisionConsole.tsx`): el par cotiza en yenes; el motor 0.2.0 contaba los yenes como dólares (PF, R y expectativa eran válidos; retorno neto e importes en USD no). El motor 0.3.0 convierte a dólares el P&L realizado y abierto, el riesgo, la comisión y los costes. Entradas y telemetría muestran lotes y nocional («0,01 lotes · nocional 1.000 USD»).
+- **Reglas `lab-rules-v3` y plantillas Tokyo Fix** (`lab/rulesets/lab-rules-v3.json`, `lab/strategies/tokyo-fix-{gotobi,control}/strategy.json`, `src/lib/lab/templates.ts`, `scripts/lab-run.mjs`, notas del Laboratorio): perfil forex realista, plantillas y fichas cripto con 100 $, y runner con `initialCapital` y `leverage`.
+- **Historial** (`LabHistory.tsx`): los experimentos USDJPY anteriores al motor 0.3.0 llevan la etiqueta «Motor 0.2.0 · USD no válido» y la ficha explica que PF y R son válidos, pero el retorno neto y los importes en dólares no; recomienda repetir el experimento con el motor 0.3.0.
+
+### Verificado (2026-12-24)
+
+- Typecheck sin errores; `npx oxlint src` con 0 errores (69 avisos preexistentes); `npm run indicators:test` 11/11; `npm run lab:test` 92/92; `cargo test` 84/84; `npm run build` correcto.
+- **Gotobi (H-004) con motor 0.3.0 y 100 $:** IS 191 operaciones, PF 1,66, retorno neto +50,38 % (+50,38 $), caída máxima 9,90 %, expectativa +0,21 R; OOS 81 operaciones, PF 1,56, retorno neto +14,35 %, caída máxima 6,14 %, expectativa +0,18 R (comprar y mantener en OOS +10,49 %), solo aviso `short_sample`, sin operaciones reducidas (lotes de 0,01 y 0,02; riesgo 0,93–2,11 $ por operación). **Control (H-005):** IS 253 operaciones, PF 0,95, −6,48 % (detenido por caída máxima); OOS 49 operaciones, PF 0,38, −19,93 %, caída máxima 20,12 % (`short_sample` y `halted`). El OOS ya se había observado con 0.2.0; queda declarado en las notas.
+- **Tema Abisal visto renderizado** en la app de escritorio (instancia aislada con `WATTATRADING_DATA_DIR`): menú **Tema y apariencia** con 5 temas y Abisal seleccionado, portada, gráfico, Laboratorio y menú flotante con vidrio azul legible; tokens menta/rosa y `blur(16px)` aplicados; consola sin errores. La app y los datos oficiales no se tocaron.
+
 ## [0.4.0] — 2026-12-24
 
 ### Añadido — Laboratorio v2: cortos, costes obligatorios y datos forex (2026-12-24)

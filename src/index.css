@@ -454,6 +454,52 @@ html[data-theme="gold"] {
   --focus-ring: 0 0 0 2px rgba(212, 166, 74, 0.35);
 }
 
+/* ------------------------------------------------------------------ */
+/* Tema Abisal: azul petróleo con paneles de vidrio, verde menta       */
+/* y rosa empolvado                                                    */
+/* ------------------------------------------------------------------ */
+html[data-theme="abyss"] {
+  color-scheme: dark;
+  --bg: #0b2233;
+  --panel: rgba(24, 58, 79, 0.88);
+  --panel-2: rgba(30, 71, 96, 0.92);
+  --panel-3: #25536c;
+  --line: rgba(196, 228, 240, 0.13);
+  --line-strong: rgba(196, 228, 240, 0.25);
+  --fg: #eaf4f8;
+  --muted: #a3c1d0;
+  --dim: #748f9f;
+  --up: #72e3bf;
+  --down: #f19aa4;
+  --warn: #f6c97a;
+  --brand: #72e3bf;
+  --shadow-panel: 0 1px 0 rgba(255, 255, 255, 0.09) inset, 0 26px 54px -26px rgba(2, 12, 20, 0.9);
+  --focus-ring: 0 0 0 2px rgba(114, 227, 191, 0.42);
+  --glass-blur: blur(16px) saturate(1.15);
+  --glass-blur-soft: blur(12px) saturate(1.1);
+}
+
+/* Paneles de vidrio: dejan pasar la luz del fondo y la difuminan. */
+html[data-theme="abyss"] .panel {
+  background:
+    linear-gradient(180deg, rgba(34, 78, 103, 0.9), rgba(16, 43, 61, 0.9));
+  border-color: rgba(198, 230, 242, 0.15);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+}
+
+/* Menús, diálogos y desplegables flotantes: casi opacos para leerse sobre
+   cualquier contenido, con el mismo vidrio azul. */
+html[data-theme="abyss"] [data-radix-popper-content-wrapper] .panel,
+html[data-theme="abyss"] [role="dialog"].panel,
+html[data-theme="abyss"] [role="alertdialog"].panel,
+html[data-theme="abyss"] [role="menu"].panel,
+html[data-theme="abyss"] [role="listbox"].panel,
+html[data-theme="abyss"] .dialog-content {
+  background:
+    linear-gradient(180deg, rgba(28, 66, 89, 0.985), rgba(15, 41, 59, 0.985));
+}
+
 /* Fondo del documento (visible fuera del .app-backdrop en navegador). */
 html[data-theme="midnight"]:not(.tauri) {
   background: #000000;
@@ -465,6 +511,10 @@ html[data-theme="light"]:not(.tauri) {
 
 html[data-theme="gold"]:not(.tauri) {
   background: #080604;
+}
+
+html[data-theme="abyss"]:not(.tauri) {
+  background: #0b2233;
 }
 
 /* ------------------------------------------------------------------ */
@@ -512,6 +562,28 @@ html.tauri[data-theme="gold"] .app-backdrop {
     rgba(12, 10, 7, 0.88);
 }
 
+html[data-theme="abyss"] .app-backdrop {
+  background:
+    radial-gradient(1300px 720px at 86% -8%, rgba(130, 200, 222, 0.42), transparent 60%),
+    radial-gradient(1000px 620px at 4% 106%, rgba(6, 34, 52, 0.7), transparent 62%),
+    radial-gradient(900px 480px at 62% 108%, rgba(116, 190, 214, 0.25), transparent 64%),
+    linear-gradient(150deg, #1a455f 0%, #12354b 36%, #0c2739 66%, #081b29 100%);
+}
+
+html.tauri[data-theme="abyss"] .app-backdrop {
+  background:
+    radial-gradient(1300px 720px at 86% -8%, rgba(130, 200, 222, 0.38), transparent 60%),
+    radial-gradient(1000px 620px at 4% 106%, rgba(6, 34, 52, 0.6), transparent 62%),
+    radial-gradient(900px 480px at 62% 108%, rgba(116, 190, 214, 0.2), transparent 64%),
+    linear-gradient(
+      150deg,
+      rgba(26, 69, 95, 0.9) 0%,
+      rgba(18, 53, 75, 0.88) 36%,
+      rgba(12, 39, 57, 0.9) 66%,
+      rgba(8, 27, 41, 0.92) 100%
+    );
+}
+
 /* ------------------------------------------------------------------ */
 /* Wordmark por tema                                                   */
 /* ------------------------------------------------------------------ */
@@ -531,6 +603,14 @@ html[data-theme="gold"] .brand-wordmark {
   filter: drop-shadow(0 0 10px rgba(212, 166, 74, 0.35));
 }
 
+html[data-theme="abyss"] .brand-wordmark {
+  background: linear-gradient(95deg, #f4fbff 0%, #8fe9d0 34%, #8fd0f0 66%, #f4b6bd 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 0 10px rgba(114, 227, 191, 0.35));
+}
+
 /* ------------------------------------------------------------------ */
 /* Selección, scrollbars y componentes base en tema claro              */
 /* ------------------------------------------------------------------ */
@@ -540,6 +620,10 @@ html[data-theme="light"] ::selection {
 
 html[data-theme="gold"] ::selection {
   background: rgba(212, 166, 74, 0.28);
+}
+
+html[data-theme="abyss"] ::selection {
+  background: rgba(114, 227, 191, 0.28);
 }
 
 html[data-theme="light"] * {
@@ -618,6 +702,28 @@ html[data-theme="gold"] .spotlight::before {
     420px circle at var(--mx, 30%) var(--my, 0%),
     rgba(212, 166, 74, 0.1),
     rgba(251, 191, 36, 0.03) 38%,
+    transparent 62%
+  );
+}
+
+html[data-theme="abyss"] .asset-glow {
+  background:
+    linear-gradient(90deg, rgba(114, 227, 191, 0.16), rgba(114, 227, 191, 0.03) 55%, transparent);
+  box-shadow:
+    inset 0 0 0 1px rgba(114, 227, 191, 0.26),
+    0 0 22px -10px rgba(114, 227, 191, 0.55);
+}
+
+html[data-theme="abyss"] .asset-glow::before {
+  background: linear-gradient(180deg, #72e3bf, #bdf6e6);
+  box-shadow: 0 0 12px rgba(114, 227, 191, 0.8);
+}
+
+html[data-theme="abyss"] .spotlight::before {
+  background: radial-gradient(
+    420px circle at var(--mx, 30%) var(--my, 0%),
+    rgba(114, 227, 191, 0.12),
+    rgba(130, 200, 222, 0.07) 38%,
     transparent 62%
   );
 }
@@ -731,6 +837,64 @@ html[data-theme="gold"] [class~="bg-[#0B0D12]/60"] {
 html[data-theme="midnight"] [class~="bg-[#0B0D12]/55"],
 html[data-theme="midnight"] [class~="bg-[#0B0D12]/60"] {
   background-color: rgba(6, 6, 8, 0.6);
+}
+
+html[data-theme="abyss"] [class~="bg-[#0B0D12]/55"],
+html[data-theme="abyss"] [class~="bg-[#0B0D12]/60"] {
+  background-color: rgba(9, 30, 45, 0.64);
+  -webkit-backdrop-filter: var(--glass-blur-soft);
+  backdrop-filter: var(--glass-blur-soft);
+}
+
+html[data-theme="abyss"] [class~="bg-[#0B0D12]/95"] {
+  background-color: rgba(9, 30, 45, 0.92);
+}
+
+/* Laboratorio: su lienzo oscuro pasa a azul petróleo con la luz del tema. */
+html[data-theme="abyss"] [class~="bg-[#0A0B0F]"] {
+  background-color: #0c2436;
+  background-image:
+    radial-gradient(1100px 560px at 88% -10%, rgba(130, 200, 222, 0.18), transparent 62%),
+    radial-gradient(900px 480px at 4% 108%, rgba(6, 34, 52, 0.55), transparent 64%),
+    linear-gradient(160deg, #11334c 0%, #0c2436 42%, #081b2a 100%);
+}
+
+html[data-theme="abyss"] [class~="bg-[#0A0B0F]/95"] {
+  background-color: rgba(12, 36, 54, 0.96);
+}
+
+/* Botones de acción: verde menta en compra y rosa empolvado en venta. */
+html[data-theme="abyss"] [class~="bg-[#22C55E]"] {
+  background-color: #72e3bf;
+  color: #052a24;
+  box-shadow: 0 10px 26px -14px rgba(114, 227, 191, 0.85);
+}
+
+html[data-theme="abyss"] [class~="bg-[#22C55E]"]:hover {
+  background-color: #8aeccd;
+}
+
+html[data-theme="abyss"] [class~="bg-[#22C55E]"]:active {
+  background-color: #5bd2ad;
+}
+
+html[data-theme="abyss"] [class~="bg-[#EF4444]"] {
+  background-color: #f19aa4;
+  color: #3a0d13;
+  box-shadow: 0 10px 26px -14px rgba(241, 154, 164, 0.8);
+}
+
+html[data-theme="abyss"] [class~="bg-[#EF4444]"]:hover {
+  background-color: #f6afb7;
+}
+
+html[data-theme="abyss"] [class~="bg-[#EF4444]"]:active {
+  background-color: #e2868f;
+}
+
+/* Halo del logotipo en el tono menta del tema. */
+html[data-theme="abyss"] [class~="shadow-[0_0_22px_-3px_rgba(34,211,238,0.65)]"] {
+  box-shadow: 0 0 22px -3px rgba(114, 227, 191, 0.6);
 }
 
 /* Otros colores fijos que quedarían ilegibles sobre claro. */

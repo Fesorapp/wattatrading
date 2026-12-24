@@ -487,7 +487,7 @@ export interface ToastItem {
 /* Apariencia                                                          */
 /* ------------------------------------------------------------------ */
 
-export type ThemeId = "cyber" | "midnight" | "light" | "gold";
+export type ThemeId = "cyber" | "midnight" | "light" | "gold" | "abyss";
 export type ColorSchemeId = "classic" | "colorblind" | "mono";
 export type DensityId = "compact" | "normal" | "spacious";
 export type RadiusId = "sharp" | "soft" | "round";

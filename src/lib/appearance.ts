@@ -39,6 +39,12 @@ export const THEME_OPTIONS: ThemeOption[] = [
     description: "Oscuro cálido con acentos oro y ámbar.",
     swatches: ["#0c0a07", "#1a1610", "#f5efe2", "#d4a64a"],
   },
+  {
+    id: "abyss",
+    label: "Abisal",
+    description: "Azul petróleo profundo con paneles de vidrio, verde menta y rosa empolvado.",
+    swatches: ["#0b2233", "#1a4055", "#eaf4f8", "#72e3bf"],
+  },
 ];
 
 export const COLOR_SCHEME_OPTIONS: Array<{

@@ -85,7 +85,7 @@ export const DEFAULT_DRAWING_TOOLS: DrawingToolSettings = {
   stayInMode: false,
 };
 
-const THEME_IDS = ["cyber", "midnight", "light", "gold"] as const;
+const THEME_IDS = ["cyber", "midnight", "light", "gold", "abyss"] as const;
 const COLOR_SCHEMES = ["classic", "colorblind", "mono"] as const;
 const DENSITIES = ["compact", "normal", "spacious"] as const;
 const RADII = ["sharp", "soft", "round"] as const;
