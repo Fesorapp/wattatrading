@@ -17,6 +17,9 @@ export interface LabMetricsInput {
   commissionBps: number;
   halfSpreadBps: number;
   slippageBps: number;
+  pipSize?: number;
+  halfSpreadPips?: number;
+  slippagePips?: number;
   /** Curva de capital del tramo evaluado (desde tradeFromBar). */
   equity: number[];
   /** Caída porcentual respecto al pico, del tramo evaluado. */
@@ -171,7 +174,12 @@ export function computeMetrics(input: LabMetricsInput): LabMetricsResult {
   let buyHoldNetPct = 0;
   if (Number.isFinite(firstOpen) && firstOpen > 0 && Number.isFinite(lastClose)) {
     buyHoldGrossPct = (lastClose / firstOpen - 1) * 100;
-    const costBps = input.halfSpreadBps + input.slippageBps;
+    const pipCostBps =
+      input.pipSize !== undefined && input.pipSize > 0
+        ? (((input.halfSpreadPips ?? 0) + (input.slippagePips ?? 0)) * input.pipSize * 10_000) /
+          firstOpen
+        : 0;
+    const costBps = input.halfSpreadBps + input.slippageBps + pipCostBps;
     const commBps = input.commissionBps;
     const entryPrice = firstOpen * (1 + costBps / 10_000) * (1 + commBps / 10_000);
     const exitPrice = lastClose * (1 - costBps / 10_000) * (1 - commBps / 10_000);

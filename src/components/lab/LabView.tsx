@@ -173,6 +173,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
             templateId: payload.template.id,
             baseParams: payload.params,
             axesText: payload.sweepAxes,
+            execution: payload.execution,
             meta: payload.meta,
             onProgress: (info) => {
               if (cancelledRef.current || runTokenRef.current !== token) return;
@@ -214,6 +215,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
         const result = await runExperiment({
           templateId: payload.template.id,
           params: payload.params,
+          execution: payload.execution,
           meta: payload.meta,
           origin: "ui",
           onProgress: (pct) => {
@@ -656,6 +658,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
               visibleCount={cursorSafe}
               isBars={split}
               events={experiment.run.events}
+              side={experiment.template.execution.allowedSide}
             />
             <ReplayBar
               cursor={cursorSafe}

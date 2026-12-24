@@ -25,9 +25,9 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import { ShieldAlert } from "lucide-react";
-import type { LabEvent } from "@/lib/lab/engine/types";
+import type { LabAllowedSide, LabEvent } from "@/lib/lab/engine/types";
 import type { LabBars } from "@/lib/lab/history";
-import { formatLabPrice, formatLabTime } from "@/lib/lab/replay";
+import { formatLabPrice, formatLabTime, formatSideRule } from "@/lib/lab/replay";
 import { Badge } from "@/components/ui/badge";
 
 export interface LabChartProps {
@@ -36,8 +36,10 @@ export interface LabChartProps {
   visibleCount: number;
   /** Total de velas jugables del tramo en muestra. */
   isBars: number;
-  /** Eventos del run (para marcar compras y salidas ya visibles). */
+  /** Eventos del run (para marcar entradas y salidas ya visibles). */
   events?: LabEvent[];
+  /** Lado configurado en la ejecución del experimento. */
+  side?: LabAllowedSide;
 }
 
 function pricePrecision(bars: LabBars): { precision: number; minMove: number } {
@@ -47,7 +49,7 @@ function pricePrecision(bars: LabBars): { precision: number; minMove: number } {
   return { precision: 6, minMove: 0.000001 };
 }
 
-export function LabChart({ bars, visibleCount, isBars, events = [] }: LabChartProps) {
+export function LabChart({ bars, visibleCount, isBars, events = [], side = "both" }: LabChartProps) {
   const containerRef = React.useRef<HTMLDivElement | null>(null);
   const chartRef = React.useRef<IChartApi | null>(null);
   const candleRef = React.useRef<ISeriesApi<"Candlestick"> | null>(null);
@@ -248,12 +250,13 @@ export function LabChart({ bars, visibleCount, isBars, events = [] }: LabChartPr
       for (const event of events) {
         if (event.bar >= count) continue;
         if (event.kind === "entry") {
+          const short = event.side === "short";
           list.push({
             time: event.time as UTCTimestamp,
-            position: "belowBar",
-            color: "#22C55E",
-            shape: "arrowUp",
-            text: "Compra",
+            position: short ? "aboveBar" : "belowBar",
+            color: short ? "#EF4444" : "#22C55E",
+            shape: short ? "arrowDown" : "arrowUp",
+            text: short ? "Venta" : "Compra",
           });
         } else if (event.kind === "exit") {
           list.push({
@@ -285,7 +288,7 @@ export function LabChart({ bars, visibleCount, isBars, events = [] }: LabChartPr
           DEMO · SIMULACIÓN
         </Badge>
         <span className="rounded-full border border-line bg-black/35 px-2 py-0.5 text-[10px] text-muted backdrop-blur-sm">
-          Sin dinero real · solo largo
+          Sin dinero real · {formatSideRule(side).toLowerCase()}
         </span>
       </div>
       <div className="pointer-events-none absolute right-3 top-3 z-10 rounded-full border border-line bg-black/35 px-2.5 py-0.5 text-[10.5px] text-muted backdrop-blur-sm">

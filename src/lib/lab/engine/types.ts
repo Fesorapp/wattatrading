@@ -16,16 +16,24 @@ export interface LabBars {
   v: number[];
 }
 
+export type LabAllowedSide = "long" | "short" | "both";
+export type LabSafetyStopMode = "pct" | "atr" | "price";
+
 export interface LabExecution {
   initialCapital: number;
   commissionBps: number;
   halfSpreadBps: number;
   slippageBps: number;
   sizing: { type: "risk"; riskPct: number };
-  safetyStop: { mode: "pct" | "atr"; value: number };
+  /** `price` es distancia absoluta en moneda cotizada (p. ej. 0,15 JPY = 15 pips). */
+  safetyStop: { mode: LabSafetyStopMode; value: number };
   maxDrawdownPercent: number;
   fillTiming: "next_open";
-  allowedSide: "long";
+  allowedSide: LabAllowedSide;
+  /** Costes forex: si existe `pipSize`, los pips se suman a los costes en bps. */
+  pipSize?: number;
+  halfSpreadPips?: number;
+  slippagePips?: number;
 }
 
 export interface LabRunInput {
@@ -60,7 +68,7 @@ export interface LabTrade {
   exitBar: number;
   entryTime: number;
   exitTime: number;
-  side: "long";
+  side: "long" | "short";
   qty: number;
   entryPrice: number;
   exitPrice: number;
@@ -74,13 +82,18 @@ export interface LabTrade {
 }
 
 export type LabEvent =
-  | { kind: "signal"; bar: number; time: number; side: "long"; price: number }
-  | { kind: "blocked"; bar: number; time: number; reason: "short" | "cooldown" | "warmup" | "atr_warmup" }
+  | { kind: "signal"; bar: number; time: number; side: "long" | "short"; price: number }
+  | {
+      kind: "blocked";
+      bar: number;
+      time: number;
+      reason: "long" | "short" | "cooldown" | "warmup" | "atr_warmup";
+    }
   | {
       kind: "entry";
       bar: number;
       time: number;
-      side: "long";
+      side: "long" | "short";
       qty: number;
       price: number;
       stop: number;
@@ -93,7 +106,7 @@ export type LabEvent =
       kind: "exit";
       bar: number;
       time: number;
-      side: "long";
+      side: "long" | "short";
       qty: number;
       price: number;
       reason: LabExitReason;
@@ -145,7 +158,7 @@ export interface LabMetrics {
 
 export interface LabRun {
   schemaVersion: 1;
-  engineVersion: "0.1.0";
+  engineVersion: string;
   inputHash: string;
   flags: LabFlag[];
   warnings: string[];

@@ -77,6 +77,7 @@ const FLAG_LABEL: Record<LabFlag, string> = {
 };
 
 const WARNING_FLAGS: LabFlag[] = [
+  "sizedDown",
   "insufficient_sample",
   "short_sample",
   "halted",

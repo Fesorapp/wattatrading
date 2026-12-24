@@ -11,12 +11,13 @@ import {
   Unlock,
   Wallet,
 } from "lucide-react";
-import type { LabFlag, LabMetrics, LabRun } from "@/lib/lab/engine/types";
+import { LAB_LIMITS, type LabFlag, type LabMetrics, type LabRun } from "@/lib/lab/engine";
 import type { LabBars } from "@/lib/lab/history";
 import type { LabTemplate } from "@/lib/lab/templates";
 import {
   describeLabFlags,
   equityPointsUpTo,
+  formatLabCompact,
   formatLabInteger,
   formatLabMoney,
   formatLabNumber,
@@ -26,6 +27,7 @@ import {
   formatLabR,
   formatLabSignedMoney,
   formatLabSignedPercent,
+  formatStopRule,
   metricsAtCursor,
   type LabEventTone,
 } from "@/lib/lab/replay";
@@ -61,10 +63,7 @@ function signedTone(value: number | null | undefined): string {
 }
 
 function stopText(template: LabTemplate): string {
-  const { mode, value } = template.safetyStop;
-  const amount = formatLabNumber(value, value % 1 === 0 ? 0 : 1);
-  if (mode === "atr") return `${amount} × ATR(14) anclado a la entrada`;
-  return `${amount} % desde la entrada`;
+  return formatStopRule(template.execution.safetyStop, template.execution.pipSize);
 }
 
 function MetricRow({
@@ -333,7 +332,12 @@ export function LabTelemetry({
           value={formatLabMoney(state.equity)}
           tone={signedTone(state.equity - initialCapital)}
         />
-        <MetricRow label="Riesgo por operación" value="1 % (máx. 2 %)" tone="text-fg/90" hint="Fijo en la UI v1 · presupuesto de riesgo" />
+        <MetricRow
+          label="Riesgo por operación"
+          value={`${formatLabCompact(template.execution.riskPct)} % (máx. ${formatLabCompact(LAB_LIMITS.maxRiskPct)} %)`}
+          tone="text-fg/90"
+          hint="Ajustable en Ejecución · presupuesto de riesgo"
+        />
         <MetricRow
           label="Caída actual"
           value={formatLabPercent(state.drawdownPct)}
@@ -359,7 +363,10 @@ export function LabTelemetry({
         {openTrade ? (
           <div className="num mt-1 rounded-[8px] border border-line bg-white/[0.025] px-2 py-1.5 text-right text-[10.5px] leading-relaxed text-muted">
             <div>
-              <span className="text-fg/85">{formatLabQty(openTrade.qty)} u.</span> · entrada{" "}
+              <span className="font-medium text-fg/85">
+                {openTrade.side === "short" ? "Corto" : "Largo"}
+              </span>{" "}
+              · {formatLabQty(openTrade.qty)} u. · entrada{" "}
               <span className="text-fg/85">{formatLabPrice(openTrade.entryPrice)}</span> · stop{" "}
               <span className="text-fg/85">{formatLabPrice(openTrade.stopPrice)}</span>
             </div>

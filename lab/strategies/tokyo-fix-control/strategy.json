@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "tokyo-fix-control",
+  "name": "Tokyo Fix USDJPY (Control)",
+  "version": "0.1.0",
+  "level": 1,
+  "state": "borrador",
+  "family": "tokio-fix",
+  "hypothesisId": "H-005",
+  "lineage": {
+    "parent": null
+  },
+  "symbols": [
+    "USDJPY"
+  ],
+  "timeframe": "5m",
+  "params": {
+    "default": {},
+    "sweep": {}
+  },
+  "execution": {
+    "initialCapital": 10000,
+    "sizing": {
+      "type": "risk",
+      "riskPct": 0.5
+    },
+    "commissionBps": 0,
+    "halfSpreadBps": 0,
+    "slippageBps": 0,
+    "halfSpreadPips": 1,
+    "slippagePips": 0,
+    "pipSize": 0.01,
+    "fillTiming": "next_open",
+    "allowedSide": "short",
+    "safetyStop": {
+      "mode": "price",
+      "value": 0.15
+    },
+    "maxDrawdownPercent": 20
+  },
+  "requiresDataset": {
+    "kind": "forex",
+    "symbol": "USDJPY",
+    "interval": "5m"
+  },
+  "code": {
+    "file": "strategy.wrun.ts",
+    "sha256": "632cbecae131c7b9bbd5ebd658438af7be9c2872297018fc87af7fcfe54eda1f"
+  },
+  "datasetId": null,
+  "audit": {
+    "lastAuditId": null,
+    "lastVerdict": null,
+    "lastScope": null
+  },
+  "frozen": null,
+  "ruleset": "lab-rules-v2"
+}

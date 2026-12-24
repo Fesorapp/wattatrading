@@ -14,7 +14,7 @@ export interface LabQuality {
   gaps: number;
   duplicates: number;
   dropped: number;
-  gapsPolicy: "reject";
+  gapsPolicy: "reject" | "allow_forex_sessions";
   closedOnly: boolean;
 }
 
@@ -24,7 +24,7 @@ export interface LabDatasetMeta {
   exchange: string;
   symbol: string;
   interval: string;
-  kind: "spot";
+  kind: "spot" | "forex";
   from: number;
   to: number;
   bars: number;
@@ -46,7 +46,7 @@ export interface LabBars {
   v: number[];
 }
 
-export type LabExchange = "binance" | "bybit";
+export type LabExchange = "binance" | "bybit" | "candlreplay";
 
 const DESKTOP_ONLY = "El historial del Laboratorio solo está disponible en la app de escritorio.";
 
@@ -59,6 +59,9 @@ export async function labHistorySync(req: {
   symbol: string;
   interval: string;
   range: string;
+  /** Solo Candl Replay: rango explícito en fechas UTC YYYY-MM-DD (ambas incluidas). */
+  from?: string;
+  to?: string;
 }): Promise<LabDatasetMeta> {
   if (!(await hasNativeBackend())) throw new Error(DESKTOP_ONLY);
   return invoke<LabDatasetMeta>("lab_history_sync", {
@@ -66,6 +69,8 @@ export async function labHistorySync(req: {
     symbol: req.symbol,
     interval: req.interval,
     range: req.range,
+    from: req.from ?? null,
+    to: req.to ?? null,
   });
 }
 

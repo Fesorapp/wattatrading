@@ -10,7 +10,64 @@
  * - `run.equity[i]` y `run.drawdownPct[i]` corresponden a la vela
  *   `tradeFromBar + i`.
  */
-import type { LabBars, LabEvent, LabRun, LabTrade } from "./engine/types.ts";
+import type {
+  LabAllowedSide,
+  LabBars,
+  LabEvent,
+  LabRun,
+  LabTrade,
+} from "./engine/types.ts";
+
+/* ---------------------- Textos de ejecución ---------------------- */
+
+export function formatSideRule(side: LabAllowedSide): string {
+  if (side === "long") return "Solo largo";
+  if (side === "short") return "Solo corto";
+  return "Largo y corto";
+}
+
+export function formatStopRule(
+  stop: { mode: string; value: number },
+  pipSize?: number,
+): string {
+  const amount = formatLabCompact(stop.value);
+  if (stop.mode === "atr") return `${amount} × ATR(14) anclado a la entrada`;
+  if (stop.mode === "price") {
+    if (pipSize && pipSize > 0) {
+      const pips = stop.value / pipSize;
+      const pipText = formatLabNumber(pips, pips % 1 === 0 ? 0 : 1);
+      return `${pipText} pips (${formatLabCompact(stop.value, 4)}) desde la entrada`;
+    }
+    return `${amount} desde la entrada`;
+  }
+  return `${amount} % desde la entrada`;
+}
+
+export function formatCostsSummary(execution: {
+  commissionBps: number;
+  halfSpreadBps: number;
+  slippageBps: number;
+  pipSize?: number;
+  halfSpreadPips?: number;
+  slippagePips?: number;
+}): string {
+  if (execution.pipSize !== undefined) {
+    const halfSpread = execution.halfSpreadPips ?? 0;
+    const slippage = execution.slippagePips ?? 0;
+    const parts: string[] = [];
+    parts.push(
+      halfSpread > 0
+        ? `spread ${formatLabNumber(halfSpread, 2)} ${halfSpread === 1 ? "pip" : "pips"}/lado (${formatLabNumber(halfSpread * 2, 2)} ida y vuelta)`
+        : "spread 0 pips",
+    );
+    parts.push(`desliz. ${formatLabNumber(slippage, 2)} pips`);
+    if (execution.commissionBps > 0) {
+      parts.push(`comisión ${formatLabNumber(execution.commissionBps, 2)} bps`);
+    }
+    return parts.join(" · ");
+  }
+  return `comisión ${formatLabNumber(execution.commissionBps, 2)} bps · spread ${formatLabNumber(execution.halfSpreadBps, 2)} bps/lado · desliz. ${formatLabNumber(execution.slippageBps, 2)} bps`;
+}
 
 /* ---------------------- Reparto en muestra / fuera de muestra ---------------------- */
 
@@ -164,7 +221,9 @@ export function metricsAtCursor(
   const openTrade = openTradeAt(run, bar);
   const openPnl =
     openTrade && Number.isFinite(close)
-      ? openTrade.qty * (close - openTrade.entryPrice)
+      ? openTrade.side === "short"
+        ? openTrade.qty * (openTrade.entryPrice - close)
+        : openTrade.qty * (close - openTrade.entryPrice)
       : null;
   return { bar, equity, drawdownPct, close, openTrade, openPnl };
 }
@@ -368,14 +427,15 @@ export function describeLabEvent(
       };
     case "entry": {
       const sized = event.sizedDown ? " Tamaño reducido por el tope de capital." : "";
+      const short = event.side === "short";
       return {
         kind: "entry",
-        tone: "up",
-        title: "Compra simulada",
+        tone: short ? "down" : "up",
+        title: short ? "Venta en corto simulada" : "Compra simulada",
         text:
-          `Compra simulada: ${formatLabQty(event.qty)} unidades a ${formatLabPrice(event.price)}. ` +
+          `${short ? "Venta en corto" : "Compra"} simulada: ${formatLabQty(event.qty)} unidades a ${formatLabPrice(event.price)}. ` +
           `Stop de seguridad en ${formatLabPrice(event.stop)}; riesgo ${formatLabMoney(event.riskAmount)} ` +
-          `(${formatLabCompact(event.riskPct)} % del capital).${sized}`,
+          `(objetivo ${formatLabCompact(event.riskPct)} % del capital).${sized}`,
         detail: "entry",
       };
     }
@@ -419,7 +479,11 @@ export function describeLabEvent(
       switch (event.reason) {
         case "short":
           title = "Orden de venta descartada";
-          text = "Orden de venta descartada: esta versión solo opera en largo.";
+          text = "Orden de venta descartada: esta ejecución solo opera en largo.";
+          break;
+        case "long":
+          title = "Orden de compra descartada";
+          text = "Orden de compra descartada: esta ejecución solo opera en corto.";
           break;
         case "cooldown":
           text = "Entrada bloqueada por la pausa tras dos pérdidas consecutivas.";

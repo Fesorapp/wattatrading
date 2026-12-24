@@ -10,6 +10,7 @@ Nota Maestra del Estratega. Una hipótesis registrada aquí es **texto inmutable
 - **Una hipótesis fallida no se reescribe**: se marca como descartada y, si hay algo que rescatar, se registra otra hipótesis o un clon.
 - Una estrategia no se considera «rentable» en N1: con < 10 operaciones cerradas se etiqueta «muestra insuficiente».
 - Mercado v1: spot long/flat; sin cortos, funding, margen ni apalancamiento.
+- **v2 (`lab-rules-v2`)**: permite cortos y forex (USDJPY 5M de Candl Replay) con perfiles de ejecución editables por plantilla; los costes siguen siendo obligatorios y no nulos. Las estrategias cripto de v1 conservan su perfil 5/1/2 bps y solo largo.
 
 ## Índice de estrategias
 
@@ -18,6 +19,8 @@ Nota Maestra del Estratega. Una hipótesis registrada aquí es **texto inmutable
 | `cruce-emas-2atr` | Cruce de EMAs con stop ATR | 0.1.0 | N1 | borrador | raíz | — |
 | `rsi-reversion` | Reversión RSI con stop fijo | 0.1.0 | N1 | borrador | raíz | — |
 | `donchian-ruptura` | Ruptura Donchian con trailing ATR | 0.1.0 | N1 | borrador | raíz | — |
+| `tokyo-fix-gotobi` | Tokyo Fix USDJPY (Gotobi) | 0.1.0 | N1 | borrador | raíz | — |
+| `tokyo-fix-control` | Tokyo Fix USDJPY (Control) | 0.1.0 | N1 | borrador | raíz | — |
 
 (El detalle vive en `strategies/<strategy-id>/strategy.json`; esta tabla es el índice de lectura.)
 
@@ -62,6 +65,35 @@ Nota Maestra del Estratega. Una hipótesis registrada aquí es **texto inmutable
 - **Estado**: registrada, pendiente de ejecutar.
 - **Estrategia**: `donchian-ruptura` (v0.1.0).
 
+### H-004 · Reversión del fixing de Tokio en fechas Gotobi (USDJPY)
+
+- **Familia**: anomalía de calendario / fixing de Tokio (`tokio-fix`).
+- **Tesis**: «En fechas Gotobi, el flujo de fixing de las 09:55 JST lleva al USDJPY a un extremo de corto plazo que se revierte hacia las 11:00 JST; un corto de 00:55 a 02:00 UTC captura esa reversión.»
+- **Mecanismo**: en los días 5, 10, 15, 20, 25, 30 o último del mes abundan los flujos corporativos de exportadores y fondos de pensiones japoneses antes del fixing; tras el fixing, el flujo se agota y el precio tiende a corregir. No se filtra por festivos japoneses y un Gotobi en fin de semana se salta, nunca se traslada.
+- **Mercado / horizonte**: forex USDJPY, velas de 5M UTC (Candl Replay), 2022-01-01 → 2026-11-12; horizonte de ~1 h 5 min por operación.
+- **Reglas**: fecha de Tokio laborable con día 5, 10, 15, 20, 25, 30 o último del mes; señal al cierre de la vela 00:50 UTC; entrada en la apertura de 00:55 UTC; stop de seguridad a 15 pips (0,15 en USDJPY) anclado a la entrada; salida al cierre de la vela 01:55 UTC con llenado en la apertura de 02:00 UTC; máximo una operación por fecha; solo corto.
+- **Ejecución**: riesgo 0,5 %, capital 10.000, caída máxima 20 %, spread 1 pip por lado (2 pips ida y vuelta), comisión 0, deslizamiento 0; todos editables en Ejecución. Sin apalancamiento (regla v2): el tope de capital limita el corto a ~86–100 unidades y lo marca `sizedDown`; el riesgo efectivo ronda 0,1–0,15 % y el R/expectancy por operación no cambian.
+- **Parámetros (0)**: sin parámetros ajustables; las reglas de calendario y horario son fijas.
+- **Predicción falsable**: con la ejecución base y datos 5M (no ticks), el tramo OOS (último 30 %) debe dar PF ≥ 1,20, neto > 0 y expectancy R > 0 tras costes; el control H-005 debe rendir peor. Si el OOS da PF < 1,20 o neto ≤ 0, la hipótesis queda falsada.
+- **Referencia externa**: EA ForexLab, `open-source-forex-ea`, experimento `tokyo-fix-usdjpy-h1-darwinex-2022-2026` (resultado publicado: 264 operaciones, PF 1,77, neto $401,28, MaxDD 7,44 % en ticks reales; no es OOS ni fue replicado por el autor). Implementación propia en wrun-ts.
+- **`registeredAt`**: 2026-12-24.
+- **Estado**: registrada, pendiente de ejecutar.
+- **Estrategia**: `tokyo-fix-gotobi` (v0.1.0).
+
+### H-005 · Control negativo: mismo corto en días laborables no Gotobi
+
+- **Familia**: control de calendario (`tokio-fix`).
+- **Tesis**: «Si la ventaja de H-004 viene del efecto Gotobi, el mismo corto de 00:55 a 02:00 UTC en días laborables no Gotobi tendrá un PF y una expectancy inferiores, cercanos a la deriva general del horario.»
+- **Mecanismo**: control negativo con idéntico horario, stop, costes y ejecución que H-004. Aísla el efecto calendario de cualquier sesgo direccional general del USDJPY en la ventana de Tokio.
+- **Mercado / horizonte**: forex USDJPY, velas de 5M UTC (Candl Replay), 2022-01-01 → 2026-11-12; horizonte de ~1 h 5 min por operación.
+- **Reglas**: fecha de Tokio laborable que **no** es Gotobi (distinto de 5, 10, 15, 20, 25, 30 y del último día del mes); misma señal, entrada, salida, stop de 15 pips y una operación por fecha; solo corto.
+- **Ejecución**: idéntica a H-004 (riesgo 0,5 %, spread 2 pips ida y vuelta, sin comisión ni deslizamiento; editable en Ejecución).
+- **Parámetros (0)**.
+- **Predicción falsable**: su PF OOS debe ser al menos 0,20 inferior al de H-004 y su expectancy R ≤ 0 (o claramente menor). Si el control iguala o supera a Gotobi, el calendario no aporta ventaja y H-004 queda en duda aunque su PF sea alto.
+- **`registeredAt`**: 2026-12-24.
+- **Estado**: registrada, pendiente de ejecutar.
+- **Estrategia**: `tokyo-fix-control` (v0.1.0).
+
 ## Hipótesis descartadas
 
 _Ninguna todavía._
@@ -72,6 +104,8 @@ _Ninguna todavía._
 cruce-emas-2atr (raíz)
 rsi-reversion (raíz)
 donchian-ruptura (raíz)
+tokyo-fix-gotobi (raíz)
+tokyo-fix-control (raíz)
 ```
 
 ## Próximos experimentos
@@ -79,3 +113,5 @@ donchian-ruptura (raíz)
 1. Preflight de H-001/H-002/H-003 (N1): comprobar código compilable, stop de seguridad, riesgo ≤ 2 % y costes no nulos.
 2. Run IS de las tres plantillas y, solo si pasan muestra mínima, congelar y revelar el OOS una única vez.
 3. Auditoría N1 → N2 de la primera candidata que cumpla los umbrales de `rulesets/lab-rules-v1.json`.
+4. Sincronizar USDJPY 5M (Candl Replay, 2022-01-01 → 2026-11-12), ejecutar IS de H-004 y H-005 con el perfil `lab-rules-v2` y revelar el OOS una sola vez por experimento.
+5. Comparar Gotobi contra control (PF, expectancy R y neto OOS) antes de cualquier auditoría N1 → N2.

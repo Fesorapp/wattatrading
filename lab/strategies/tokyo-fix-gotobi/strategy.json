@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "tokyo-fix-gotobi",
+  "name": "Tokyo Fix USDJPY (Gotobi)",
+  "version": "0.1.0",
+  "level": 1,
+  "state": "borrador",
+  "family": "tokio-fix",
+  "hypothesisId": "H-004",
+  "lineage": {
+    "parent": null
+  },
+  "symbols": [
+    "USDJPY"
+  ],
+  "timeframe": "5m",
+  "params": {
+    "default": {},
+    "sweep": {}
+  },
+  "execution": {
+    "initialCapital": 10000,
+    "sizing": {
+      "type": "risk",
+      "riskPct": 0.5
+    },
+    "commissionBps": 0,
+    "halfSpreadBps": 0,
+    "slippageBps": 0,
+    "halfSpreadPips": 1,
+    "slippagePips": 0,
+    "pipSize": 0.01,
+    "fillTiming": "next_open",
+    "allowedSide": "short",
+    "safetyStop": {
+      "mode": "price",
+      "value": 0.15
+    },
+    "maxDrawdownPercent": 20
+  },
+  "requiresDataset": {
+    "kind": "forex",
+    "symbol": "USDJPY",
+    "interval": "5m"
+  },
+  "code": {
+    "file": "strategy.wrun.ts",
+    "sha256": "ba05c10feb63335e19940538066beda3eccfd02cc859ecf613e6f2edf0acfc72"
+  },
+  "datasetId": null,
+  "audit": {
+    "lastAuditId": null,
+    "lastVerdict": null,
+    "lastScope": null
+  },
+  "frozen": null,
+  "ruleset": "lab-rules-v2"
+}

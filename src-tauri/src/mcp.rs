@@ -391,14 +391,14 @@ fn tools() -> Vec<Value> {
         tool(
             "wata_lab_templates",
             "Plantillas y datasets del Laboratorio",
-            "Lista las plantillas de estrategia del Laboratorio (id, versión, parámetros con rango y paso, reglas y stop de seguridad), los datasets disponibles (demo y historial local sincronizado) y las reglas fijas del harness: reparto IS/OOS 70/30, costes 5+1+2 bps, riesgo 1 %, solo largo, llenado en apertura siguiente. Requiere la app abierta. Empieza siempre por aquí para conocer templateId y datasetId.",
+            "Lista las plantillas de estrategia del Laboratorio (id, versión, parámetros con rango y paso, reglas, perfil de ejecución y dataset requerido si lo hay), los datasets disponibles (demo, Binance/Bybit y Candl Replay USDJPY 5M) y las reglas del harness: reparto IS/OOS 70/30, ejecución editable por plantilla (riesgo, stop, lado y costes no nulos en bps o pips) y llenado en apertura siguiente. Requiere la app abierta. Empieza siempre por aquí para conocer templateId y datasetId.",
             json!({}),
             &[],
         ),
         tool(
             "wata_lab_run",
             "Ejecutar experimento del Laboratorio",
-            "Ejecuta una estrategia en el harness del Laboratorio sobre el tramo en muestra (IS, primeras 70 % velas) y guarda el experimento en el historial con su inputHash. Indica templateId (plantilla existente con un params válido) o source (código wrun-ts nuevo con onBar(); ejecución por defecto: stop de seguridad 4 % y caída máxima 20 %). Devuelve métricas IS, avisos, id del experimento y una muestra de operaciones. El OOS queda congelado: solo wata_lab_reveal_oos lo revela, una sola vez. Requiere la app abierta.",
+            "Ejecuta una estrategia en el harness del Laboratorio sobre el tramo en muestra (IS, primeras 70 % velas) y guarda el experimento en el historial con su inputHash. Indica templateId (plantilla existente con un params válido) o source (código wrun-ts nuevo con onBar(); ejecución por defecto: stop de seguridad 4 % y caída máxima 20 %). En plantillas puedes pasar execution para ajustar riesgo, stop, lado y costes; los costes deben ser mayores que cero. Devuelve métricas IS, avisos, id del experimento y una muestra de operaciones. El OOS queda congelado: solo wata_lab_reveal_oos lo revela, una sola vez. Requiere la app abierta.",
             json!({
                 "templateId": { "type": "string", "description": "Id de plantilla (p. ej. cruce-emas-2atr). Alternativa a source." },
                 "source": { "type": "string", "description": "Código wrun-ts nuevo de la estrategia. Alternativa a templateId." },
@@ -406,6 +406,7 @@ fn tools() -> Vec<Value> {
                 "strategyId": { "type": "string", "description": "Id estable opcional para una estrategia con source." },
                 "strategyVersion": { "type": "string", "description": "Versión opcional para una estrategia con source (por defecto 0.1.0)." },
                 "params": { "type": "object", "description": "Valores de parámetros: { \"rapida\": 20, \"lenta\": 50 }. Si faltan, se usan los valores por defecto." },
+                "execution": { "type": "object", "description": "Ajustes opcionales de ejecución sobre la plantilla: riskPct, safetyStop {mode, value}, allowedSide (long/short/both), commissionBps, halfSpreadBps, slippageBps y, en plantillas forex, halfSpreadPips y slippagePips." },
                 "datasetId": { "type": "string", "description": "Dataset del Laboratorio (ver wata_lab_templates). Por defecto el dataset demo." },
                 "tradeLimit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Operaciones cerradas a devolver en la respuesta (por defecto 10)." }
             }),
@@ -738,6 +739,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
                     "strategyId",
                     "strategyVersion",
                     "params",
+                    "execution",
                     "datasetId",
                     "tradeLimit",
                 ],
@@ -755,6 +757,9 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
             }
             if params.get("params").is_some_and(|value| !value.is_object()) {
                 return Err("'params' debe ser un objeto { nombre: valor }.".into());
+            }
+            if params.get("execution").is_some_and(|value| !value.is_object()) {
+                return Err("'execution' debe ser un objeto con los campos editables.".into());
             }
             if let Some(limit) = params.get("tradeLimit") {
                 let valid = limit

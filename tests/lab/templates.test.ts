@@ -1,11 +1,19 @@
+/// <reference types="node" />
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LAB_TEMPLATES, getLabTemplate, type LabTemplate } from "../../src/lib/lab/templates.ts";
+import {
+  makeExecution,
+  resolveExecutionOverrides,
+  strategyFromTemplate,
+  templateDatasetError,
+} from "../../src/lib/lab/harness.ts";
 import { describeStrategy, runLab } from "../../src/lib/lab/engine/index.ts";
 import type { LabBars, LabExecution, LabRunInput } from "../../src/lib/lab/engine/types.ts";
+import type { LabDatasetMeta } from "../../src/lib/lab/history.ts";
 
 const SLOW = { timeout: 120_000 };
 
@@ -70,26 +78,18 @@ function syntheticBars(count = 300): LabBars {
 }
 
 function executionFor(template: LabTemplate): LabExecution {
-  return {
-    initialCapital: 10_000,
-    commissionBps: 5,
-    halfSpreadBps: 1,
-    slippageBps: 2,
-    sizing: { type: "risk", riskPct: 1 },
-    safetyStop: template.safetyStop,
-    maxDrawdownPercent: template.maxDrawdownPercent,
-    fillTiming: "next_open",
-    allowedSide: "long",
-  };
+  return makeExecution(template);
 }
 
 /* ---------------------- 1. Coherencia de archivos ---------------------- */
 
 test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () => {
-  assert.equal(LAB_TEMPLATES.length, 3);
+  assert.equal(LAB_TEMPLATES.length, 5);
   assert.equal(getLabTemplate("cruce-emas-2atr")?.family, "cruce-emas");
   assert.equal(getLabTemplate("rsi-reversion")?.family, "reversion");
   assert.equal(getLabTemplate("donchian-ruptura")?.family, "ruptura");
+  assert.equal(getLabTemplate("tokyo-fix-gotobi")?.family, "tokio-fix");
+  assert.equal(getLabTemplate("tokyo-fix-control")?.family, "tokio-fix");
   assert.equal(getLabTemplate("no-existe"), undefined);
 
   const ids = new Set<string>();
@@ -103,7 +103,12 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
     assert.equal(wrun, template.source, `${template.id}: strategy.wrun.ts debe ser el texto exacto de source`);
     assert.ok(wrun.startsWith("//@lang=wrun-ts"), `${template.id}: falta el marcador //@lang=wrun-ts`);
     assert.ok(!/\bstrategy\s*\(/.test(wrun), `${template.id}: no debe declarar strategy(...)`);
-    assert.ok(!/\bstrategy\.short\b/.test(wrun), `${template.id}: solo largo, sin strategy.short`);
+    if (template.family === "tokio-fix") {
+      assert.ok(/\bstrategy\.short\b/.test(wrun), `${template.id}: debe usar strategy.short`);
+      assert.ok(!/\bstrategy\.long\b/.test(wrun), `${template.id}: no debe abrir largos`);
+    } else {
+      assert.ok(!/\bstrategy\.short\b/.test(wrun), `${template.id}: solo largo, sin strategy.short`);
+    }
 
     const described = describeStrategy(template.source);
     assert.equal(described.hasStrategy, false, `${template.id}: el motor impone la ejecución`);
@@ -127,7 +132,19 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
       version: string;
       family: string;
       hypothesisId: string;
-      execution: { safetyStop: LabTemplate["safetyStop"]; allowedSide: string; maxDrawdownPercent: number };
+      execution: {
+        sizing: { type: string; riskPct: number };
+        safetyStop: LabTemplate["execution"]["safetyStop"];
+        allowedSide: string;
+        maxDrawdownPercent: number;
+        commissionBps: number;
+        halfSpreadBps: number;
+        slippageBps: number;
+        pipSize?: number;
+        halfSpreadPips?: number;
+        slippagePips?: number;
+      };
+      requiresDataset?: LabTemplate["requiresDataset"];
       params: { default: Record<string, number> };
       code: { file: string; sha256: string };
       ruleset: string;
@@ -138,12 +155,44 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
     assert.equal(strategy.version, template.version);
     assert.equal(strategy.family, template.family);
     assert.equal(strategy.hypothesisId, template.hypothesisId);
-    assert.equal(strategy.ruleset, "lab-rules-v1");
+    const expectedRuleset = template.family === "tokio-fix" ? "lab-rules-v2" : "lab-rules-v1";
+    assert.equal(strategy.ruleset, expectedRuleset);
     assert.equal(strategy.code.file, "strategy.wrun.ts");
     assert.equal(strategy.code.sha256, sha256Hex(wrun), `${template.id}: sha256 de strategy.json`);
-    assert.deepEqual(strategy.execution.safetyStop, template.safetyStop);
-    assert.equal(strategy.execution.allowedSide, "long");
-    assert.equal(strategy.execution.maxDrawdownPercent, 20);
+    assert.deepEqual(strategy.execution.safetyStop, template.execution.safetyStop);
+    assert.equal(strategy.execution.allowedSide, template.execution.allowedSide);
+    assert.equal(strategy.execution.maxDrawdownPercent, template.execution.maxDrawdownPercent);
+    assert.equal(strategy.execution.sizing.riskPct, template.execution.riskPct);
+    assert.equal(strategy.execution.commissionBps, template.execution.commissionBps);
+    assert.equal(strategy.execution.halfSpreadBps, template.execution.halfSpreadBps);
+    assert.equal(strategy.execution.slippageBps, template.execution.slippageBps);
+    if (template.execution.pipSize !== undefined) {
+      assert.equal(strategy.execution.pipSize, template.execution.pipSize);
+      assert.equal(strategy.execution.halfSpreadPips, template.execution.halfSpreadPips);
+      assert.equal(strategy.execution.slippagePips, template.execution.slippagePips);
+    }
+    assert.deepEqual(strategy.requiresDataset, template.requiresDataset);
+
+    const profile = template.execution;
+    if (template.family === "tokio-fix") {
+      assert.equal(profile.riskPct, 0.5);
+      assert.equal(profile.allowedSide, "short");
+      assert.deepEqual(profile.safetyStop, { mode: "price", value: 0.15 });
+      assert.equal(profile.pipSize, 0.01);
+      assert.equal(profile.halfSpreadPips, 1);
+      assert.equal(profile.slippagePips, 0);
+      assert.equal(profile.commissionBps, 0);
+      assert.deepEqual(template.requiresDataset, { kind: "forex", symbol: "USDJPY", interval: "5m" });
+      assert.equal(template.params.length, 0);
+    } else {
+      assert.equal(profile.riskPct, 1);
+      assert.equal(profile.allowedSide, "long");
+      assert.equal(profile.commissionBps, 5);
+      assert.equal(profile.halfSpreadBps, 1);
+      assert.equal(profile.slippageBps, 2);
+      assert.equal(profile.pipSize, undefined);
+      assert.equal(template.requiresDataset, undefined);
+    }
     assert.deepEqual(
       strategy.params.default,
       Object.fromEntries(template.params.map((param) => [param.name, param.value])),
@@ -156,10 +205,11 @@ test("las plantillas coinciden con lab/strategies: fuente, params y sha256", () 
 
 /* ---------------------- 2. Ejecución real sobre 300 velas ---------------------- */
 
-test("las plantillas compilan, terminan, operan y nunca abren cortos en 300 velas sintéticas", SLOW, async (t) => {
+test("las plantillas compilan, terminan y respetan su lado permitido en 300 velas sintéticas", SLOW, async (t) => {
   const withTrades: string[] = [];
 
   for (const template of LAB_TEMPLATES) {
+    const isShort = template.execution.allowedSide === "short";
     const bars = syntheticBars(300);
     const params = Object.fromEntries(template.params.map((param) => [param.name, param.value]));
     const input: LabRunInput = {
@@ -173,7 +223,7 @@ test("las plantillas compilan, terminan, operan y nunca abren cortos en 300 vela
     const run = await runLab(input);
 
     assert.equal(run.schemaVersion, 1);
-    assert.equal(run.engineVersion, "0.1.0");
+    assert.equal(run.engineVersion, "0.2.0");
     assert.equal(run.equity.length, 300, `${template.id}: curva de capital completa`);
     assert.equal(run.drawdownPct.length, 300, `${template.id}: drawdown completo`);
     assert.ok(
@@ -182,32 +232,200 @@ test("las plantillas compilan, terminan, operan y nunca abren cortos en 300 vela
     );
     assert.ok(run.metrics.status !== "halted", `${template.id}: no debe detenerse por ruina`);
 
-    // Solo largo: ninguna operación corta, ningún fill de venta de entrada ni
-    // bloqueo por corto.
     for (const trade of run.trades) {
-      assert.equal(trade.side, "long", `${template.id}: operación no larga`);
+      assert.equal(trade.side, isShort ? "short" : "long", `${template.id}: lado de la operación`);
       assert.ok(trade.qty > 0, `${template.id}: cantidad positiva`);
       assert.ok(trade.riskAmount > 0, `${template.id}: riesgo positivo`);
     }
     for (const fill of run.fills) {
-      if (fill.kind === "entry") assert.equal(fill.side, "buy", `${template.id}: entrada comprada`);
-      if (fill.kind === "exit") assert.equal(fill.side, "sell", `${template.id}: salida vendida`);
+      if (fill.kind === "entry") {
+        assert.equal(fill.side, isShort ? "sell" : "buy", `${template.id}: fill de entrada`);
+      }
+      if (fill.kind === "exit") {
+        assert.equal(fill.side, isShort ? "buy" : "sell", `${template.id}: fill de salida`);
+      }
     }
     for (const event of run.events) {
       if (event.kind === "signal" || event.kind === "entry") {
-        assert.equal(event.side, "long", `${template.id}: señal/entrada larga`);
+        assert.equal(event.side, isShort ? "short" : "long", `${template.id}: señal/entrada`);
       }
       if (event.kind === "blocked") {
-        assert.notEqual(event.reason, "short", `${template.id}: no debe intentar cortos`);
+        const blockedReason = isShort ? "long" : "short";
+        assert.notEqual(event.reason, blockedReason, `${template.id}: no debe intentar el lado opuesto`);
       }
     }
 
-    if (run.trades.length >= 1) withTrades.push(template.id);
+    if (!isShort && run.trades.length >= 1) withTrades.push(template.id);
     t.diagnostic(`${template.id}: ${run.trades.length} operaciones, ${run.flags.join(",") || "sin flags"}`);
   }
 
   assert.ok(
     withTrades.length >= 2,
-    `al menos 2 de 3 plantillas deben operar; operaron: ${withTrades.join(", ") || "ninguna"}`,
+    `al menos 2 de 3 plantillas cripto deben operar; operaron: ${withTrades.join(", ") || "ninguna"}`,
   );
+});
+
+/* ---------------------- 3. v2: ejecución editable, dataset y Tokyo Fix ---------------------- */
+
+test("resolveExecutionOverrides valida, aplica y exige costes no nulos", () => {
+  const template = getLabTemplate("tokyo-fix-gotobi")!;
+  const overrides = resolveExecutionOverrides(template, {
+    riskPct: 0.75,
+    allowedSide: "both",
+    safetyStop: { mode: "price", value: 0.2 },
+    commissionBps: 0.5,
+    halfSpreadPips: 1.5,
+    slippagePips: 0.25,
+  });
+  const execution = makeExecution(template, overrides);
+  assert.equal(execution.sizing.riskPct, 0.75);
+  assert.equal(execution.allowedSide, "both");
+  assert.deepEqual(execution.safetyStop, { mode: "price", value: 0.2 });
+  assert.equal(execution.commissionBps, 0.5);
+  assert.equal(execution.halfSpreadPips, 1.5);
+  assert.equal(execution.slippagePips, 0.25);
+  assert.equal(execution.pipSize, 0.01);
+
+  const spec = strategyFromTemplate(template, {}, overrides);
+  assert.equal(spec.execution?.sizing.riskPct, 0.75);
+
+  assert.throws(() => resolveExecutionOverrides(template, "x"), /debe ser un objeto/);
+  assert.throws(() => resolveExecutionOverrides(template, { unknown: 1 }), /no permite editar/);
+  assert.throws(() => resolveExecutionOverrides(template, { riskPct: 0 }), /riesgo por operación/);
+  assert.throws(() => resolveExecutionOverrides(template, { riskPct: 3 }), /riesgo por operación/);
+  assert.throws(() => resolveExecutionOverrides(template, { allowedSide: "raro" }), /lado permitido/);
+  assert.throws(
+    () => resolveExecutionOverrides(template, { safetyStop: { mode: "pct", value: 1 } }),
+    /modo del stop/,
+  );
+  assert.throws(
+    () => resolveExecutionOverrides(template, { safetyStop: { mode: "price", value: 0 } }),
+    /fuera de rango/,
+  );
+  assert.throws(() => resolveExecutionOverrides(template, { halfSpreadBps: 1 }), /costes en pips/);
+  assert.throws(
+    () => resolveExecutionOverrides(template, { commissionBps: 0, halfSpreadPips: 0, slippagePips: 0 }),
+    /costes deben ser mayores que cero/,
+  );
+  assert.throws(() => resolveExecutionOverrides(template, { halfSpreadPips: -1 }), /no puede ser negativo/);
+
+  const crypto = getLabTemplate("cruce-emas-2atr")!;
+  assert.throws(() => resolveExecutionOverrides(crypto, { halfSpreadPips: 1 }), /no usa costes en pips/);
+  assert.throws(
+    () => resolveExecutionOverrides(crypto, { commissionBps: 0, halfSpreadBps: 0, slippageBps: 0 }),
+    /costes deben ser mayores que cero/,
+  );
+  const cryptoEdited = makeExecution(crypto, resolveExecutionOverrides(crypto, { allowedSide: "both", riskPct: 1.5 }));
+  assert.equal(cryptoEdited.allowedSide, "both");
+  assert.equal(cryptoEdited.sizing.riskPct, 1.5);
+  assert.equal(cryptoEdited.commissionBps, 5);
+});
+
+test("templateDatasetError separa cripto spot de forex USDJPY 5M", () => {
+  const forexTemplate = getLabTemplate("tokyo-fix-gotobi")!;
+  const crypto = getLabTemplate("cruce-emas-2atr")!;
+  const forexMeta = { kind: "forex", symbol: "USDJPY", interval: "5m" } as unknown as LabDatasetMeta;
+  const spotMeta = { kind: "spot", symbol: "BTCUSDT", interval: "1h" } as unknown as LabDatasetMeta;
+  const otherForex = { kind: "forex", symbol: "EURUSD", interval: "5m" } as unknown as LabDatasetMeta;
+  assert.equal(templateDatasetError(forexTemplate, forexMeta), null);
+  assert.equal(templateDatasetError(crypto, spotMeta), null);
+  assert.match(templateDatasetError(forexTemplate, spotMeta) ?? "", /dataset forex/);
+  assert.match(templateDatasetError(forexTemplate, otherForex) ?? "", /USDJPY/);
+  assert.match(templateDatasetError(crypto, forexMeta) ?? "", /cripto spot/);
+});
+
+/** Velas de 5M continuas entre dos fechas UTC (2026-01-04 22:00 → 2026-01-31 02:10). */
+function syntheticUsdjpy5m(): LabBars {
+  const start = Date.UTC(2026, 0, 4, 22, 0, 0) / 1000;
+  const end = Date.UTC(2026, 0, 31, 2, 10, 0) / 1000;
+  const step = 300;
+  const count = Math.floor((end - start) / step) + 1;
+  const t: number[] = [];
+  const o: number[] = [];
+  const h: number[] = [];
+  const l: number[] = [];
+  const c: number[] = [];
+  const v: number[] = [];
+  let close = 150;
+  for (let i = 0; i < count; i += 1) {
+    const open = close;
+    close = open - 0.0005;
+    t.push(start + i * step);
+    o.push(open);
+    h.push(Math.max(open, close) + 0.002);
+    l.push(Math.min(open, close) - 0.002);
+    c.push(close);
+    v.push(0);
+  }
+  return { t, o, h, l, c, v };
+}
+
+function dateKeyUtc(seconds: number): string {
+  return new Date(seconds * 1000).toISOString().slice(0, 10);
+}
+
+function isGotobiUtcDate(seconds: number): boolean {
+  const date = new Date(seconds * 1000);
+  const day = date.getUTCDate();
+  const last = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 0)).getUTCDate();
+  return day === 5 || day === 10 || day === 15 || day === 20 || day === 25 || day === 30 || day === last;
+}
+
+test("Tokyo Fix Gotobi y Control: calendario, horario, solo corto y stop de 15 pips en 5M", SLOW, async () => {
+  const bars = syntheticUsdjpy5m();
+  const gotobi = getLabTemplate("tokyo-fix-gotobi")!;
+  const control = getLabTemplate("tokyo-fix-control")!;
+
+  const gotobiRun = await runLab({
+    schemaVersion: 1,
+    strategy: { id: gotobi.id, version: gotobi.version, source: gotobi.source, params: {} },
+    bars,
+    execution: makeExecution(gotobi),
+    tradeFromBar: 0,
+  });
+  const controlRun = await runLab({
+    schemaVersion: 1,
+    strategy: { id: control.id, version: control.version, source: control.source, params: {} },
+    bars,
+    execution: makeExecution(control),
+    tradeFromBar: 0,
+  });
+
+  for (const [label, run] of [
+    ["Gotobi", gotobiRun],
+    ["Control", controlRun],
+  ] as const) {
+    assert.ok(run.events.every((event) => event.kind !== "halt"), `${label}: sin halt`);
+    for (const trade of run.trades) {
+      assert.equal(trade.side, "short", `${label}: solo cortos`);
+      assert.equal(trade.exitReason, "signal", `${label}: cierre programado`);
+      assert.equal(trade.exitBar - trade.entryBar, 13, `${label}: 65 minutos de posición`);
+      assert.equal(new Date(trade.entryTime * 1000).toISOString().slice(11, 19), "00:55:00");
+      assert.equal(new Date(trade.exitTime * 1000).toISOString().slice(11, 19), "02:00:00");
+      assert.equal(dateKeyUtc(trade.entryTime), dateKeyUtc(trade.exitTime));
+      const weekday = new Date(trade.entryTime * 1000).getUTCDay();
+      assert.ok(weekday >= 1 && weekday <= 5, `${label}: solo entre semana`);
+      assert.ok(trade.stopPrice !== undefined && trade.stopPrice > trade.entryPrice);
+      assert.ok(
+        trade.stopPrice !== undefined && Math.abs(trade.stopPrice - trade.entryPrice - 0.15) < 1e-9,
+        `${label}: stop 15 pips desde la entrada`,
+      );
+    }
+  }
+
+  // 5M: la señal se emite al cierre de 00:50 y el llenado entra en la apertura de 00:55;
+  // la salida se emite al cierre de 01:55 y se llena en la apertura de 02:00.
+  const gotobiDates = gotobiRun.trades.map((trade) => dateKeyUtc(trade.entryTime));
+  assert.deepEqual(gotobiDates, ["2026-01-05", "2026-01-15", "2026-01-20", "2026-01-30"]);
+  const controlDates = controlRun.trades.map((trade) => dateKeyUtc(trade.entryTime));
+  assert.equal(controlDates.length, 16);
+  assert.ok(controlDates.every((date) => !gotobiDates.includes(date)));
+  for (const trade of controlRun.trades) {
+    assert.equal(isGotobiUtcDate(trade.entryTime), false, `control no opera Gotobi: ${dateKeyUtc(trade.entryTime)}`);
+  }
+  for (const trade of gotobiRun.trades) {
+    assert.ok(isGotobiUtcDate(trade.entryTime), `Gotobi solo opera Gotobi: ${dateKeyUtc(trade.entryTime)}`);
+  }
+  // Fines de semana Gotobi (10, 25 y 31 de enero de 2026) se saltan, no se trasladan.
+  assert.ok(gotobiDates.every((date) => date !== "2026-01-10" && date !== "2026-01-25" && date !== "2026-01-31"));
 });

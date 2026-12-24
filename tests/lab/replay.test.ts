@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -10,6 +11,9 @@ import {
   eventsUpToBar,
   formatLabPrice,
   formatLabSignedPercent,
+  formatCostsSummary,
+  formatSideRule,
+  formatStopRule,
   labSplit,
   metricsAtCursor,
   nextRelevantBar,
@@ -314,7 +318,7 @@ test("describeLabEvent construye las frases en español", () => {
   assert.equal(entry.tone, "up");
   assert.match(entry.text, /^Compra simulada: /);
   assert.match(entry.text, /Stop de seguridad en /);
-  assert.match(entry.text, /\(1 % del capital\)/);
+  assert.match(entry.text, /\(objetivo 1 % del capital\)/);
   assert.match(entry.text, /Tamaño reducido por el tope de capital\./);
 
   const stopExit = describeLabEvent(
@@ -361,7 +365,14 @@ test("describeLabEvent construye las frases en español", () => {
     { kind: "blocked", bar: 3, time: T0, reason: "short" },
     RULES,
   );
-  assert.match(blockedShort.text, /^Orden de venta descartada: esta versión solo opera en largo\./);
+  assert.match(blockedShort.text, /^Orden de venta descartada: esta ejecución solo opera en largo\./);
+
+  const blockedLong = describeLabEvent(
+    { kind: "blocked", bar: 3, time: T0, reason: "long" },
+    RULES,
+  );
+  assert.equal(blockedLong.title, "Orden de compra descartada");
+  assert.match(blockedLong.text, /^Orden de compra descartada: esta ejecución solo opera en corto\./);
 
   const blockedCooldown = describeLabEvent(
     { kind: "blocked", bar: 3, time: T0, reason: "cooldown" },
@@ -393,6 +404,69 @@ test("describeLabEvent construye las frases en español", () => {
     RULES,
   );
   assert.equal(end.text, "Fin de los datos simulados.");
+});
+
+test("describeLabEvent describe una entrada en corto con tono de bajada", () => {
+  const shortEntry = describeLabEvent(
+    {
+      kind: "entry",
+      bar: 2,
+      time: T0,
+      side: "short",
+      qty: 600,
+      price: 150.01,
+      stop: 150.16,
+      riskAmount: 90,
+      riskPct: 0.5,
+      fee: 0,
+      sizedDown: false,
+    },
+    RULES,
+  );
+  assert.equal(shortEntry.tone, "down");
+  assert.equal(shortEntry.title, "Venta en corto simulada");
+  assert.match(shortEntry.text, /^Venta en corto simulada: 600 unidades a 150,01\./);
+  assert.match(shortEntry.text, /Stop de seguridad en 150,16/);
+  assert.match(shortEntry.text, /\(objetivo 0,5 % del capital\)/);
+});
+
+test("helpers de ejecución: lado, stop en pips y costes", () => {
+  assert.equal(formatSideRule("long"), "Solo largo");
+  assert.equal(formatSideRule("short"), "Solo corto");
+  assert.equal(formatSideRule("both"), "Largo y corto");
+  assert.equal(formatStopRule({ mode: "atr", value: 2 }, undefined), "2 × ATR(14) anclado a la entrada");
+  assert.equal(formatStopRule({ mode: "pct", value: 4 }, undefined), "4 % desde la entrada");
+  assert.equal(formatStopRule({ mode: "price", value: 0.15 }, 0.01), "15 pips (0,15) desde la entrada");
+  assert.equal(
+    formatCostsSummary({
+      commissionBps: 0,
+      halfSpreadBps: 0,
+      slippageBps: 0,
+      pipSize: 0.01,
+      halfSpreadPips: 1,
+      slippagePips: 0,
+    }),
+    "spread 1,00 pip/lado (2,00 ida y vuelta) · desliz. 0,00 pips",
+  );
+  assert.equal(
+    formatCostsSummary({ commissionBps: 5, halfSpreadBps: 1, slippageBps: 2 }),
+    "comisión 5,00 bps · spread 1,00 bps/lado · desliz. 2,00 bps",
+  );
+});
+
+test("metricsAtCursor valora el P&L abierto de un corto con signo inverso", () => {
+  const shortTrade = makeTrade({ side: "short", entryPrice: 100, exitPrice: 98, qty: 2 });
+  const run = {
+    equity: [10_000, 10_050],
+    drawdownPct: [0, 0],
+    trades: [shortTrade],
+    metrics: { initialCapital: 10_000 },
+  } as unknown as LabRun;
+  const bars = makeBars(4);
+  bars.c[2] = 98;
+  const state = metricsAtCursor(run, bars, 3);
+  assert.equal(state.openTrade?.side, "short");
+  assert.equal(state.openPnl, 4);
 });
 
 test("describeLabFlags traduce los flags conocidos y omite los desconocidos", () => {

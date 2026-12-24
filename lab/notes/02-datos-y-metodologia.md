@@ -1,6 +1,6 @@
 # 02 · Datos y metodología
 
-Nota Maestra del Auditor y del Agente de Datos. Fija cómo se construye el dato, cómo se parte, cómo se cuentan los costes y qué métricas se publican. Los umbrales numéricos viven en `rulesets/lab-rules-v1.json`.
+Nota Maestra del Auditor y del Agente de Datos. Fija cómo se construye el dato, cómo se parte, cómo se cuentan los costes y qué métricas se publican. Los umbrales cripto v1 viven en `rulesets/lab-rules-v1.json`; los añadidos de cortos y forex viven en `rulesets/lab-rules-v2.json`.
 
 ## Dato OHLCV canónico
 
@@ -58,6 +58,18 @@ Coste típico ida y vuelta: 16–25 bps, visible en la ficha de cada operación.
 - Solo **Binance y Bybit** como fuentes spot principales.
 - Tope de **9000 velas por dataset** (≈ 93,75 días en 15m, 375 días en 1h, ~24,6 años en 1d). Por eso N2 en tendencia se hace sobre 1h/4h/1d; 15m queda limitado a ~94 días. El backfill paginado es Fase 4.
 - Sin vela en curso; sin relleno sintético de huecos.
+
+## Añadidos v2 (`lab-rules-v2`): forex, cortos y ejecución editable
+
+- **Perfiles de ejecución**: cada plantilla define riesgo, lado permitido (`long`, `short`, `both`), modo de stop (`pct`, `atr`, `price`) y costes; el usuario puede editar esos campos en Ejecución y quedan guardados en el expediente del experimento. Los costes siguen siendo obligatorios y mayores que cero.
+- **Cripto**: las tres plantillas v1 mantienen 5/1/2 bps, riesgo 1 % y solo largo por defecto.
+- **Forex USDJPY**: fuente Candl Replay (`/api/export`, CSV 5M UTC en tramos anuales), rango de prueba 2022-01-01 → 2026-11-12. Sin ticks ni spread variable por minuto.
+- **Huecos de sesión**: en forex se permiten huecos de rollover diario (~20:55–23:00 UTC), fin de semana (viernes ~20:55 → domingo ~21:00–22:15 UTC) y festivos de mercado; un hueco intradía no justificable se cuenta como hueco prohibido y rechaza el dataset.
+- **Stop en precio**: el stop de seguridad en modo `price` se ancla a la entrada (`entrada ± valor` según lado); en USDJPY 15 pips = 0,15. El tamaño por riesgo usa esa distancia y el stop se evalúa con el alto/bajo de cada vela en sentido pesimista.
+- **Costes en pips**: el spread y el deslizamiento en pips se aplican como distancia absoluta de precio en cada pata; para el B&H neto se convierten a bps con la apertura de la primera vela del tramo.
+- **Tope de velas**: v2 admite hasta 500.000 velas por dataset para cubrir ~5 años de 5M (~350.000 velas).
+- **Sin apalancamiento**: el tamaño de una operación no puede superar el capital disponible (`capital / precio`). En USDJPY con stop de 15 pips y riesgo 0,5 %, ese tope limita el corto a ~100 unidades (riesgo efectivo ~0,15 %) y marca `sizedDown` en todas las operaciones; el R y la expectancy de la estrategia no se ven afectados.
+- **Uso personal**: el CSV de Candl Replay se guarda solo en este equipo y no se redistribuye.
 
 ## Métricas y fórmulas clave
 

@@ -1,3 +1,4 @@
+/// <reference types="node" />
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { compileWrun } from "../../src/lib/wrun/compiler.ts";
@@ -207,7 +208,7 @@ test("golden: entrada en la apertura siguiente con costes, salida por señal y h
   const run = await runLab(input, (pct) => progress.push(pct));
 
   assert.equal(run.schemaVersion, 1);
-  assert.equal(run.engineVersion, "0.1.0");
+  assert.equal(run.engineVersion, "0.2.0");
   assert.match(run.inputHash, /^[0-9a-f]{64}$/);
 
   // Progreso: i = 0 (0 % 256 == 0) y última vela.
@@ -827,10 +828,18 @@ test("preflight: errores claros en español para entradas inválidas", async () 
   await assert.rejects(
     runLab(
       makeInput(GOLDEN_SOURCE, goodBars, {
-        execution: { allowedSide: "both" as unknown as LabExecution["allowedSide"] },
+        execution: { allowedSide: "raro" as unknown as LabExecution["allowedSide"] },
       }),
     ),
-    /^Error: Esta versión del laboratorio solo admite posiciones largas\.$/,
+    /^Error: El lado permitido debe ser "long", "short" o "both"\.$/,
+  );
+  await assert.rejects(
+    runLab(
+      makeInput(GOLDEN_SOURCE, goodBars, {
+        execution: { commissionBps: 0, halfSpreadBps: 0, slippageBps: 0 },
+      }),
+    ),
+    /Los costes deben ser mayores que cero/,
   );
   await assert.rejects(
     runLab(
@@ -863,6 +872,168 @@ test("preflight: errores claros en español para entradas inválidas", async () 
     ),
     /sizing\.type/,
   );
+});
+
+/* ---------------------- 11-bis. v2: cortos, stop en precio y pips ---------------------- */
+
+const SHORT_PRICE_SOURCE = `//@lang=wrun-ts
+strategy({ initialCapital: 10000 });
+param.int("entrada", 1);
+param.int("salida", 3);
+function onBar(): void {
+  const i: i32 = bar.index();
+  if (i == i32(p_entrada())) strategy.short("Corto").send();
+  if (i == i32(p_salida())) strategy.closeAll();
+}
+`;
+
+const SHORT_EXECUTION: Partial<LabExecution> = {
+  commissionBps: 0,
+  halfSpreadBps: 0,
+  slippageBps: 0,
+  pipSize: 0.01,
+  halfSpreadPips: 1,
+  slippagePips: 0,
+  safetyStop: { mode: "price", value: 0.15 },
+  allowedSide: "short",
+  sizing: { type: "risk", riskPct: 1 },
+};
+
+test("v2: un corto con stop en precio y costes en pips entra, sale y calcula PnL", SLOW, async () => {
+  const bars = barsFrom([
+    { o: 100, h: 100.02, l: 99.98, c: 100 },
+    { o: 100, h: 100.02, l: 99.98, c: 100 },
+    { o: 100, h: 100.05, l: 99.9, c: 99.95 },
+    { o: 99.95, h: 100.1, l: 99.78, c: 99.8 },
+    { o: 99.8, h: 99.9, l: 99.7, c: 99.75 },
+    { o: 99.75, h: 99.8, l: 99.7, c: 99.78 },
+  ]);
+  const run = await runLab(
+    makeInput(SHORT_PRICE_SOURCE, bars, {
+      params: { entrada: 1, salida: 3 },
+      execution: SHORT_EXECUTION,
+    }),
+  );
+
+  assert.equal(run.trades.length, 1);
+  const trade = run.trades[0];
+  assert.equal(trade.side, "short");
+  assert.equal(trade.entryBar, 2);
+  assert.equal(trade.exitBar, 4);
+  assert.equal(trade.exitReason, "signal");
+  approx(trade.entryPrice, 99.99, 1e-9, "venta en corto con medio spread de 1 pip");
+  approx(trade.exitPrice, 99.81, 1e-9, "recompra con medio spread de 1 pip");
+  approx(trade.stopPrice, 100.14, 1e-9, "stop 0,15 por encima de la entrada");
+  // Sin apalancamiento, el tope de capital (10.000 $ / 99,99) manda sobre el riesgo.
+  approx(trade.qty, 10_000 / 99.99, 1e-6, "tamaño limitado por el capital disponible");
+  assert.equal(trade.sizedDown, true, "el tope de capital reduce el tamaño y marca sizedDown");
+  approx(trade.pnlR, (99.99 - 99.81) / 0.15, 1e-9, "R del corto");
+
+  const entryFill = run.fills.find((fill) => fill.kind === "entry");
+  const exitFill = run.fills.find((fill) => fill.kind === "exit");
+  assert.equal(entryFill?.side, "sell");
+  assert.equal(exitFill?.side, "buy");
+  const entryEvent = run.events.find((event) => event.kind === "entry");
+  assert.equal(entryEvent?.kind === "entry" ? entryEvent.side : null, "short");
+  assert.ok(!run.events.some((event) => event.kind === "blocked"));
+});
+
+test("v2: el stop de seguridad de un corto salta con el alto de la vela", SLOW, async () => {
+  const bars = barsFrom([
+    { o: 100, h: 100.02, l: 99.98, c: 100 },
+    { o: 100, h: 100.02, l: 99.98, c: 100 },
+    { o: 100, h: 100.05, l: 99.9, c: 99.95 },
+    { o: 99.95, h: 100.3, l: 99.78, c: 99.8 },
+    { o: 99.8, h: 99.9, l: 99.7, c: 99.75 },
+  ]);
+  const run = await runLab(
+    makeInput(SHORT_PRICE_SOURCE, bars, {
+      params: { entrada: 1, salida: 3 },
+      execution: SHORT_EXECUTION,
+    }),
+  );
+
+  assert.equal(run.trades.length, 1);
+  const trade = run.trades[0];
+  assert.equal(trade.side, "short");
+  assert.equal(trade.exitReason, "safety_stop");
+  assert.ok(trade.exitBar === 3, "el stop salta en la vela que supera 100,14");
+  assert.ok(trade.pnl < 0, "el stop en un corto produce pérdida");
+  assert.ok(trade.exitPrice >= 100.14 && trade.exitPrice <= 100.16, `salida en el stop: ${trade.exitPrice}`);
+});
+
+test("v2: el motor exige costes positivos también con campos en pips", async () => {
+  const bars = flatBars(5);
+  await assert.rejects(
+    runLab(
+      makeInput(GOLDEN_SOURCE, bars, {
+        execution: {
+          commissionBps: 0,
+          halfSpreadBps: 0,
+          slippageBps: 0,
+          pipSize: 0.01,
+          halfSpreadPips: 0,
+          slippagePips: 0,
+        },
+      }),
+    ),
+    /Los costes deben ser mayores que cero/,
+  );
+  await assert.rejects(
+    runLab(
+      makeInput(GOLDEN_SOURCE, bars, {
+        execution: { pipSize: 0, halfSpreadPips: 1 },
+      }),
+    ),
+    /pipSize/,
+  );
+});
+
+test("v2: allowedSide both deja pasar largos y cortos, y short bloquea la compra", SLOW, async () => {
+  const bothSource = `//@lang=wrun-ts
+strategy({ initialCapital: 10000 });
+function onBar(): void {
+  const i: i32 = bar.index();
+  if (i == 0) strategy.long("L").send();
+  if (i == 2) strategy.closeAll();
+  if (i == 3) strategy.short("S").send();
+  if (i == 5) strategy.closeAll();
+}
+`;
+  const bars = flatBars(7, 100);
+  const both = await runLab(
+    makeInput(bothSource, bars, {
+      execution: {
+        commissionBps: 0,
+        halfSpreadBps: 0,
+        slippageBps: 0,
+        pipSize: 0.01,
+        halfSpreadPips: 1,
+        safetyStop: { mode: "price", value: 2 },
+        allowedSide: "both",
+      },
+    }),
+  );
+  assert.deepEqual(
+    both.trades.map((trade) => trade.side),
+    ["long", "short"],
+  );
+
+  const shortOnly = await runLab(
+    makeInput(bothSource, bars, {
+      execution: {
+        commissionBps: 0,
+        halfSpreadBps: 0,
+        slippageBps: 0,
+        halfSpreadPips: 1,
+        pipSize: 0.01,
+        safetyStop: { mode: "price", value: 2 },
+        allowedSide: "short",
+      },
+    }),
+  );
+  assert.ok(shortOnly.trades.every((trade) => trade.side === "short"));
+  assert.ok(shortOnly.events.some((event) => event.kind === "blocked" && event.reason === "long"));
 });
 
 /* ---------------------- 12. Constantes y worker ---------------------- */

@@ -3,9 +3,9 @@
  *
  * Compila la estrategia wrun-ts a WebAssembly, recorre las velas con el
  * `StrategyBroker` como mecánica de órdenes y la capa de riesgo del
- * Laboratorio (solo largos, tamaño por riesgo, stop de seguridad anclado,
- * costes obligatorios, ruina y enfriamiento), y devuelve un `LabRun`
- * determinista con eventos, llenados, operaciones, curva de capital y métricas.
+ * Laboratorio (lado configurable, tamaño por riesgo, stop de seguridad anclado,
+ * costes obligatorios en bps y/o pips, ruina y enfriamiento), y devuelve un
+ * `LabRun` determinista con eventos, llenados, operaciones, curva de capital y métricas.
  */
 import type { ChartBar } from "../../chartTime.ts";
 import {
@@ -43,7 +43,7 @@ export const LAB_COSTS = {
   slippageBps: 2,
 };
 
-export const LAB_ENGINE_VERSION = "0.1.0" as const;
+export const LAB_ENGINE_VERSION = "0.2.0";
 
 const EPS = 1e-9;
 const ATR_PERIOD = 14;
@@ -122,9 +122,30 @@ function validateInput(input: LabRunInput, tradeFromBar: number): void {
       fail(`El coste de ${label} no puede ser negativo ni no finito.`);
     }
   }
+  const hasPipFields =
+    ex.pipSize !== undefined || ex.halfSpreadPips !== undefined || ex.slippagePips !== undefined;
+  let pipCostPips = 0;
+  if (hasPipFields) {
+    if (!Number.isFinite(ex.pipSize) || !((ex.pipSize ?? 0) > 0)) {
+      fail("El tamaño del pip (pipSize) debe ser mayor que cero.");
+    }
+    const pipCosts: Array<[string, number]> = [
+      ["medio spread en pips", ex.halfSpreadPips ?? 0],
+      ["deslizamiento en pips", ex.slippagePips ?? 0],
+    ];
+    for (const [label, value] of pipCosts) {
+      if (!Number.isFinite(value) || value < 0) {
+        fail(`El coste de ${label} no puede ser negativo ni no finito.`);
+      }
+    }
+    pipCostPips = (ex.halfSpreadPips ?? 0) + (ex.slippagePips ?? 0);
+  }
+  if (!(ex.commissionBps + ex.halfSpreadBps + ex.slippageBps + pipCostPips > 0)) {
+    fail("Los costes deben ser mayores que cero: el Laboratorio no simula ejecución sin fricción.");
+  }
   const stop = ex.safetyStop;
-  if (!stop || (stop.mode !== "pct" && stop.mode !== "atr")) {
-    fail('Stop de seguridad inválido: el modo debe ser "pct" o "atr".');
+  if (!stop || (stop.mode !== "pct" && stop.mode !== "atr" && stop.mode !== "price")) {
+    fail('Stop de seguridad inválido: el modo debe ser "pct", "atr" o "price".');
   }
   if (!Number.isFinite(stop.value)) {
     fail("Stop de seguridad inválido: el valor debe ser un número finito.");
@@ -135,6 +156,9 @@ function validateInput(input: LabRunInput, tradeFromBar: number): void {
   if (stop.mode === "atr" && !(stop.value > 0)) {
     fail("Stop de seguridad inválido: el múltiplo de ATR debe ser mayor que cero.");
   }
+  if (stop.mode === "price" && !(stop.value > 0)) {
+    fail("Stop de seguridad inválido: la distancia en precio debe ser mayor que cero.");
+  }
   if (
     !Number.isFinite(ex.maxDrawdownPercent) ||
     !(ex.maxDrawdownPercent > 0) ||
@@ -142,8 +166,8 @@ function validateInput(input: LabRunInput, tradeFromBar: number): void {
   ) {
     fail("La caída máxima debe estar entre 0 y 100 % (sin incluir 0).");
   }
-  if (ex.allowedSide !== "long") {
-    fail("Esta versión del laboratorio solo admite posiciones largas.");
+  if (ex.allowedSide !== "long" && ex.allowedSide !== "short" && ex.allowedSide !== "both") {
+    fail('El lado permitido debe ser "long", "short" o "both".');
   }
   if (ex.fillTiming !== "next_open") {
     fail("Esta versión del laboratorio solo admite llenado en la apertura siguiente (next_open).");
@@ -281,7 +305,7 @@ function buildStrategyConfig(input: LabRunInput): WrunStrategyDef {
     qtyType: "percentOfEquity",
     qtyValue: 100,
     pyramiding: 1,
-    allowEntryIn: "long",
+    allowEntryIn: ex.allowedSide,
     maxDrawdownPercent: ex.maxDrawdownPercent,
     processOrdersOnClose: false,
   };
@@ -316,6 +340,13 @@ function canonicalInput(input: LabRunInput, tradeFromBar: number): string {
       maxDrawdownPercent: ex.maxDrawdownPercent,
       fillTiming: ex.fillTiming,
       allowedSide: ex.allowedSide,
+      ...(ex.pipSize !== undefined
+        ? {
+            pipSize: ex.pipSize,
+            halfSpreadPips: ex.halfSpreadPips ?? 0,
+            slippagePips: ex.slippagePips ?? 0,
+          }
+        : {}),
     },
     tradeFromBar,
     bars: {
@@ -388,7 +419,10 @@ export async function executeLab(
     safetyStop: ex.safetyStop,
     atr,
     halfSpreadBps: ex.halfSpreadBps,
-    allowedSide: "long",
+    allowedSide: ex.allowedSide,
+    pipSize: ex.pipSize,
+    halfSpreadPips: ex.halfSpreadPips,
+    slippagePips: ex.slippagePips,
   };
   const broker = new StrategyBroker(buildStrategyConfig(input), chartBars, protection);
 
@@ -477,8 +511,8 @@ export async function executeLab(
             kind: "entry",
             bar: barIndex,
             time: fill.time,
-            side: "long",
-            qty: Number.isFinite(qty) ? qty : 0,
+            side: fill.side === "sell" ? "short" : "long",
+            qty: Number.isFinite(qty) ? Math.abs(qty) : 0,
             price: fill.price,
             stop: Number.isFinite(stop) ? stop : 0,
             riskAmount: Number.isFinite(riskAmount) ? riskAmount : 0,
@@ -497,7 +531,7 @@ export async function executeLab(
             kind: "exit",
             bar: barIndex,
             time: fill.time,
-            side: "long",
+            side: trade.side,
             qty: trade.qty,
             price: trade.exitPrice,
             reason,
@@ -557,13 +591,14 @@ export async function executeLab(
   ): void => {
     if (currentIndex < tradeFromBar) return; // calentamiento: se ignora toda orden
     if (op === 1) {
-      if (a < 0) {
-        events.push({
-          kind: "blocked",
-          bar: currentIndex,
-          time: t[currentIndex],
-          reason: "short",
-        });
+      const isLong = a >= 0;
+      const side = isLong ? "long" : "short";
+      if (isLong && ex.allowedSide === "short") {
+        events.push({ kind: "blocked", bar: currentIndex, time: t[currentIndex], reason: "long" });
+        return;
+      }
+      if (!isLong && ex.allowedSide === "long") {
+        events.push({ kind: "blocked", bar: currentIndex, time: t[currentIndex], reason: "short" });
         return;
       }
       if (currentIndex <= cooldownUntilBar) {
@@ -588,7 +623,7 @@ export async function executeLab(
         kind: "signal",
         bar: currentIndex,
         time: t[currentIndex],
-        side: "long",
+        side,
         price: input.bars.c[currentIndex],
       });
     }
@@ -687,7 +722,7 @@ export async function executeLab(
     exitBar: trade.exitIndex,
     entryTime: trade.entryTime,
     exitTime: trade.exitTime,
-    side: "long",
+    side: trade.side,
     qty: trade.qty,
     entryPrice: trade.entryPrice,
     exitPrice: trade.exitPrice,
@@ -717,6 +752,9 @@ export async function executeLab(
     commissionBps: ex.commissionBps,
     halfSpreadBps: ex.halfSpreadBps,
     slippageBps: ex.slippageBps,
+    pipSize: ex.pipSize,
+    halfSpreadPips: ex.halfSpreadPips,
+    slippagePips: ex.slippagePips,
     equity,
     drawdownPct,
     trades,

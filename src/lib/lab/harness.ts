@@ -1,20 +1,34 @@
 /**
  * Piezas compartidas del harness del Laboratorio (UI, barrido y MCP):
- * ejecución fija, prefijo IS, construcción de `LabRunInput` y plantilla
- * reconstruida para reproducir experimentos guardados.
+ * ejecución por defecto o con ajustes validados, prefijo IS, construcción de
+ * `LabRunInput` y plantilla reconstruida para reproducir experimentos guardados.
  */
 import { LAB_COSTS, LAB_LIMITS } from "./engine/core.ts";
 import type {
+  LabAllowedSide,
   LabBars as EngineLabBars,
   LabExecution,
   LabRunInput,
+  LabSafetyStopMode,
 } from "./engine/types.ts";
 import type { LabBars, LabDatasetMeta } from "./history.ts";
 import type { LabExperimentRecord } from "./experiments.ts";
-import { getLabTemplate, type LabTemplate } from "./templates.ts";
+import { getLabTemplate, type LabTemplate, type LabTemplateExecution } from "./templates.ts";
 
 export const LAB_CUSTOM_SAFETY_STOP = { mode: "pct" as const, value: 4.0 };
 export const LAB_CUSTOM_MAX_DRAWDOWN_PERCENT = 20;
+
+/** Campos de ejecución que la UI y el MCP pueden ajustar sobre la plantilla. */
+export interface LabExecutionOverrides {
+  riskPct?: number;
+  safetyStop?: { mode: LabSafetyStopMode; value: number };
+  allowedSide?: LabAllowedSide;
+  commissionBps?: number;
+  halfSpreadBps?: number;
+  slippageBps?: number;
+  halfSpreadPips?: number;
+  slippagePips?: number;
+}
 
 export interface LabStrategySpec {
   id: string;
@@ -27,30 +41,163 @@ export interface LabStrategySpec {
   execution: LabExecution;
 }
 
-export function makeExecution(template: Pick<LabTemplate, "safetyStop" | "maxDrawdownPercent">): LabExecution {
-  return {
+function finiteNumber(value: unknown, label: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${label} debe ser un número finito.`);
+  }
+  return value;
+}
+
+export function makeExecution(
+  template: Pick<LabTemplate, "execution">,
+  overrides?: LabExecutionOverrides,
+): LabExecution {
+  const base = template.execution;
+  const usesPips = base.pipSize !== undefined;
+  const merged: LabExecution = {
     initialCapital: LAB_LIMITS.defaultCapital,
-    commissionBps: LAB_COSTS.commissionBps,
-    halfSpreadBps: LAB_COSTS.halfSpreadBps,
-    slippageBps: LAB_COSTS.slippageBps,
-    sizing: { type: "risk", riskPct: LAB_LIMITS.defaultRiskPct },
-    safetyStop: template.safetyStop,
-    maxDrawdownPercent: template.maxDrawdownPercent,
+    commissionBps: base.commissionBps,
+    halfSpreadBps: base.halfSpreadBps,
+    slippageBps: base.slippageBps,
+    sizing: { type: "risk", riskPct: base.riskPct },
+    safetyStop: { ...base.safetyStop },
+    maxDrawdownPercent: base.maxDrawdownPercent,
     fillTiming: "next_open",
-    allowedSide: "long",
+    allowedSide: base.allowedSide,
+    ...(usesPips
+      ? {
+          pipSize: base.pipSize,
+          halfSpreadPips: base.halfSpreadPips ?? 0,
+          slippagePips: base.slippagePips ?? 0,
+        }
+      : {}),
   };
+  if (!overrides) return merged;
+  if (overrides.riskPct !== undefined) {
+    merged.sizing = { type: "risk", riskPct: overrides.riskPct };
+  }
+  if (overrides.safetyStop !== undefined) {
+    merged.safetyStop = { ...overrides.safetyStop };
+  }
+  if (overrides.allowedSide !== undefined) {
+    merged.allowedSide = overrides.allowedSide;
+  }
+  if (overrides.commissionBps !== undefined) merged.commissionBps = overrides.commissionBps;
+  if (overrides.halfSpreadBps !== undefined) merged.halfSpreadBps = overrides.halfSpreadBps;
+  if (overrides.slippageBps !== undefined) merged.slippageBps = overrides.slippageBps;
+  if (usesPips) {
+    if (overrides.halfSpreadPips !== undefined) merged.halfSpreadPips = overrides.halfSpreadPips;
+    if (overrides.slippagePips !== undefined) merged.slippagePips = overrides.slippagePips;
+  }
+  return merged;
+}
+
+/** Valida y normaliza ajustes de ejecución recibidos por IPC o MCP. */
+export function resolveExecutionOverrides(
+  template: LabTemplate,
+  raw: unknown,
+): LabExecutionOverrides | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new Error("La ejecución debe ser un objeto con los campos editables.");
+  }
+  const input = raw as Record<string, unknown>;
+  const allowedKeys = new Set([
+    "riskPct",
+    "safetyStop",
+    "allowedSide",
+    "commissionBps",
+    "halfSpreadBps",
+    "slippageBps",
+    "halfSpreadPips",
+    "slippagePips",
+  ]);
+  for (const key of Object.keys(input)) {
+    if (!allowedKeys.has(key)) {
+      throw new Error(`La ejecución no permite editar el campo '${key}'.`);
+    }
+  }
+  const usesPips = template.execution.pipSize !== undefined;
+  const out: LabExecutionOverrides = {};
+  if (input.riskPct !== undefined) {
+    const risk = finiteNumber(input.riskPct, "El riesgo por operación");
+    if (!(risk > 0) || risk > LAB_LIMITS.maxRiskPct) {
+      throw new Error(
+        `El riesgo por operación debe estar entre 0 y ${LAB_LIMITS.maxRiskPct} % (sin incluir 0).`,
+      );
+    }
+    out.riskPct = risk;
+  }
+  if (input.allowedSide !== undefined) {
+    if (
+      input.allowedSide !== "long" &&
+      input.allowedSide !== "short" &&
+      input.allowedSide !== "both"
+    ) {
+      throw new Error('El lado permitido debe ser "long", "short" o "both".');
+    }
+    out.allowedSide = input.allowedSide;
+  }
+  if (input.safetyStop !== undefined) {
+    if (typeof input.safetyStop !== "object" || input.safetyStop === null) {
+      throw new Error("El stop de seguridad debe incluir modo y valor.");
+    }
+    const rawStop = input.safetyStop as Record<string, unknown>;
+    const expectedMode = template.execution.safetyStop.mode;
+    if (rawStop.mode !== expectedMode) {
+      throw new Error("El modo del stop de seguridad lo fija la plantilla.");
+    }
+    const value = finiteNumber(rawStop.value, "El stop de seguridad");
+    if (!(value > 0) || (expectedMode === "pct" && value >= 100)) {
+      throw new Error("El stop de seguridad está fuera de rango.");
+    }
+    out.safetyStop = { mode: expectedMode, value };
+  }
+  for (const key of ["commissionBps", "halfSpreadBps", "slippageBps"] as const) {
+    if (input[key] === undefined) continue;
+    const value = finiteNumber(input[key], `El coste '${key}'`);
+    if (value < 0) throw new Error(`El coste '${key}' no puede ser negativo.`);
+    if (usesPips && key !== "commissionBps" && value !== 0) {
+      throw new Error("Esta plantilla usa costes en pips para spread y deslizamiento.");
+    }
+    out[key] = value;
+  }
+  for (const key of ["halfSpreadPips", "slippagePips"] as const) {
+    if (input[key] === undefined) continue;
+    if (!usesPips) {
+      throw new Error("Esta plantilla no usa costes en pips.");
+    }
+    const value = finiteNumber(input[key], `El coste '${key}'`);
+    if (value < 0) throw new Error(`El coste '${key}' no puede ser negativo.`);
+    out[key] = value;
+  }
+  const resolved = makeExecution(template, out);
+  const pipCost =
+    resolved.pipSize !== undefined
+      ? (resolved.halfSpreadPips ?? 0) + (resolved.slippagePips ?? 0)
+      : 0;
+  if (!(resolved.commissionBps + resolved.halfSpreadBps + resolved.slippageBps + pipCost > 0)) {
+    throw new Error("Los costes deben ser mayores que cero: el Laboratorio no simula ejecución sin fricción.");
+  }
+  return out;
 }
 
 export function makeCustomExecution(): LabExecution {
   return makeExecution({
-    safetyStop: LAB_CUSTOM_SAFETY_STOP,
-    maxDrawdownPercent: LAB_CUSTOM_MAX_DRAWDOWN_PERCENT,
+    execution: {
+      riskPct: LAB_LIMITS.defaultRiskPct,
+      safetyStop: LAB_CUSTOM_SAFETY_STOP,
+      maxDrawdownPercent: LAB_CUSTOM_MAX_DRAWDOWN_PERCENT,
+      allowedSide: "long",
+      ...LAB_COSTS,
+    },
   });
 }
 
 export function strategyFromTemplate(
   template: LabTemplate,
   params: Record<string, number>,
+  overrides?: LabExecutionOverrides,
 ): LabStrategySpec {
   return {
     id: template.id,
@@ -60,8 +207,28 @@ export function strategyFromTemplate(
     params: { ...params },
     templateId: template.id,
     custom: false,
-    execution: makeExecution(template),
+    execution: makeExecution(template, overrides),
   };
+}
+
+export function templateDatasetError(
+  template: LabTemplate,
+  meta: LabDatasetMeta,
+): string | null {
+  const rule = template.requiresDataset;
+  if (!rule) {
+    if (meta.kind !== "spot") {
+      return `«${template.name}» está pensada para cripto spot; elige un dataset spot (Binance/Bybit).`;
+    }
+    return null;
+  }
+  if (meta.kind !== rule.kind) {
+    return `«${template.name}» necesita un dataset forex de ${rule.symbol} ${rule.interval} (Candl Replay).`;
+  }
+  if (meta.symbol.toUpperCase() !== rule.symbol || meta.interval !== rule.interval) {
+    return `«${template.name}» está pensada para ${rule.symbol} en velas de ${rule.interval}.`;
+  }
+  return null;
 }
 
 export function strategyFromCustom(args: {
@@ -218,9 +385,25 @@ export function strategySpecFromRecord(record: LabExperimentRecord): LabStrategy
 
 /** Plantilla reconstruida para la telemetría y la consola al abrir un guardado. */
 export function templateForRecord(record: LabExperimentRecord): LabTemplate {
+  const execution: LabTemplateExecution = {
+    riskPct: record.execution.sizing.riskPct,
+    safetyStop: { ...record.execution.safetyStop },
+    maxDrawdownPercent: record.execution.maxDrawdownPercent,
+    allowedSide: record.execution.allowedSide,
+    commissionBps: record.execution.commissionBps,
+    halfSpreadBps: record.execution.halfSpreadBps,
+    slippageBps: record.execution.slippageBps,
+    ...(record.execution.pipSize !== undefined
+      ? {
+          pipSize: record.execution.pipSize,
+          halfSpreadPips: record.execution.halfSpreadPips ?? 0,
+          slippagePips: record.execution.slippagePips ?? 0,
+        }
+      : {}),
+  };
   if (record.templateId) {
     const existing = getLabTemplate(record.templateId);
-    if (existing) return existing;
+    if (existing) return { ...existing, execution };
   }
   return {
     id: record.strategy.id,
@@ -232,8 +415,7 @@ export function templateForRecord(record: LabExperimentRecord): LabTemplate {
     family: "cruce-emas",
     hypothesisId: record.templateId ? "PLANTILLA" : "CUSTOM",
     source: record.strategy.source,
-    safetyStop: record.execution.safetyStop,
-    maxDrawdownPercent: record.execution.maxDrawdownPercent,
+    execution,
     params: Object.entries(record.params).map(([name, value]) => ({
       name,
       label: name,
@@ -246,7 +428,13 @@ export function templateForRecord(record: LabExperimentRecord): LabTemplate {
         ? "Definida en el código wrun-ts de la estrategia."
         : "Definida por la plantilla seleccionada.",
       exit: "Definida en el código de la estrategia y el stop de seguridad.",
-      stop: `Stop de seguridad (${record.execution.safetyStop.mode === "atr" ? "ATR" : "porcentaje"}) y caída máxima ${record.execution.maxDrawdownPercent} %.`,
+      stop: `Stop de seguridad (${
+        record.execution.safetyStop.mode === "atr"
+          ? "ATR"
+          : record.execution.safetyStop.mode === "price"
+            ? "precio"
+            : "porcentaje"
+      }) y caída máxima ${record.execution.maxDrawdownPercent} %.`,
     },
   };
 }

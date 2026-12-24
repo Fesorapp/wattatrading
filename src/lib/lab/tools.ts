@@ -95,8 +95,23 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
         family: template.family,
         hypothesisId: template.hypothesisId,
         description: template.description,
-        safetyStop: template.safetyStop,
-        maxDrawdownPercent: template.maxDrawdownPercent,
+        safetyStop: template.execution.safetyStop,
+        maxDrawdownPercent: template.execution.maxDrawdownPercent,
+        allowedSide: template.execution.allowedSide,
+        riskPct: template.execution.riskPct,
+        costs: {
+          commissionBps: template.execution.commissionBps,
+          halfSpreadBps: template.execution.halfSpreadBps,
+          slippageBps: template.execution.slippageBps,
+          ...(template.execution.pipSize !== undefined
+            ? {
+                pipSize: template.execution.pipSize,
+                halfSpreadPips: template.execution.halfSpreadPips ?? 0,
+                slippagePips: template.execution.slippagePips ?? 0,
+              }
+            : {}),
+        },
+        ...(template.requiresDataset ? { requiresDataset: template.requiresDataset } : {}),
         params: template.params,
         rules: template.rules,
       })),
@@ -113,9 +128,17 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
       harness: {
         split: "70/30 cronológico",
         fills: "next_open",
-        side: "long",
-        riskPct: 1,
-        costs: { commissionBps: 5, halfSpreadBps: 1, slippageBps: 2 },
+        executionEditable: [
+          "riskPct",
+          "safetyStop",
+          "allowedSide",
+          "commissionBps",
+          "halfSpreadBps",
+          "slippageBps",
+          "halfSpreadPips",
+          "slippagePips",
+        ],
+        costsNonZero: true,
         oos: "Congelado hasta wata_lab_reveal_oos; un único revelado por experimento.",
       },
     };
@@ -143,6 +166,7 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
       strategyId: asString(params.strategyId),
       strategyVersion: asString(params.strategyVersion),
       params: parseLabParams(params.params),
+      execution: params.execution,
       datasetId: asString(params.datasetId),
       origin: "mcp",
     });

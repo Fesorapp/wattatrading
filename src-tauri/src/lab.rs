@@ -1,5 +1,6 @@
-// Historial de velas del Laboratorio: descarga (Binance spot / Bybit spot),
-// validación, almacenamiento NDJSON canónico con sha256 y registro local.
+// Historial de velas del Laboratorio: descarga (Binance spot, Bybit spot y
+// Candl Replay USDJPY 5M), validación, almacenamiento NDJSON canónico con
+// sha256 y registro local.
 //
 // Formato fijo (lo consumen el runner y la UI):
 // - {data_dir}/lab/history/{exchange}/{symbol}/{interval}.ndjson  (una vela por línea: t,o,h,l,c,v)
@@ -16,6 +17,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const SCHEMA_VERSION: u32 = 1;
 const GAPS_POLICY: &str = "reject";
+const FOREX_INTERVAL: &str = "5m";
+const FOREX_STEP: i64 = 300;
+const FOREX_SYMBOL: &str = "USDJPY";
+const FOREX_GAPS_POLICY: &str = "allow_forex_sessions";
+const CANDL_EXPORT_URL: &str = "https://candlreplay.com/api/export";
 const MIN_BARS: usize = 30;
 const PAGE_LIMIT: usize = 1000;
 const USER_AGENT: &str = "Wattatrading/0.3.5";
@@ -101,8 +107,13 @@ pub async fn lab_history_sync(
     symbol: String,
     interval: String,
     range: String,
+    from: Option<String>,
+    to: Option<String>,
 ) -> Result<LabDatasetMeta, String> {
     let dir = data_dir()?;
+    if exchange.trim().eq_ignore_ascii_case("candlreplay") {
+        return sync_candlreplay_in(&dir, &symbol, &interval, from.as_deref(), to.as_deref()).await;
+    }
     sync_in(&dir, &exchange, &symbol, &interval, &range).await
 }
 
@@ -242,6 +253,354 @@ async fn sync_in(
         &sha256,
         source,
         &fetched_at,
+        "spot",
+        GAPS_POLICY,
+        &quality,
+    )?;
+    save_dataset(data_dir, &meta, ndjson.as_bytes())?;
+    Ok(meta)
+}
+
+// ---- Candl Replay (forex) ---------------------------------------------------------------
+
+fn is_leap_year(year: i64) -> bool {
+    (year % 4 == 0 && year % 100 != 0) || year % 400 == 0
+}
+
+fn days_in_month(year: i64, month: i64) -> i64 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap_year(year) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146097 + doe - 719468
+}
+
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if m <= 2 { y + 1 } else { y };
+    (year, m, d)
+}
+
+fn parse_ymd(input: &str) -> Result<(i64, i64, i64), String> {
+    let text = input.trim();
+    let parts: Vec<&str> = text.split('-').collect();
+    if parts.len() != 3 || parts[0].len() != 4 || parts[1].len() != 2 || parts[2].len() != 2 {
+        return Err(format!("Fecha no válida: '{text}'. Usa el formato YYYY-MM-DD."));
+    }
+    let parse = |chunk: &str| -> Result<i64, String> {
+        if chunk.is_empty() || !chunk.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("Fecha no válida: '{text}'. Usa el formato YYYY-MM-DD."));
+        }
+        chunk
+            .parse::<i64>()
+            .map_err(|_| format!("Fecha no válida: '{text}'."))
+    };
+    let year = parse(parts[0])?;
+    let month = parse(parts[1])?;
+    let day = parse(parts[2])?;
+    if !(1970..=2100).contains(&year) || !(1..=12).contains(&month) {
+        return Err(format!("Fecha fuera de rango: '{text}'."));
+    }
+    if day < 1 || day > days_in_month(year, month) {
+        return Err(format!("Fecha no válida: '{text}'."));
+    }
+    Ok((year, month, day))
+}
+
+fn date_start_secs(year: i64, month: i64, day: i64) -> i64 {
+    days_from_civil(year, month, day) * 86400
+}
+
+fn parse_csv_time(text: &str) -> Option<i64> {
+    let bytes = text.as_bytes();
+    if bytes.len() != 16 || bytes[10] != b' ' || bytes[13] != b':' {
+        return None;
+    }
+    let (date, time) = text.split_once(' ')?;
+    let (year, month, day) = parse_ymd(date).ok()?;
+    let (hour, minute) = time.split_once(':')?;
+    let hour: i64 = hour.parse().ok()?;
+    let minute: i64 = minute.parse().ok()?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
+        return None;
+    }
+    Some(date_start_secs(year, month, day) + hour * 3600 + minute * 60)
+}
+
+fn weekday_from_days(days: i64) -> i64 {
+    (days + 4).rem_euclid(7) // 0 = domingo … 6 = sábado
+}
+
+/// Huecos propios del mercado forex (rollover diario, fin de semana o festivos).
+/// El resto son huecos de sesión que sí se registran en la calidad del dataset.
+fn is_expected_forex_gap(prev: i64, next: i64) -> bool {
+    if next <= prev {
+        return false;
+    }
+    let prev_day = prev.div_euclid(86400);
+    let next_day = next.div_euclid(86400);
+    let prev_tod = prev.rem_euclid(86400);
+    let next_tod = next.rem_euclid(86400);
+    let prev_wd = weekday_from_days(prev_day);
+    let next_wd = weekday_from_days(next_day);
+    // Rollover diario (aprox. 20:55–23:30 UTC).
+    if prev_day == next_day && prev_tod >= 20 * 3600 + 1800 && next_tod <= 23 * 3600 + 1800 {
+        return true;
+    }
+    // Fin de semana: del cierre del viernes a la apertura del domingo.
+    if prev_wd == 5 && prev_tod >= 20 * 3600 + 1800 {
+        if next_wd == 6 || (next_wd == 0 && next_tod >= 20 * 3600 + 1800) {
+            return true;
+        }
+        if next_wd == 1 && next_tod <= 7 * 3600 {
+            return true;
+        }
+    }
+    if prev_wd == 6 && next_wd == 0 && next_tod >= 20 * 3600 + 1800 {
+        return true;
+    }
+    // Festivos de Navidad / Año Nuevo.
+    let (_, pm, pd) = civil_from_days(prev_day);
+    let (_, nm, nd) = civil_from_days(next_day);
+    if pm == 12 && pd >= 24 && nm == 1 && nd <= 4 {
+        return true;
+    }
+    false
+}
+
+/// Parte el rango pedido en trozos por año natural (Candl Replay limita a 1 año por archivo).
+/// Devuelve `(from_ms, to_ms)` inclusivos para la API.
+fn plan_year_chunks(from_secs: i64, to_exclusive: i64) -> Vec<(i64, i64)> {
+    if to_exclusive <= from_secs {
+        return Vec::new();
+    }
+    let (from_year, _, _) = civil_from_days(from_secs.div_euclid(86400));
+    let (to_year, _, _) = civil_from_days((to_exclusive - 1).div_euclid(86400));
+    let mut chunks = Vec::new();
+    for year in from_year..=to_year {
+        let start = date_start_secs(year, 1, 1);
+        let end_exclusive = date_start_secs(year + 1, 1, 1);
+        let a = start.max(from_secs);
+        let b = end_exclusive.min(to_exclusive);
+        if a < b {
+            chunks.push((a * 1000, b * 1000 - 1));
+        }
+    }
+    chunks
+}
+
+/// Parsea el CSV de Candl Replay (`time,open,high,low,close`): velas y filas inválidas.
+fn parse_candl_csv(text: &str) -> (Vec<Candle>, usize) {
+    let mut candles = Vec::new();
+    let mut bad = 0usize;
+    for (index, raw_line) in text.lines().enumerate() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if index == 0 && line.to_ascii_lowercase().starts_with("time,") {
+            continue;
+        }
+        let fields: Vec<&str> = line.split(',').collect();
+        if fields.len() != 5 {
+            bad += 1;
+            continue;
+        }
+        let Some(time) = parse_csv_time(fields[0].trim()) else {
+            bad += 1;
+            continue;
+        };
+        let parsed: Vec<f64> = fields[1..]
+            .iter()
+            .filter_map(|value| value.trim().parse::<f64>().ok())
+            .collect();
+        if parsed.len() != 4 {
+            bad += 1;
+            continue;
+        }
+        candles.push(Candle {
+            time,
+            open: parsed[0],
+            high: parsed[1],
+            low: parsed[2],
+            close: parsed[3],
+            volume: 0.0,
+        });
+    }
+    (candles, bad)
+}
+
+fn process_forex_candles(
+    mut raw: Vec<Candle>,
+    bad_rows: usize,
+    step: i64,
+    from_secs: i64,
+    to_exclusive: i64,
+    now: i64,
+) -> (Vec<Candle>, QualityCounts) {
+    raw.sort_by_key(|c| c.time);
+    let mut unique: Vec<Candle> = Vec::with_capacity(raw.len());
+    let mut duplicates = 0usize;
+    for candle in raw {
+        if unique.last().map(|last| last.time) == Some(candle.time) {
+            duplicates += 1;
+            continue;
+        }
+        unique.push(candle);
+    }
+    let mut dropped = bad_rows;
+    let mut candles: Vec<Candle> = Vec::with_capacity(unique.len());
+    for candle in unique {
+        let closed = step > 0 && candle.time + step <= now;
+        let in_range = candle.time >= from_secs && candle.time + step <= to_exclusive;
+        if !closed || !in_range || !candle_valid(&candle) {
+            dropped += 1;
+            continue;
+        }
+        candles.push(candle);
+    }
+    let gaps = count_forex_gaps(&candles, step);
+    (
+        candles,
+        QualityCounts {
+            duplicates,
+            dropped,
+            gaps,
+        },
+    )
+}
+
+fn count_forex_gaps(candles: &[Candle], step: i64) -> usize {
+    if candles.len() < 2 || step <= 0 {
+        return 0;
+    }
+    candles
+        .windows(2)
+        .map(|pair| {
+            let prev = pair[0].time;
+            let next = pair[1].time;
+            if next - prev <= step || is_expected_forex_gap(prev, next) {
+                0
+            } else {
+                gaps_between(prev, next, step)
+            }
+        })
+        .sum()
+}
+
+async fn sync_candlreplay_in(
+    data_dir: &Path,
+    symbol_raw: &str,
+    interval: &str,
+    from_raw: Option<&str>,
+    to_raw: Option<&str>,
+) -> Result<LabDatasetMeta, String> {
+    let symbol = validate_symbol(symbol_raw)?;
+    if symbol != FOREX_SYMBOL {
+        return Err("Candl Replay en el Laboratorio solo admite USDJPY por ahora.".to_string());
+    }
+    if interval != FOREX_INTERVAL {
+        return Err("Candl Replay en el Laboratorio solo admite velas de 5m.".to_string());
+    }
+    let from_text = from_raw
+        .ok_or_else(|| "Indica la fecha inicial (desde) en formato YYYY-MM-DD.".to_string())?;
+    let to_text =
+        to_raw.ok_or_else(|| "Indica la fecha final (hasta) en formato YYYY-MM-DD.".to_string())?;
+    let (fy, fm, fd) = parse_ymd(from_text)?;
+    let (ty, tm, td) = parse_ymd(to_text)?;
+    let from_secs = date_start_secs(fy, fm, fd);
+    let to_exclusive = date_start_secs(ty, tm, td) + 86400;
+    if from_secs >= to_exclusive {
+        return Err("La fecha inicial debe ser anterior o igual a la final.".to_string());
+    }
+    let chunks = plan_year_chunks(from_secs, to_exclusive);
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(std::time::Duration::from_secs(60))
+        .build()
+        .map_err(|e| format!("No se pudo crear el cliente HTTP: {e}"))?;
+    let mut raw: Vec<Candle> = Vec::new();
+    let mut bad_rows = 0usize;
+    for (from_ms, to_ms) in chunks {
+        let url = format!("{CANDL_EXPORT_URL}?sym={symbol}&tf=5M&from={from_ms}&to={to_ms}");
+        let res = client.get(&url).send().await.map_err(|e| {
+            format!("No se pudo descargar USDJPY 5M de Candl Replay: {e}")
+        })?;
+        let status = res.status();
+        if !status.is_success() {
+            return Err(format!(
+                "Candl Replay rechazó la descarga de USDJPY 5M (HTTP {}).",
+                status.as_u16()
+            ));
+        }
+        let body = res
+            .text()
+            .await
+            .map_err(|e| format!("No se pudo leer la respuesta de Candl Replay: {e}"))?;
+        let first_line = body
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("");
+        if !first_line.to_ascii_lowercase().starts_with("time,") {
+            return Err("Candl Replay devolvió una respuesta que no es CSV de velas.".to_string());
+        }
+        let (mut parsed, bad) = parse_candl_csv(&body);
+        raw.append(&mut parsed);
+        bad_rows += bad;
+    }
+    let now = now_secs();
+    let (candles, quality) = process_forex_candles(
+        raw,
+        bad_rows,
+        FOREX_STEP,
+        from_secs,
+        to_exclusive,
+        now,
+    );
+    if candles.len() < MIN_BARS {
+        return Err(format!(
+            "Historial insuficiente: {} velas cerradas; se necesitan al menos {MIN_BARS}.",
+            candles.len()
+        ));
+    }
+    let ndjson = candles_to_ndjson(&candles)?;
+    let sha256 = sha256_hex(ndjson.as_bytes());
+    let fetched_at = crate::exchanges::iso8601_utc(now_secs());
+    let meta = build_meta(
+        "candlreplay",
+        &symbol,
+        interval,
+        &candles,
+        &sha256,
+        "candlreplay.com /api/export (CSV 5M UTC)",
+        &fetched_at,
+        "forex",
+        FOREX_GAPS_POLICY,
         &quality,
     )?;
     save_dataset(data_dir, &meta, ndjson.as_bytes())?;
@@ -438,6 +797,8 @@ fn build_meta(
     sha256: &str,
     source: &str,
     fetched_at: &str,
+    kind: &str,
+    gaps_policy: &str,
     quality: &QualityCounts,
 ) -> Result<LabDatasetMeta, String> {
     let first = candles
@@ -455,7 +816,7 @@ fn build_meta(
         exchange: exchange.to_string(),
         symbol: symbol.to_string(),
         interval: interval.to_string(),
-        kind: "spot".to_string(),
+        kind: kind.to_string(),
         from: first,
         to: last,
         bars: candles.len(),
@@ -468,7 +829,7 @@ fn build_meta(
             gaps: quality.gaps,
             duplicates: quality.duplicates,
             dropped: quality.dropped,
-            gaps_policy: GAPS_POLICY.to_string(),
+            gaps_policy: gaps_policy.to_string(),
             closed_only: true,
         },
     })
@@ -492,6 +853,7 @@ fn exchange_slug(input: &str) -> Option<&'static str> {
     match input.trim().to_ascii_lowercase().as_str() {
         "binance" => Some("binance"),
         "bybit" => Some("bybit"),
+        "candlreplay" => Some("candlreplay"),
         _ => None,
     }
 }
@@ -545,12 +907,16 @@ fn dataset_paths(
     if sym.is_empty() || sym == "." || sym == ".." {
         return Err("Símbolo no válido para la ruta del historial.".to_string());
     }
-    let interval_ok = crate::exchanges::interval_seconds(interval).is_some()
-        && if exch == "binance" {
-            crate::exchanges::binance_interval(interval).is_some()
-        } else {
-            crate::exchanges::bybit_interval(interval).is_some()
-        };
+    let interval_ok = if exch == "candlreplay" {
+        interval == FOREX_INTERVAL
+    } else {
+        crate::exchanges::interval_seconds(interval).is_some()
+            && if exch == "binance" {
+                crate::exchanges::binance_interval(interval).is_some()
+            } else {
+                crate::exchanges::bybit_interval(interval).is_some()
+            }
+    };
     if !interval_ok {
         return Err(format!("Intervalo no válido para el Laboratorio: {interval}"));
     }
@@ -959,6 +1325,8 @@ mod tests {
             &sha,
             "test",
             "2026-12-22T10:15:00Z",
+            "spot",
+            GAPS_POLICY,
             &quality,
         )
         .unwrap();
@@ -985,9 +1353,10 @@ mod tests {
     }
 
     #[test]
-    fn recognizes_only_binance_and_bybit() {
+    fn recognizes_lab_exchange_slugs() {
         assert_eq!(exchange_slug("binance"), Some("binance"));
         assert_eq!(exchange_slug(" ByBit "), Some("bybit"));
+        assert_eq!(exchange_slug("CandlReplay"), Some("candlreplay"));
         assert_eq!(exchange_slug("coinbase"), None);
         assert_eq!(exchange_slug(""), None);
     }
@@ -1198,6 +1567,8 @@ mod tests {
             &sha,
             "binance /api/v3/klines",
             "2026-12-22T10:15:00Z",
+            "spot",
+            GAPS_POLICY,
             &quality,
         )
         .unwrap();
@@ -1479,5 +1850,141 @@ mod tests {
 
         let missing = remote.path().join("no-existe");
         assert!(import_experiments_in(local.path(), &missing).is_err());
+    }
+
+    #[test]
+    fn forex_dates_csv_and_chunks_are_consistent() {
+        assert_eq!(parse_ymd("2022-01-01").unwrap(), (2022, 1, 1));
+        assert_eq!(parse_ymd("2024-02-29").unwrap(), (2024, 2, 29));
+        assert!(parse_ymd("2023-02-29").is_err());
+        assert!(parse_ymd("2022-1-1").is_err());
+        assert!(parse_ymd("2022-13-01").is_err());
+        assert_eq!(civil_from_days(days_from_civil(2026, 11, 12)), (2026, 11, 12));
+        assert_eq!(weekday_from_days(days_from_civil(2026, 1, 2)), 5); // viernes
+        assert_eq!(weekday_from_days(days_from_civil(2022, 1, 2)), 0); // domingo
+        assert_eq!(
+            parse_csv_time("2026-01-02 06:30"),
+            Some(date_start_secs(2026, 1, 2) + 6 * 3600 + 30 * 60)
+        );
+        assert_eq!(parse_csv_time("2026-01-02 6:30"), None);
+        assert_eq!(parse_csv_time("2026-01-02 24:00"), None);
+
+        let from = date_start_secs(2022, 1, 1);
+        let to_exclusive = date_start_secs(2026, 11, 13);
+        let chunks = plan_year_chunks(from, to_exclusive);
+        assert_eq!(chunks.len(), 5);
+        assert_eq!(chunks[0], (from * 1000, date_start_secs(2023, 1, 1) * 1000 - 1));
+        assert_eq!(
+            chunks[4],
+            (date_start_secs(2026, 1, 1) * 1000, to_exclusive * 1000 - 1)
+        );
+        assert_eq!(
+            plan_year_chunks(date_start_secs(2026, 11, 12), date_start_secs(2026, 11, 13)),
+            vec![(
+                date_start_secs(2026, 11, 12) * 1000,
+                date_start_secs(2026, 11, 13) * 1000 - 1
+            )]
+        );
+
+        let csv = "time,open,high,low,close\r\n\
+2026-01-02 06:30,156.85,156.90,156.80,156.88\r\n\
+2026-01-02 06:35,156.88,156.95,156.85,156.90\r\n\
+bad,1,2,3,4\r\n\
+2026-01-02 06:40,1,2,3\r\n";
+        let (candles, bad) = parse_candl_csv(csv);
+        assert_eq!(candles.len(), 2);
+        assert_eq!(bad, 2);
+        assert_eq!(
+            candles[0].time,
+            date_start_secs(2026, 1, 2) + 6 * 3600 + 30 * 60
+        );
+        assert_eq!(candles[0].close, 156.88);
+        assert_eq!(candles[0].volume, 0.0);
+    }
+
+    #[test]
+    fn forex_gap_validation_ignores_sessions_and_flags_intraday_holes() {
+        let wed = date_start_secs(2026, 3, 4);
+        assert!(is_expected_forex_gap(
+            wed + 20 * 3600 + 55 * 60,
+            wed + 21 * 3600 + 15 * 60
+        ));
+        let fri = date_start_secs(2026, 3, 6);
+        let sun = date_start_secs(2026, 3, 8);
+        assert!(is_expected_forex_gap(
+            fri + 20 * 3600 + 55 * 60,
+            sun + 22 * 3600
+        ));
+        let dec31 = date_start_secs(2025, 12, 31);
+        let jan2 = date_start_secs(2026, 1, 2);
+        assert!(is_expected_forex_gap(
+            dec31 + 21 * 3600 + 55 * 60,
+            jan2 + 6 * 3600 + 30 * 60
+        ));
+        assert!(!is_expected_forex_gap(
+            wed + 10 * 3600,
+            wed + 11 * 3600
+        ));
+
+        let c = |time: i64| Candle {
+            time,
+            open: 156.8,
+            high: 156.9,
+            low: 156.7,
+            close: 156.85,
+            volume: 0.0,
+        };
+        let weekend = vec![
+            c(fri + 20 * 3600 + 55 * 60),
+            c(sun + 22 * 3600),
+            c(sun + 22 * 3600 + 300),
+        ];
+        assert_eq!(count_forex_gaps(&weekend, FOREX_STEP), 0);
+        let hole = vec![c(wed + 10 * 3600), c(wed + 10 * 3600 + 300), c(wed + 10 * 3600 + 1200)];
+        assert_eq!(count_forex_gaps(&hole, FOREX_STEP), 2);
+    }
+
+    #[test]
+    fn forex_processing_dedupes_drops_invalid_and_keeps_foreign_range() {
+        let base = date_start_secs(2026, 3, 9) + 10 * 3600;
+        let make = |time: i64| Candle {
+            time,
+            open: 156.8,
+            high: 156.9,
+            low: 156.7,
+            close: 156.85,
+            volume: 0.0,
+        };
+        let mut raw: Vec<Candle> = (0..6).map(|i| make(base + i * 300)).collect();
+        raw.push(raw[2].clone());
+        let mut bad = make(base + 6 * 300);
+        bad.high = bad.open - 0.1;
+        raw.push(bad);
+        raw.push(make(base + 7 * 300));
+        let (candles, quality) = process_forex_candles(
+            raw,
+            1,
+            FOREX_STEP,
+            base,
+            base + 20 * 300,
+            base + 7 * 300,
+        );
+        assert_eq!(candles.len(), 6);
+        assert_eq!(quality.duplicates, 1);
+        assert_eq!(quality.dropped, 3); // fila mala + OHLC inválido + vela sin cerrar
+        assert_eq!(quality.gaps, 0);
+
+        let (ndjson, meta) = dataset_paths(Path::new("root"), "candlreplay", "USDJPY", "5m").unwrap();
+        assert_eq!(
+            ndjson,
+            Path::new("root")
+                .join("lab")
+                .join("history")
+                .join("candlreplay")
+                .join("USDJPY")
+                .join("5m.ndjson")
+        );
+        assert_eq!(meta.file_name().unwrap(), "5m.meta.json");
+        assert!(dataset_paths(Path::new("root"), "candlreplay", "USDJPY", "1h").is_err());
     }
 }

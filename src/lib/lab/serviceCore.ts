@@ -21,9 +21,11 @@ import {
   buildIsInput,
   buildOosInput,
   normalizarParametrosCustom,
+  resolveExecutionOverrides,
   strategyFromCustom,
   strategyFromTemplate,
   strategySpecFromRecord,
+  templateDatasetError,
   templateForRecord,
   validateTemplateParams,
   type LabStrategySpec,
@@ -75,6 +77,8 @@ export interface RunExperimentRequest {
   strategyId?: string | null;
   strategyVersion?: string | null;
   params?: Record<string, unknown> | null;
+  /** Ajustes opcionales de riesgo, stop, lado y costes sobre la plantilla. */
+  execution?: unknown;
   datasetId?: string | null;
   /** Dataset ya elegido en la UI; evita volver a resolverlo por id. */
   meta?: LabDatasetMeta | null;
@@ -112,6 +116,8 @@ export interface LabService {
     templateId: string;
     baseParams: Record<string, unknown>;
     axesText: Record<string, string>;
+    /** Mismos ajustes de ejecución para todos los combos del barrido. */
+    execution?: unknown;
     meta?: LabDatasetMeta | null;
     datasetId?: string | null;
     onProgress?: (info: SweepProgress) => void;
@@ -141,14 +147,20 @@ function resolveStrategy(request: RunExperimentRequest): ResolvedStrategy {
       );
     }
     const params = validateTemplateParams(template, request.params);
+    const overrides = resolveExecutionOverrides(template, request.execution);
     return {
-      strategy: strategyFromTemplate(template, params),
+      strategy: strategyFromTemplate(template, params, overrides),
       templateId: template.id,
       template,
     };
   }
   if (!source) {
     throw new Error("Indica una plantilla con 'templateId' o el código wrun-ts en 'source'.");
+  }
+  if (request.execution !== undefined && request.execution !== null) {
+    throw new Error(
+      "Las estrategias personalizadas usan la ejecución fija del Laboratorio; los ajustes de ejecución solo se aplican a plantillas.",
+    );
   }
   if (source.length > MAX_CUSTOM_SOURCE_CHARS) {
     throw new Error(
@@ -230,7 +242,7 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
       meta: args.meta,
       split: args.split,
       strategy: args.strategy,
-      template: args.template ?? templateForRecord(record),
+      template: templateForRecord(record),
       existed: previous !== null,
     };
   }
@@ -238,6 +250,10 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
   const runExperiment: LabService["runExperiment"] = async (request) => {
     const { strategy, templateId, template } = resolveStrategy(request);
     const meta = await resolveDataset(request.meta, request.datasetId);
+    if (template) {
+      const datasetError = templateDatasetError(template, meta);
+      if (datasetError) throw new Error(datasetError);
+    }
     const bars = await readBars(meta);
     const validation = datasetValidationError(bars.t.length);
     if (validation) throw new Error(validation);
@@ -327,6 +343,7 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
       throw new Error(`No existe la plantilla «${args.templateId}».`);
     }
     const baseParams = validateTemplateParams(template, args.baseParams);
+    const overrides = resolveExecutionOverrides(template, args.execution);
     const plan = buildSweepPlan(template, baseParams, args.axesText);
     if (Object.keys(plan.errors).length > 0) {
       throw new Error(
@@ -334,6 +351,8 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
       );
     }
     const meta = await resolveDataset(args.meta, args.datasetId);
+    const datasetError = templateDatasetError(template, meta);
+    if (datasetError) throw new Error(datasetError);
     const bars = await readBars(meta);
     const validation = datasetValidationError(bars.t.length);
     if (validation) throw new Error(validation);
@@ -351,7 +370,7 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
         pct: Math.round((index / total) * 100),
       });
       try {
-        const strategy = strategyFromTemplate(template, combo.params);
+        const strategy = strategyFromTemplate(template, combo.params, overrides);
         const result = await executeIs({
           strategy,
           templateId: template.id,

@@ -13,11 +13,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { runLab } from "../src/lib/lab/engine/index.ts";
+import { makeExecution, templateDatasetError } from "../src/lib/lab/harness.ts";
 import { LAB_TEMPLATES, getLabTemplate } from "../src/lib/lab/templates.ts";
 
 const APP_VERSION = "0.3.5";
-const ENGINE_VERSION = "0.1.0";
-const RULESET = "lab-rules-v1";
+const ENGINE_VERSION = "0.2.0";
 const TRADE_COLUMNS = [
   "entryTime",
   "exitTime",
@@ -42,9 +42,9 @@ Uso:
 Opciones:
   --strategy <id>            Estrategia: ${LAB_TEMPLATES.map((template) => template.id).join(" | ")} (obligatorio)
   --dataset <id>             Id exacto del dataset; si se omite, el más reciente que coincida con los filtros
-  --exchange <nombre>        Filtro de exchange (por defecto binance)
-  --symbol <par>             Filtro de símbolo (por defecto BTCUSDT)
-  --interval <intervalo>     Filtro de intervalo (por defecto 1h)
+  --exchange <nombre>        Filtro de exchange (por defecto binance; candlreplay en Tokyo Fix)
+  --symbol <par>             Filtro de símbolo (por defecto BTCUSDT; USDJPY en Tokyo Fix)
+  --interval <intervalo>     Filtro de intervalo (por defecto 1h; 5m en Tokyo Fix)
   --params '<json>'          Overrides de parámetros, por ejemplo '{"rapida":15}'
   --kind is|oos|both         Tramo a evaluar (por defecto both)
   --data-dir <ruta>          Carpeta de datos de la app (por defecto WATTATRADING_DATA_DIR o %APPDATA%)
@@ -64,9 +64,9 @@ function parseArgs(argv) {
   const options = {
     strategy: null,
     dataset: null,
-    exchange: "binance",
-    symbol: "BTCUSDT",
-    interval: "1h",
+    exchange: null,
+    symbol: null,
+    interval: null,
     params: null,
     kind: "both",
     dataDir: null,
@@ -244,17 +244,11 @@ function parseNdjson(bytes, filePath) {
 }
 
 function buildExecution(template) {
-  return {
-    initialCapital: 10000,
-    commissionBps: 5,
-    halfSpreadBps: 1,
-    slippageBps: 2,
-    sizing: { type: "risk", riskPct: 1 },
-    safetyStop: template.safetyStop,
-    maxDrawdownPercent: template.maxDrawdownPercent,
-    fillTiming: "next_open",
-    allowedSide: "long",
-  };
+  return makeExecution(template);
+}
+
+function rulesetFor(template) {
+  return template.family === "tokio-fix" ? "lab-rules-v2" : "lab-rules-v1";
 }
 
 function makeTradesDoc(trades) {
@@ -362,7 +356,7 @@ async function runKind({ template, params, execution, bars, n, split, meta, code
     kind,
     createdAt: now,
     strategy: { id: template.id, version: template.version, codeSha256 },
-    engine: { name: "wata-lab-engine", version: ENGINE_VERSION, app: APP_VERSION, ruleset: RULESET },
+    engine: { name: "wata-lab-engine", version: ENGINE_VERSION, app: APP_VERSION, ruleset: rulesetFor(template) },
     dataset: {
       id: meta.id,
       exchange: meta.exchange,
@@ -432,6 +426,9 @@ async function main() {
     );
   }
   const params = resolveParams(template, options.params);
+  options.exchange ??= template.requiresDataset ? "candlreplay" : "binance";
+  options.symbol ??= template.requiresDataset?.symbol ?? "BTCUSDT";
+  options.interval ??= template.requiresDataset?.interval ?? "1h";
 
   const dataDir = resolveDataDir(options.dataDir);
   const registryPath = path.join(dataDir, "lab", "registry.json");
@@ -449,6 +446,8 @@ async function main() {
   if (!meta || typeof meta.id !== "string" || typeof meta.sha256 !== "string") {
     throw new Error(`El registro del Laboratorio tiene un dataset inválido: ${registryPath}.`);
   }
+  const datasetError = templateDatasetError(template, meta);
+  if (datasetError) throw new Error(datasetError);
 
   const ndjsonPath = path.join(
     dataDir,

@@ -49,10 +49,14 @@ export interface WrunTrade {
 /** Protección opcional del Laboratorio (retrocompatible: sin ella todo sigue igual). */
 export interface BrokerProtection {
   riskPct?: number;
-  safetyStop?: { mode: "pct" | "atr"; value: number };
+  safetyStop?: { mode: "pct" | "atr" | "price"; value: number };
   atr?: number[];
   halfSpreadBps?: number;
-  allowedSide?: "long" | "both";
+  allowedSide?: "long" | "short" | "both";
+  /** Costes forex en pips: distancia en precio = pips × pipSize. */
+  pipSize?: number;
+  halfSpreadPips?: number;
+  slippagePips?: number;
 }
 
 export interface WrunFill {
@@ -361,7 +365,7 @@ export class StrategyBroker {
 
   private queueEntry(side: 1 | -1, id: number, qtyModeRaw: number, limitRaw: number, stopRaw: number): void {
     if (this.halted) return;
-    if (this.protection?.allowedSide === "long" && side === -1) return;
+    if (!this.sideAllowed(side)) return;
     if (this.config.allowEntryIn === "long" && side === -1) return;
     if (this.config.allowEntryIn === "short" && side === 1) return;
     const limit = finiteOrNaN(limitRaw);
@@ -537,7 +541,7 @@ export class StrategyBroker {
     limitBound: boolean,
   ): void {
     if (this.halted || !Number.isFinite(rawPrice) || rawPrice <= 0) return;
-    if (this.protection?.allowedSide === "long" && side === -1) return;
+    if (!this.sideAllowed(side)) return;
     if (this.pos) {
       const sameDirection = (this.pos.qty > 0 && side === 1) || (this.pos.qty < 0 && side === -1);
       if (sameDirection) return;
@@ -591,6 +595,13 @@ export class StrategyBroker {
     });
   }
 
+  private sideAllowed(side: 1 | -1): boolean {
+    const allowed = this.protection?.allowedSide;
+    if (allowed === "long") return side === 1;
+    if (allowed === "short") return side === -1;
+    return true;
+  }
+
   /**
    * Stop de seguridad anclado a la entrada. `blocked` indica que la entrada no
    * debe abrirse (modo ATR sin ATR finito en la vela de entrada).
@@ -604,6 +615,11 @@ export class StrategyBroker {
         stop: side === 1 ? price * (1 - cfg.value / 100) : price * (1 + cfg.value / 100),
         blocked: false,
       };
+    }
+    if (cfg.mode === "price") {
+      if (!Number.isFinite(cfg.value) || cfg.value <= 0) return { stop: NaN, blocked: false };
+      const stop = side === 1 ? price - cfg.value : price + cfg.value;
+      return { stop, blocked: !(stop > 0) };
     }
     const atr = this.protection?.atr?.[this.currentIndex];
     if (typeof atr !== "number" || !Number.isFinite(atr)) return { stop: NaN, blocked: true };
@@ -681,6 +697,21 @@ export class StrategyBroker {
       const next = buying ? price * (1 + factor) : price * (1 - factor);
       spreadPerUnit = Math.abs(next - price);
       price = next;
+    }
+    const pipSize = this.protection?.pipSize;
+    if (typeof pipSize === "number" && Number.isFinite(pipSize) && pipSize > 0) {
+      const pipSlip = this.protection?.slippagePips;
+      if (typeof pipSlip === "number" && Number.isFinite(pipSlip) && pipSlip > 0) {
+        const next = buying ? price + pipSlip * pipSize : price - pipSlip * pipSize;
+        slippagePerUnit += Math.abs(next - price);
+        price = next;
+      }
+      const pipSpread = this.protection?.halfSpreadPips;
+      if (typeof pipSpread === "number" && Number.isFinite(pipSpread) && pipSpread > 0) {
+        const next = buying ? price + pipSpread * pipSize : price - pipSpread * pipSize;
+        spreadPerUnit += Math.abs(next - price);
+        price = next;
+      }
     }
     return { price, slippagePerUnit, spreadPerUnit };
   }

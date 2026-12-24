@@ -4,6 +4,32 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.4.0] — 2026-12-24
+
+### Añadido — Laboratorio v2: cortos, costes obligatorios y datos forex (2026-12-24)
+
+- **Reglas v2 y motor `0.2.0`** (`lab/rulesets/lab-rules-v2.json`, `src/lib/lab/engine/`): lado permitido (`long`, `short` o `both`), stop de protección por precio absoluto además de ATR o porcentaje, y costes por pip (`pipSize`, `halfSpreadPips`, `slippagePips`). El motor exige al menos un coste mayor que cero y admite hasta 500 000 velas por dataset. Las plantillas cripto existentes y sus experimentos no cambian.
+- **Ejecución editable** (`LabSetupDialog.tsx`, `src/lib/lab/harness.ts`): nueva sección «Ejecución» con lado, riesgo (0,1–2 %), stop, spread por lado, deslizamiento y comisión; se valida en línea, se guarda en el registro del experimento y se muestra en la ficha y el resumen.
+- **Cortos en toda la interfaz:** entradas, salidas, stop, P&L abierto y marcadores «Venta» en el reproductor; resumen de lado, stop y costes en `replay.ts`; telemetría e historial con aviso `sizedDown` («Tamaño reducido»). Sin apalancamiento en v2: la cantidad se limita a capital/precio y el riesgo efectivo puede quedar por debajo del objetivo.
+- **MCP y runner** (`src/lib/lab/tools.ts`, `scripts/lab-run.mjs`, `docs/MCP.md`): perfiles de ejecución y plantillas v2 en `wata_lab_run` y `wata_lab_templates`.
+
+### Añadido — Datos forex de Candl Replay en el Laboratorio (2026-12-24)
+
+- **Fuente forex Candl Replay** (`src-tauri/src/lab.rs`, `src/lib/lab/history.ts`, `serviceCore.ts`): descarga local de USDJPY 5M en tramos anuales desde la exportación pública de Candl Replay, con validación de huecos de sesión forex, `kind: "forex"`, registro y sincronización. Uso personal, sin redistribución y sin datos de spread. Las plantillas cripto no pueden ejecutarse sobre un dataset forex y Tokyo Fix solo acepta USDJPY 5M.
+
+### Añadido — Plantillas Tokyo Fix USDJPY Gotobi y Control (2026-12-24)
+
+- **«Tokyo Fix USDJPY (Gotobi)» (H-004) y control negativo «Tokyo Fix USDJPY (Control)» (H-005)** (`lab/strategies/tokyo-fix-gotobi/`, `lab/strategies/tokyo-fix-control/`, `src/lib/lab/templates.ts`): implementación propia en `wrun-ts` inspirada en la estrategia pública Tokyo Fix de EA ForexLab. Solo cortos en USDJPY: señal al cierre de la vela 00:50 UTC, entrada al abrir 00:55, stop fijo de 15 pips (0,15), sin objetivo y salida al abrir 02:00 (65 minutos). Gotobi opera solo los días 5, 10, 15, 20, 25, 30 y último del mes; los fines de semana se saltan sin desplazar. Perfil de ejecución: riesgo 0,5 %, spread 1 pip por lado (2,00 ida y vuelta), comisión 0, deslizamiento 0, capital inicial 10 000 y caída máxima 20 %.
+- **Hipótesis registradas antes de ejecutar** (`lab/notes/01-hipotesis-y-estrategias.md`, `02-datos-y-metodologia.md`, `lab/README.md`): condiciones falsables de H-004 y H-005, fuente y límites de los datos, sin optimización de parámetros.
+
+### Verificado (2026-12-24)
+
+- Typecheck sin errores; `npx oxlint src` con 0 errores (69 avisos preexistentes); `npm run indicators:test` 11/11; `npm run lab:test` 86/86; `cargo test` 84/84; `npm run build` correcto.
+- Sincronización real en instancia aislada: USDJPY 5M de Candl Replay, 361 980 velas del 2022-01-02 22:15 UTC al 2026-11-12 23:55 UTC, 1 920 huecos de sesión admitidos, partición de 253 385 velas IS y 108 595 OOS.
+- **Gotobi (H-004):** IS 191 operaciones, PF 1,59, retorno neto +4,14 %, caída máxima 1,25 %, expectativa +0,20 R; OOS 81 operaciones, PF 1,55, retorno neto +1,43 %, caída máxima 0,63 %, expectativa +0,18 R (comprar y mantener en OOS: +10,49 %). Cumple la condición pre-registrada en OOS, pero con muestra corta (81 < 100 en intradía) y todas las operaciones reducidas por capital (`sizedDown`): no evaluable a tamaño real.
+- **Control (H-005):** IS 691 operaciones, PF 0,94, retorno neto −2,14 %; OOS 296 operaciones, PF 0,65, retorno neto −4,50 %, caída máxima 5,15 %. Confirma que el efecto no es solo el horario.
+- Visto renderizado en la app de escritorio (instancia aislada con `WATTATRADING_DATA_DIR`): 5 plantillas, perfil de ejecución Tokyo Fix, descarga real de Candl Replay, resultado Gotobi con marcador «Venta», validaciones de coste cero y riesgo, bloqueo cripto/forex, historial con ranking, ficha IS/OOS y avisos; sin errores de consola. La app y los datos oficiales no se tocaron.
+
 ## [0.3.9] — 2026-12-23
 
 ### Añadido — Laboratorio: historial, ranking, barrido y OOS de una sola vez (2026-12-23)

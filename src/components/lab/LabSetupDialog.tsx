@@ -14,6 +14,7 @@ import {
   Info,
   Loader2,
   RefreshCw,
+  RotateCcw,
   ShieldAlert,
 } from "lucide-react";
 import {
@@ -24,13 +25,22 @@ import {
   type LabExchange,
 } from "@/lib/lab/history";
 import { LAB_TEMPLATES, type LabTemplate } from "@/lib/lab/templates";
-import { LAB_LIMITS } from "@/lib/lab/engine";
+import { LAB_LIMITS, type LabAllowedSide } from "@/lib/lab/engine";
 import { DEMO_DATASET_ID, DEMO_DATASET_LABEL, makeDemoBars } from "@/lib/lab/demoBars";
 import {
+  makeExecution,
+  resolveExecutionOverrides,
+  templateDatasetError,
+  type LabExecutionOverrides,
+} from "@/lib/lab/harness";
+import {
   datasetValidationError,
+  formatCostsSummary,
   formatLabCompact,
   formatLabInteger,
   formatLabTime,
+  formatSideRule,
+  formatStopRule,
   labSplit,
 } from "@/lib/lab/replay";
 import { buildSweepPlan, defaultSweepValuesText } from "@/lib/lab/sweep";
@@ -50,6 +60,8 @@ export interface LabSetupPayload {
   template: LabTemplate;
   params: Record<string, number>;
   meta: LabDatasetMeta;
+  /** Ajustes de ejecución sobre el perfil de la plantilla. */
+  execution?: LabExecutionOverrides;
   /** Si existe, ejecuta un barrido con estos valores por parámetro. */
   sweepAxes?: Record<string, string>;
 }
@@ -65,10 +77,11 @@ const FAMILY_LABEL: Record<LabTemplate["family"], string> = {
   "cruce-emas": "Tendencia",
   reversion: "Reversión",
   ruptura: "Ruptura",
+  "tokio-fix": "Fijo Tokio",
 };
 
 const INTERVALS = ["15m", "1h", "4h", "1d"] as const;
-type LabInterval = (typeof INTERVALS)[number];
+type LabInterval = (typeof INTERVALS)[number] | "5m";
 
 const RANGES = ["6mo", "1y", "2y"] as const;
 type LabRange = (typeof RANGES)[number];
@@ -79,16 +92,63 @@ const RANGE_LABEL: Record<LabRange, string> = {
   "2y": "2 años",
 };
 
+const FOREX_RANGES = ["5y", "2y", "1y", "custom"] as const;
+type ForexRange = (typeof FOREX_RANGES)[number];
+
+const FOREX_RANGE_LABEL: Record<ForexRange, string> = {
+  "5y": "5 años (2022-01 → 2026-11)",
+  "2y": "2 años (2024-11 → 2026-11)",
+  "1y": "1 año (2025-11 → 2026-11)",
+  custom: "Fechas manuales",
+};
+
+const FOREX_START_DEFAULT = "2022-01-01";
+const FOREX_END_DEFAULT = "2026-11-12";
+
+function forexPresetDates(range: "5y" | "2y" | "1y"): { from: string; to: string } {
+  if (range === "5y") return { from: FOREX_START_DEFAULT, to: FOREX_END_DEFAULT };
+  if (range === "2y") return { from: "2024-11-12", to: FOREX_END_DEFAULT };
+  return { from: "2025-11-12", to: FOREX_END_DEFAULT };
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function stopSummary(template: LabTemplate | null): string {
-  if (!template) return "Elige una plantilla para ver su stop de seguridad.";
-  const { mode, value } = template.safetyStop;
-  const amount = formatLabCompact(value);
-  if (mode === "atr") return `${amount} × ATR(14) anclado a la entrada`;
-  return `${amount} % desde la entrada`;
+interface ExecutionFields {
+  riskPct: string;
+  stop: string;
+  allowedSide: LabAllowedSide;
+  commissionBps: string;
+  halfSpreadBps: string;
+  slippageBps: string;
+  halfSpreadPips: string;
+  slippagePips: string;
+}
+
+function executionFieldsFor(template: LabTemplate): ExecutionFields {
+  const ex = template.execution;
+  const stopValue =
+    ex.safetyStop.mode === "price" && ex.pipSize
+      ? ex.safetyStop.value / ex.pipSize
+      : ex.safetyStop.value;
+  return {
+    riskPct: String(ex.riskPct),
+    stop: String(Number(stopValue.toFixed(6))),
+    allowedSide: ex.allowedSide,
+    commissionBps: String(ex.commissionBps),
+    halfSpreadBps: String(ex.halfSpreadBps),
+    slippageBps: String(ex.slippageBps),
+    halfSpreadPips: String(ex.halfSpreadPips ?? 0),
+    slippagePips: String(ex.slippagePips ?? 0),
+  };
+}
+
+function stopFieldLabel(template: LabTemplate): string {
+  const mode = template.execution.safetyStop.mode;
+  if (mode === "atr") return "Stop (× ATR)";
+  if (mode === "price") return "Stop (pips)";
+  return "Stop (%)";
 }
 
 function SectionCard({
@@ -120,12 +180,63 @@ function SectionCard({
   );
 }
 
+function ExecField({
+  id,
+  label,
+  value,
+  error,
+  hint,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  id: string;
+  label: string;
+  value: string;
+  error?: string;
+  hint?: string;
+  min?: number;
+  max?: number;
+  step?: number | "any";
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <label htmlFor={id} className="text-[11px] font-medium text-fg/90">
+        {label}
+      </label>
+      <Input
+        id={id}
+        type="number"
+        inputMode="decimal"
+        value={value}
+        min={min}
+        max={max}
+        step={step ?? "any"}
+        aria-invalid={Boolean(error)}
+        onChange={(event) => onChange(event.target.value)}
+        className={cn(
+          "num h-8 text-right text-[12px]",
+          error && "border-down/60 focus-visible:border-down/70",
+        )}
+      />
+      {error ? (
+        <span className="text-[10.5px] leading-snug text-down">{error}</span>
+      ) : hint ? (
+        <span className="text-[10px] leading-snug text-dim">{hint}</span>
+      ) : null}
+    </div>
+  );
+}
+
 export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogProps) {
   const [historyAvailable, setHistoryAvailable] = React.useState<boolean | null>(null);
 
   const [templateId, setTemplateId] = React.useState<string | null>(null);
   const [paramsText, setParamsText] = React.useState<Record<string, string>>({});
   const [sweepAxesText, setSweepAxesText] = React.useState<Record<string, string>>({});
+  const [executionText, setExecutionText] = React.useState<ExecutionFields | null>(null);
 
   const [datasets, setDatasets] = React.useState<LabDatasetMeta[]>([]);
   const [datasetsLoading, setDatasetsLoading] = React.useState(true);
@@ -160,7 +271,9 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
   const [exchange, setExchange] = React.useState<LabExchange>("binance");
   const [symbol, setSymbol] = React.useState("BTCUSDT");
   const [interval, setInterval] = React.useState<LabInterval>("1h");
-  const [range, setRange] = React.useState<LabRange>("1y");
+  const [range, setRange] = React.useState<string>("1y");
+  const [fromDate, setFromDate] = React.useState(FOREX_START_DEFAULT);
+  const [toDate, setToDate] = React.useState(FOREX_END_DEFAULT);
   const [syncLoading, setSyncLoading] = React.useState(false);
   const [syncMessage, setSyncMessage] = React.useState<{
     tone: "ok" | "error";
@@ -271,7 +384,120 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
   const datasetError = selectedDataset
     ? datasetValidationError(selectedDataset.bars)
     : null;
+  const datasetCompatError =
+    template && selectedDataset ? templateDatasetError(template, selectedDataset) : null;
   const splitInfo = selectedDataset ? labSplit(selectedDataset.bars) : null;
+
+  const execState = React.useMemo(() => {
+    if (!template || !executionText) {
+      return {
+        errors: {} as Record<string, string>,
+        general: null as string | null,
+        overrides: undefined as LabExecutionOverrides | undefined,
+        execution: null,
+      };
+    }
+    const base = template.execution;
+    const usesPips = base.pipSize !== undefined;
+    const errors: Record<string, string> = {};
+    const readNumber = (key: keyof ExecutionFields): number | null => {
+      const raw = executionText[key].trim().replace(",", ".");
+      if (raw === "") {
+        errors[key] = "Introduce un número.";
+        return null;
+      }
+      const numeric = Number(raw);
+      if (!Number.isFinite(numeric)) {
+        errors[key] = "Introduce un número válido.";
+        return null;
+      }
+      return numeric;
+    };
+    const risk = readNumber("riskPct");
+    if (risk !== null && (risk <= 0 || risk > LAB_LIMITS.maxRiskPct)) {
+      errors.riskPct = `Debe estar entre 0 y ${formatLabCompact(LAB_LIMITS.maxRiskPct)} % (sin incluir 0).`;
+    }
+    const stopRaw = readNumber("stop");
+    let stopValue: number | null = null;
+    if (stopRaw !== null) {
+      if (stopRaw <= 0) errors.stop = "Debe ser mayor que cero.";
+      else if (base.safetyStop.mode === "pct" && stopRaw >= 100)
+        errors.stop = "Debe ser menor que 100 %.";
+      else {
+        stopValue =
+          base.safetyStop.mode === "price" && base.pipSize
+            ? Math.round(stopRaw * base.pipSize * 1e6) / 1e6
+            : stopRaw;
+      }
+    }
+    const commission = readNumber("commissionBps");
+    if (commission !== null && commission < 0) errors.commissionBps = "No puede ser negativo.";
+    let halfSpreadBps: number | null = 0;
+    let slippageBps: number | null = 0;
+    let halfSpreadPips: number | null = 0;
+    let slippagePips: number | null = 0;
+    if (usesPips) {
+      halfSpreadPips = readNumber("halfSpreadPips");
+      if (halfSpreadPips !== null && halfSpreadPips < 0)
+        errors.halfSpreadPips = "No puede ser negativo.";
+      slippagePips = readNumber("slippagePips");
+      if (slippagePips !== null && slippagePips < 0)
+        errors.slippagePips = "No puede ser negativo.";
+    } else {
+      halfSpreadBps = readNumber("halfSpreadBps");
+      if (halfSpreadBps !== null && halfSpreadBps < 0)
+        errors.halfSpreadBps = "No puede ser negativo.";
+      slippageBps = readNumber("slippageBps");
+      if (slippageBps !== null && slippageBps < 0) errors.slippageBps = "No puede ser negativo.";
+    }
+    if (Object.keys(errors).length > 0) {
+      return {
+        errors,
+        general: null as string | null,
+        overrides: undefined as LabExecutionOverrides | undefined,
+        execution: null,
+      };
+    }
+    if (
+      risk === null ||
+      stopValue === null ||
+      commission === null ||
+      halfSpreadBps === null ||
+      slippageBps === null ||
+      halfSpreadPips === null ||
+      slippagePips === null
+    ) {
+      return {
+        errors,
+        general: "Revisa los campos de ejecución.",
+        overrides: undefined as LabExecutionOverrides | undefined,
+        execution: null,
+      };
+    }
+    const rawOverrides: LabExecutionOverrides = {
+      riskPct: risk,
+      allowedSide: executionText.allowedSide,
+      safetyStop: { mode: base.safetyStop.mode, value: stopValue },
+      commissionBps: commission,
+      ...(usesPips
+        ? { halfSpreadPips, slippagePips }
+        : { halfSpreadBps, slippageBps }),
+    };
+    try {
+      const overrides = resolveExecutionOverrides(template, rawOverrides);
+      const execution = makeExecution(template, overrides);
+      return { errors, general: null as string | null, overrides, execution };
+    } catch (error) {
+      return {
+        errors,
+        general: messageOf(error),
+        overrides: undefined as LabExecutionOverrides | undefined,
+        execution: null,
+      };
+    }
+  }, [template, executionText]);
+  const execErrorCount = Object.keys(execState.errors).length;
+  const execution = execState.execution;
 
   const sweepEnabled = Object.keys(sweepAxesText).length > 0;
   const sweepPlan = React.useMemo(() => {
@@ -287,22 +513,34 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
     template &&
       selectedDataset &&
       !datasetError &&
+      !datasetCompatError &&
+      execution &&
+      !execState.general &&
+      execErrorCount === 0 &&
       paramErrorCount === 0 &&
       sweepReady,
   );
-  const startHint = !template
-    ? "Elige una plantilla para continuar."
-    : !selectedDataset
-      ? "Elige un dataset para continuar."
-      : datasetError
-        ? datasetError
-        : paramErrorCount > 0
-          ? "Corrige los parámetros marcados antes de iniciar."
-          : sweepErrorCount > 0
-            ? "Revisa los valores del barrido antes de iniciar."
-            : !sweepReady
-              ? "Marca al menos un parámetro con valores válidos para el barrido."
-              : null;
+  let startHint: string | null = null;
+  if (!template) startHint = "Elige una plantilla para continuar.";
+  else if (!selectedDataset) startHint = "Elige un dataset para continuar.";
+  else if (datasetError) startHint = datasetError;
+  else if (datasetCompatError) startHint = datasetCompatError;
+  else if (paramErrorCount > 0) startHint = "Corrige los parámetros marcados antes de iniciar.";
+  else if (execState.general) startHint = `Ejecución: ${execState.general}`;
+  else if (execErrorCount > 0) startHint = "Corrige los campos de ejecución marcados antes de iniciar.";
+  else if (sweepErrorCount > 0) startHint = "Revisa los valores del barrido antes de iniciar.";
+  else if (!sweepReady)
+    startHint = "Marca al menos un parámetro con valores válidos para el barrido.";
+
+  function applyForexSyncDefaults() {
+    setExchange("candlreplay");
+    setSymbol("USDJPY");
+    setInterval("5m");
+    setRange("5y");
+    setFromDate(FOREX_START_DEFAULT);
+    setToDate(FOREX_END_DEFAULT);
+    setSyncMessage(null);
+  }
 
   function selectTemplate(next: LabTemplate) {
     setTemplateId(next.id);
@@ -310,6 +548,11 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
       Object.fromEntries(next.params.map((param) => [param.name, String(param.value)])),
     );
     setSweepAxesText({});
+    setExecutionText(executionFieldsFor(next));
+    if (next.requiresDataset) {
+      const hasCompatible = datasets.some((item) => !templateDatasetError(next, item));
+      if (!hasCompatible) applyForexSyncDefaults();
+    }
   }
 
   function toggleSweepAxis(param: LabTemplate["params"][number]) {
@@ -326,13 +569,31 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
   async function handleSync(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (historyAvailable !== true || syncLoading) return;
-    const cleanSymbol = symbol.trim().toUpperCase();
-    if (!/^[A-Z0-9][A-Z0-9._-]{1,23}$/.test(cleanSymbol)) {
+    const isForex = exchange === "candlreplay";
+    const cleanSymbol = isForex ? "USDJPY" : symbol.trim().toUpperCase();
+    if (!isForex && !/^[A-Z0-9][A-Z0-9._-]{1,23}$/.test(cleanSymbol)) {
       setSyncMessage({
         tone: "error",
         text: "Introduce un símbolo válido, por ejemplo BTCUSDT.",
       });
       return;
+    }
+    if (isForex) {
+      const datePattern = /^\d{4}-\d{2}-\d{2}$/;
+      if (!datePattern.test(fromDate) || !datePattern.test(toDate)) {
+        setSyncMessage({
+          tone: "error",
+          text: "Indica fechas válidas en formato YYYY-MM-DD.",
+        });
+        return;
+      }
+      if (fromDate > toDate) {
+        setSyncMessage({
+          tone: "error",
+          text: "La fecha inicial debe ser anterior o igual a la final.",
+        });
+        return;
+      }
     }
     setSyncLoading(true);
     setSyncMessage(null);
@@ -340,8 +601,9 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
       const created = await labHistorySync({
         exchange,
         symbol: cleanSymbol,
-        interval,
+        interval: isForex ? "5m" : interval,
         range,
+        ...(isForex ? { from: fromDate, to: toDate } : {}),
       });
       let list: LabDatasetMeta[] = [];
       try {
@@ -358,7 +620,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
       setDatasetsError(null);
       setSyncMessage({
         tone: "ok",
-        text: `Historial sincronizado: ${created.symbol} · ${created.interval} · ${formatLabInteger(created.bars)} velas.`,
+        text: `Historial sincronizado: ${created.exchange} · ${created.symbol} · ${created.interval} · ${formatLabInteger(created.bars)} velas.`,
       });
     } catch (error) {
       if (!mountedRef.current) return;
@@ -377,6 +639,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
       template,
       params: { ...paramState.values },
       meta: selectedDataset,
+      execution: execState.overrides,
       sweepAxes: sweepEnabled ? { ...sweepAxesText } : undefined,
     });
   }
@@ -403,9 +666,9 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
         <SectionCard
           step="1"
           title="Elige una plantilla"
-          description="Tres estrategias didácticas, solo largo, con stop de seguridad obligatorio y costes incluidos."
+          description="Cinco estrategias con ejecución editable, stop de seguridad obligatorio y costes incluidos. Las de cripto operan en largo; Tokyo Fix opera en corto sobre USDJPY."
         >
-          <div className="grid gap-2.5 md:grid-cols-3">
+          <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
             {LAB_TEMPLATES.map((item) => {
               const selected = item.id === templateId;
               return (
@@ -448,16 +711,16 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                   </p>
                   <dl className="mt-2.5 space-y-1 border-t border-line/70 pt-2 text-[10.5px]">
                     <div className="flex items-start justify-between gap-2">
-                      <dt className="text-dim">Hipótesis</dt>
-                      <dd className="num text-right text-fg/85">{item.hypothesisId}</dd>
+                      <dt className="text-dim">Lado</dt>
+                      <dd className="text-right text-fg/85">
+                        {formatSideRule(item.execution.allowedSide)}
+                      </dd>
                     </div>
                     <div className="flex items-start justify-between gap-2">
                       <dt className="text-dim">Stop de seguridad</dt>
-                      <dd className="text-right text-fg/85">{stopSummary(item)}</dd>
-                    </div>
-                    <div className="flex items-start justify-between gap-2">
-                      <dt className="text-dim">Familia</dt>
-                      <dd className="text-right text-fg/85">{FAMILY_LABEL[item.family]}</dd>
+                      <dd className="text-right text-fg/85">
+                        {formatStopRule(item.execution.safetyStop, item.execution.pipSize)}
+                      </dd>
                     </div>
                   </dl>
                 </button>
@@ -478,6 +741,13 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
               }
             >
               {template ? (
+                template.params.length === 0 ? (
+                  <p className="rounded-[9px] border border-dashed border-line px-3 py-3 text-[11.5px] leading-snug text-muted">
+                    «{template.name}» no tiene parámetros ajustables: sus reglas de calendario y
+                    horario son fijas. El riesgo, el stop, el lado y los costes se editan en
+                    Ejecución.
+                  </p>
+                ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
                   {template.params.map((param) => {
                     const error = paramState.errors[param.name];
@@ -525,6 +795,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                     );
                   })}
                 </div>
+                )
               ) : (
                 <p className="rounded-[9px] border border-dashed border-line px-3 py-4 text-center text-[11.5px] text-muted">
                   Sin plantilla seleccionada.
@@ -534,10 +805,207 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
 
             <SectionCard
               step="3"
+              title="Ejecución"
+              description="Ajusta riesgo, stop, lado y costes de esta simulación. Los costes deben ser mayores que cero y se guardan con el experimento."
+            >
+              {template && executionText ? (
+                <div className="flex flex-col gap-3">
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <label className="flex min-w-0 flex-col gap-1">
+                      <span className="text-[11px] font-medium text-fg/90">Lado permitido</span>
+                      <Select
+                        value={executionText.allowedSide}
+                        onValueChange={(value) => {
+                          if (value === "long" || value === "short" || value === "both") {
+                            setExecutionText((prev) =>
+                              prev ? { ...prev, allowedSide: value } : prev,
+                            );
+                          }
+                        }}
+                      >
+                        <SelectTrigger className="h-8 w-full" aria-label="Lado permitido">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="long">Solo largo</SelectItem>
+                          <SelectItem value="short">Solo corto</SelectItem>
+                          <SelectItem value="both">Largo y corto</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </label>
+                    <ExecField
+                      id="lab-exec-risk"
+                      label="Riesgo por operación (%)"
+                      value={executionText.riskPct}
+                      error={execState.errors.riskPct}
+                      hint={`Máximo ${formatLabCompact(LAB_LIMITS.maxRiskPct)} %`}
+                      min={0.1}
+                      max={LAB_LIMITS.maxRiskPct}
+                      step={0.1}
+                      onChange={(value) =>
+                        setExecutionText((prev) => (prev ? { ...prev, riskPct: value } : prev))
+                      }
+                    />
+                    <ExecField
+                      id="lab-exec-stop"
+                      label={stopFieldLabel(template)}
+                      value={executionText.stop}
+                      error={execState.errors.stop}
+                      hint={
+                        template.execution.safetyStop.mode === "price"
+                          ? "1 pip = 0,01 en USDJPY"
+                          : template.execution.safetyStop.mode === "atr"
+                            ? "Múltiplo del ATR(14)"
+                            : "Porcentaje desde la entrada"
+                      }
+                      min={0.1}
+                      step={template.execution.safetyStop.mode === "price" ? 1 : 0.1}
+                      onChange={(value) =>
+                        setExecutionText((prev) => (prev ? { ...prev, stop: value } : prev))
+                      }
+                    />
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    {template.execution.pipSize !== undefined ? (
+                      <>
+                        <ExecField
+                          id="lab-exec-half-spread"
+                          label="Spread (pips por lado)"
+                          value={executionText.halfSpreadPips}
+                          error={execState.errors.halfSpreadPips}
+                          min={0}
+                          step={0.1}
+                          onChange={(value) =>
+                            setExecutionText((prev) =>
+                              prev ? { ...prev, halfSpreadPips: value } : prev,
+                            )
+                          }
+                        />
+                        <ExecField
+                          id="lab-exec-slippage"
+                          label="Deslizamiento (pips)"
+                          value={executionText.slippagePips}
+                          error={execState.errors.slippagePips}
+                          min={0}
+                          step={0.1}
+                          onChange={(value) =>
+                            setExecutionText((prev) =>
+                              prev ? { ...prev, slippagePips: value } : prev,
+                            )
+                          }
+                        />
+                        <ExecField
+                          id="lab-exec-commission"
+                          label="Comisión (bps)"
+                          value={executionText.commissionBps}
+                          error={execState.errors.commissionBps}
+                          min={0}
+                          step={0.1}
+                          onChange={(value) =>
+                            setExecutionText((prev) =>
+                              prev ? { ...prev, commissionBps: value } : prev,
+                            )
+                          }
+                        />
+                      </>
+                    ) : (
+                      <>
+                        <ExecField
+                          id="lab-exec-commission"
+                          label="Comisión (bps)"
+                          value={executionText.commissionBps}
+                          error={execState.errors.commissionBps}
+                          min={0}
+                          step={0.1}
+                          onChange={(value) =>
+                            setExecutionText((prev) =>
+                              prev ? { ...prev, commissionBps: value } : prev,
+                            )
+                          }
+                        />
+                        <ExecField
+                          id="lab-exec-half-spread"
+                          label="Spread (bps por lado)"
+                          value={executionText.halfSpreadBps}
+                          error={execState.errors.halfSpreadBps}
+                          min={0}
+                          step={0.1}
+                          onChange={(value) =>
+                            setExecutionText((prev) =>
+                              prev ? { ...prev, halfSpreadBps: value } : prev,
+                            )
+                          }
+                        />
+                        <ExecField
+                          id="lab-exec-slippage"
+                          label="Deslizamiento (bps)"
+                          value={executionText.slippageBps}
+                          error={execState.errors.slippageBps}
+                          min={0}
+                          step={0.1}
+                          onChange={(value) =>
+                            setExecutionText((prev) =>
+                              prev ? { ...prev, slippageBps: value } : prev,
+                            )
+                          }
+                        />
+                      </>
+                    )}
+                  </div>
+                  {execState.general ? (
+                    <p
+                      role="alert"
+                      className="flex items-start gap-1.5 rounded-[8px] border border-down/25 bg-down/10 px-2.5 py-2 text-[11px] leading-snug text-down"
+                    >
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      {execState.general}
+                    </p>
+                  ) : null}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5">
+                    <span className="min-w-0 text-[10.5px] leading-snug text-muted">
+                      {execution ? (
+                        <>
+                          <span className="text-fg/85">
+                            {formatSideRule(execution.allowedSide)}
+                          </span>{" "}
+                          · {formatStopRule(execution.safetyStop, execution.pipSize)} ·{" "}
+                          {formatCostsSummary(execution)}
+                        </>
+                      ) : (
+                        "Corrige los campos para ver el resumen de ejecución."
+                      )}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="shrink-0"
+                      onClick={() => setExecutionText(executionFieldsFor(template))}
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      Restaurar plantilla
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <p className="rounded-[9px] border border-dashed border-line px-3 py-4 text-center text-[11.5px] text-muted">
+                  Elige una plantilla para ajustar su ejecución.
+                </p>
+              )}
+            </SectionCard>
+
+            <SectionCard
+              step="4"
               title="Barrido de parámetros (opcional)"
               description="Marca uno o varios parámetros y escribe sus valores separados por comas. Cada combinación se ejecuta y se guarda como experimento; máximo 25 variantes."
             >
               {template ? (
+                template.params.length === 0 ? (
+                  <p className="rounded-[9px] border border-dashed border-line px-3 py-3 text-[11.5px] leading-snug text-muted">
+                    Esta plantilla no tiene parámetros: no hay barrido disponible. Cada experimento
+                    usa sus reglas fijas y la ejecución de arriba.
+                  </p>
+                ) : (
                 <div className="flex flex-col gap-2">
                   <div className="grid gap-2 sm:grid-cols-2">
                     {template.params.map((param) => {
@@ -650,6 +1118,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                     </div>
                   ) : null}
                 </div>
+                )
               ) : (
                 <p className="rounded-[9px] border border-dashed border-line px-3 py-4 text-center text-[11.5px] text-muted">
                   Elige una plantilla para configurar un barrido.
@@ -658,7 +1127,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
             </SectionCard>
 
             <SectionCard
-              step="4"
+              step="5"
               title="Dataset"
               description="Velas cerradas en UTC. El reparto es cronológico 70 % en muestra (IS) y 30 % fuera de muestra (OOS)."
             >
@@ -666,8 +1135,8 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                 <div className="mb-2.5 flex items-start gap-2 rounded-[9px] border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-2.5 py-2 text-[11px] leading-snug text-[#FBBF24]">
                   <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <span>
-                    Datos de demostración (navegador). El historial real de Binance y
-                    Bybit requiere la app de escritorio.
+                    Datos de demostración (navegador). El historial real de Binance, Bybit y
+                    Candl Replay requiere la app de escritorio.
                   </span>
                 </div>
               ) : null}
@@ -703,6 +1172,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                     const selected = item.id === selectedId;
                     const isDemo = item.id === DEMO_DATASET_ID || item.exchange === "demo";
                     const itemError = datasetValidationError(item.bars);
+                    const itemCompat = template ? templateDatasetError(template, item) : null;
                     return (
                       <button
                         key={item.id}
@@ -724,6 +1194,17 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                             </span>
                             <Badge variant="neutral">{item.exchange}</Badge>
                             <Badge variant="neutral">{item.interval}</Badge>
+                            {item.kind === "forex" ? (
+                              <Badge variant="neutral">forex</Badge>
+                            ) : null}
+                            {itemCompat ? (
+                              <Badge
+                                variant="warn"
+                                className="border-[#F59E0B]/30 bg-[#F59E0B]/10 text-[#FBBF24]"
+                              >
+                                No compatible
+                              </Badge>
+                            ) : null}
                             {isDemo ? (
                               <Badge
                                 variant="warn"
@@ -773,6 +1254,26 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                       {datasetError}
                     </p>
                   ) : null}
+                  {datasetCompatError ? (
+                    <div
+                      role="alert"
+                      className="flex flex-col gap-1.5 rounded-[8px] border border-[#F59E0B]/25 bg-[#F59E0B]/10 px-2.5 py-2 text-[11px] leading-snug text-[#FBBF24]"
+                    >
+                      <span className="flex items-start gap-1.5">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        {datasetCompatError}
+                      </span>
+                      {template?.requiresDataset && exchange !== "candlreplay" ? (
+                        <button
+                          type="button"
+                          onClick={applyForexSyncDefaults}
+                          className="w-fit rounded-[6px] border border-[#F59E0B]/35 bg-[#F59E0B]/10 px-2 py-1 text-[10.5px] font-medium text-[#FBBF24] transition-colors duration-150 hover:bg-[#F59E0B]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                        >
+                          Preparar descarga USDJPY 5M (Candl Replay)
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -794,9 +1295,19 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                       </span>
                       <Select
                         value={exchange}
-                        onValueChange={(value) =>
-                          setExchange(value === "bybit" ? "bybit" : "binance")
-                        }
+                        onValueChange={(value) => {
+                          if (value === "candlreplay") {
+                            applyForexSyncDefaults();
+                            return;
+                          }
+                          if (exchange === "candlreplay") {
+                            setSymbol("BTCUSDT");
+                            setInterval("1h");
+                            setRange("1y");
+                          }
+                          setExchange(value === "bybit" ? "bybit" : "binance");
+                          setSyncMessage(null);
+                        }}
                       >
                         <SelectTrigger className="h-8 w-full" aria-label="Exchange">
                           <SelectValue />
@@ -804,6 +1315,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                         <SelectContent>
                           <SelectItem value="binance">Binance</SelectItem>
                           <SelectItem value="bybit">Bybit</SelectItem>
+                          <SelectItem value="candlreplay">Candl Replay (forex)</SelectItem>
                         </SelectContent>
                       </Select>
                     </label>
@@ -811,61 +1323,147 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                       <span className="text-[10px] uppercase tracking-[0.1em] text-dim">
                         Símbolo
                       </span>
-                      <Input
-                        value={symbol}
-                        onChange={(event) => setSymbol(event.target.value)}
-                        placeholder="BTCUSDT"
-                        aria-label="Símbolo"
-                        className="num h-8 text-[12px] uppercase"
-                      />
+                      {exchange === "candlreplay" ? (
+                        <Input
+                          value="USDJPY"
+                          readOnly
+                          aria-label="Símbolo"
+                          className="num h-8 cursor-default text-[12px] uppercase"
+                        />
+                      ) : (
+                        <Input
+                          value={symbol}
+                          onChange={(event) => setSymbol(event.target.value)}
+                          placeholder="BTCUSDT"
+                          aria-label="Símbolo"
+                          className="num h-8 text-[12px] uppercase"
+                        />
+                      )}
                     </label>
                     <label className="flex flex-col gap-1">
                       <span className="text-[10px] uppercase tracking-[0.1em] text-dim">
                         Intervalo
                       </span>
-                      <Select
-                        value={interval}
-                        onValueChange={(value) => {
-                          const found = INTERVALS.find((item) => item === value);
-                          if (found) setInterval(found);
-                        }}
-                      >
-                        <SelectTrigger className="h-8 w-full" aria-label="Intervalo">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {INTERVALS.map((item) => (
-                            <SelectItem key={item} value={item}>
-                              {item}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      {exchange === "candlreplay" ? (
+                        <Input
+                          value="5m"
+                          readOnly
+                          aria-label="Intervalo"
+                          className="num h-8 cursor-default text-[12px]"
+                        />
+                      ) : (
+                        <Select
+                          value={interval}
+                          onValueChange={(value) => {
+                            const found = INTERVALS.find((item) => item === value);
+                            if (found) setInterval(found);
+                          }}
+                        >
+                          <SelectTrigger className="h-8 w-full" aria-label="Intervalo">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {INTERVALS.map((item) => (
+                              <SelectItem key={item} value={item}>
+                                {item}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                     </label>
                     <label className="flex flex-col gap-1">
                       <span className="text-[10px] uppercase tracking-[0.1em] text-dim">
                         Rango
                       </span>
-                      <Select
-                        value={range}
-                        onValueChange={(value) => {
-                          const found = RANGES.find((item) => item === value);
-                          if (found) setRange(found);
-                        }}
-                      >
-                        <SelectTrigger className="h-8 w-full" aria-label="Rango">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          {RANGES.map((item) => (
-                            <SelectItem key={item} value={item}>
-                              {RANGE_LABEL[item]} ({item})
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
+                      {exchange === "candlreplay" ? (
+                        <Select
+                          value={range}
+                          onValueChange={(value) => {
+                            const found = FOREX_RANGES.find((item) => item === value);
+                            if (!found) return;
+                            setRange(found);
+                            if (found !== "custom") {
+                              const dates = forexPresetDates(found);
+                              setFromDate(dates.from);
+                              setToDate(dates.to);
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-8 w-full" aria-label="Rango">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {FOREX_RANGES.map((item) => (
+                              <SelectItem key={item} value={item}>
+                                {FOREX_RANGE_LABEL[item]}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : (
+                        <Select
+                          value={range}
+                          onValueChange={(value) => {
+                            const found = RANGES.find((item) => item === value);
+                            if (found) setRange(found);
+                          }}
+                        >
+                          <SelectTrigger className="h-8 w-full" aria-label="Rango">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {RANGES.map((item) => (
+                              <SelectItem key={item} value={item}>
+                                {RANGE_LABEL[item]} ({item})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
                     </label>
+                    {exchange === "candlreplay" ? (
+                      <>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10px] uppercase tracking-[0.1em] text-dim">
+                            Desde (UTC)
+                          </span>
+                          <Input
+                            type="date"
+                            value={fromDate}
+                            aria-label="Fecha inicial"
+                            onChange={(event) => {
+                              setFromDate(event.target.value);
+                              setRange("custom");
+                            }}
+                            className="num h-8 text-[12px]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-1">
+                          <span className="text-[10px] uppercase tracking-[0.1em] text-dim">
+                            Hasta (UTC, incluida)
+                          </span>
+                          <Input
+                            type="date"
+                            value={toDate}
+                            aria-label="Fecha final"
+                            onChange={(event) => {
+                              setToDate(event.target.value);
+                              setRange("custom");
+                            }}
+                            className="num h-8 text-[12px]"
+                          />
+                        </label>
+                      </>
+                    ) : null}
                   </div>
+                  {exchange === "candlreplay" ? (
+                    <p className="mt-2 text-[10px] leading-snug text-dim">
+                      Candl Replay entrega velas de 5M en UTC en archivos de hasta un año; la
+                      descarga de 5 años tarda aproximadamente 40 s. Uso personal: el archivo se
+                      guarda solo en este equipo y no se redistribuye.
+                    </p>
+                  ) : null}
                   <div className="mt-2.5 flex flex-wrap items-center gap-2">
                     <Button type="submit" variant="default" size="sm" disabled={syncLoading}>
                       {syncLoading ? (
@@ -873,10 +1471,16 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                       ) : (
                         <RefreshCw className="h-3.5 w-3.5" />
                       )}
-                      {syncLoading ? "Sincronizando historial…" : "Sincronizar historial"}
+                      {syncLoading
+                        ? exchange === "candlreplay"
+                          ? "Descargando USDJPY 5M…"
+                          : "Sincronizando historial…"
+                        : "Sincronizar historial"}
                     </Button>
                     <span className="text-[10px] text-dim">
-                      Descarga velas cerradas y las guarda en el almacén local del Laboratorio.
+                      {exchange === "candlreplay"
+                        ? "Descarga USDJPY 5M en UTC de Candl Replay y lo guarda en el almacén local."
+                        : "Descarga velas cerradas y las guarda en el almacén local del Laboratorio."}
                     </span>
                   </div>
                   {syncMessage ? (
@@ -926,28 +1530,64 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                 <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
                   <dt className="text-muted">Riesgo por operación</dt>
                   <dd className="num text-right text-fg/90">
-                    {formatLabCompact(LAB_LIMITS.defaultRiskPct)} %
+                    {formatLabCompact(
+                      execution?.sizing.riskPct ??
+                        template?.execution.riskPct ??
+                        LAB_LIMITS.defaultRiskPct,
+                    )} %
                     <span className="text-[10px] text-dim">
                       {" "}
-                      (fijo en UI v1, máx. {formatLabCompact(LAB_LIMITS.maxRiskPct)} %)
+                      (editable, máx. {formatLabCompact(LAB_LIMITS.maxRiskPct)} %)
                     </span>
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
+                  <dt className="text-muted">Lado</dt>
+                  <dd className="text-right text-fg/90">
+                    {execution
+                      ? formatSideRule(execution.allowedSide)
+                      : template
+                        ? formatSideRule(template.execution.allowedSide)
+                        : "—"}
+                  </dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
                   <dt className="text-muted">Stop de seguridad</dt>
-                  <dd className="text-right text-fg/90">{stopSummary(template)}</dd>
+                  <dd className="text-right text-fg/90">
+                    {execution
+                      ? formatStopRule(execution.safetyStop, execution.pipSize)
+                      : template
+                        ? formatStopRule(template.execution.safetyStop, template.execution.pipSize)
+                        : "Elige una plantilla para ver su stop de seguridad."}
+                  </dd>
+                </div>
+                <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
+                  <dt className="text-muted">Costes</dt>
+                  <dd className="max-w-[215px] text-right text-[10.5px] leading-snug text-fg/90">
+                    {execution ? formatCostsSummary(execution) : "—"}
+                  </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
                   <dt className="text-muted">Caída máxima</dt>
                   <dd className="num text-right text-fg/90">
-                    {formatLabCompact(template?.maxDrawdownPercent ?? LAB_LIMITS.defaultRuinPct)} %
+                    {formatLabCompact(
+                      execution?.maxDrawdownPercent ??
+                        template?.execution.maxDrawdownPercent ??
+                        LAB_LIMITS.defaultRuinPct,
+                    )}{" "}
+                    %
                     <span className="text-[10px] text-dim"> (detiene la simulación)</span>
                   </dd>
                 </div>
                 <div className="flex items-baseline justify-between gap-3">
                   <dt className="text-muted">Mercado</dt>
                   <dd className="text-right text-fg/90">
-                    Solo largo · sin apalancamiento · sin dinero real
+                    {execution
+                      ? formatSideRule(execution.allowedSide)
+                      : template
+                        ? formatSideRule(template.execution.allowedSide)
+                        : "Sin lado"}{" "}
+                    · sin apalancamiento · sin dinero real
                   </dd>
                 </div>
               </dl>

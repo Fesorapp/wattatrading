@@ -1,6 +1,6 @@
 # Laboratorio de Aprendizaje, Backtesting y Demos
 
-Simulación educativa de estrategias sobre datos históricos. **Nada de aquí toca trading real**: no hay claves de exchange, ni endpoints de órdenes, ni dinero real. La demo N3 es en papel y avanza en el tiempo (forward). El Laboratorio es **solo largo/flat en spot** en v1: sin cortos, sin funding, sin margen ni apalancamiento.
+Simulación educativa de estrategias sobre datos históricos. **Nada de aquí toca trading real**: no hay claves de exchange, ni endpoints de órdenes, ni dinero real. La demo N3 es en papel y avanza en el tiempo (forward). Las estrategias cripto de `lab-rules-v1` son **solo largo/flat en spot**; `lab-rules-v2` añade cortos y forex (USDJPY 5M de Candl Replay) mediante perfiles de ejecución editables por plantilla, sin funding, margen ni apalancamiento.
 
 Todo lo que vive en `lab/` es local y versionado en git; **no entra en el bundle de la app ni en la sincronización** (ni `settings`, ni `userdata.json`, ni Supabase).
 
@@ -8,7 +8,8 @@ Todo lo que vive en `lab/` es local y versionado en git; **no entra en el bundle
 
 | Ruta | Contenido |
 |---|---|
-| `rulesets/lab-rules-v1.json` | Umbrales versionados del embudo N1 → N2 → N3, costes, riesgo, pausa, clonado y veredictos. Cambiar un umbral = versión nueva del ruleset. |
+| `rulesets/lab-rules-v1.json` | Umbrales versionados del embudo N1 → N2 → N3, costes, riesgo, pausa, clonado y veredictos para cripto spot solo largo. Cambiar un umbral = versión nueva del ruleset. |
+| `rulesets/lab-rules-v2.json` | Añade cortos, forex USDJPY 5M (Candl Replay) y perfiles de ejecución editables con costes no nulos; no es retroactivo con v1. |
 | `templates/` | Plantillas de `strategy.json`, `experiment.json`, `audit.json` y Reporte Semanal. |
 | `notes/` | Notas Maestras: `01-hipotesis-y-estrategias.md`, `02-datos-y-metodologia.md`, `03-bitacora-de-experimentos.md`, `04-riesgo-y-reglas-de-promocion.md`. |
 | `strategies/<strategy-id>/` | Ficha `strategy.json`, código `strategy.wrun.ts` y `CHANGELOG.md` por estrategia (id kebab-case estable). |
@@ -49,6 +50,7 @@ Las velas se guardan como NDJSON por serie (una vela cerrada por línea) en:
 junto a un `meta.json` por serie (`firstTime`, `lastTime`, `count`, `source`, `updatedAt`, `sha256`).
 
 - **v1**: solo **Binance y Bybit spot**; tope de **9000 velas por dataset**; solo **velas cerradas** (la vela en curso se excluye); **sin huecos** (en cripto 24/7 `t[i+1] − t[i] != step` es hueco no permitido y el dataset se rechaza o se trocea).
+- **v2**: añade **Candl Replay** como fuente forex para **USDJPY 5M UTC** (rango de prueba 2022-01-01 → 2026-11-12, descarga local por años, uso personal sin redistribución). En forex se permiten huecos de rollover, fin de semana y festivos; los huecos intradía no justificables rechazan el dataset. Tope de 500.000 velas y perfiles de ejecución editables (riesgo, stop, lado y costes en bps o pips, siempre mayores que cero).
 - Tiempo en **segundos Unix UTC**, hora de apertura, OHLCV canónico; duplicados, barras no monótonas u OHLC inválido se descartan y se cuentan en `quality`.
 - El índice versionado de datasets es `data/registry.json` (id, fuente, tramo, `bars`, `sha256`, `quality`). La caché local de velas no se versiona.
 
@@ -58,7 +60,7 @@ junto a un `meta.json` por serie (`firstTime`, `lastTime`, `count`, `source`, `u
 - Un clon = exactamente un cambio (parámetro o regla).
 - Máximo 4 parámetros por estrategia.
 - Una hipótesis fallida no se reescribe: se registra otra.
-- Costes obligatorios y no nulos: 5 bps de comisión taker, 1 bp de medio spread y 2 bps de deslizamiento por pata.
+- Costes obligatorios y no nulos: en cripto v1, 5 bps de comisión taker, 1 bp de medio spread y 2 bps de deslizamiento por pata; en v2 cada plantilla define su perfil (Tokyo Fix USDJPY: spread de 1 pip por lado, sin comisión ni deslizamiento por defecto) y el usuario puede editarlo sin dejarlo a cero.
 - Solo el Auditor concede nivel (`audit.json` con `levelGranted`); sin veredicto `APROBAR` no se sube de nivel.
 - Nunca «arreglar» una estrategia en caliente: si salta la pausa, se pausa y se audita.
 
