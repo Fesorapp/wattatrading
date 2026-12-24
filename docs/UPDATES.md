@@ -126,6 +126,12 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
+### Publicación real 0.4.2 (2026-12-24)
+
+- **Release `v0.4.2`:** publicada el 2026-12-24 (`pub_date` del manifiesto: 2026-12-24T17:02:48.403Z) con 4 archivos: `WATATRADING_0.4.2_x64-setup.exe` (8 527 129 bytes), `WATATRADING_0.4.2_android-arm64.apk` (22 799 788 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.4.2`, `highlights: ["Creador de estrategias local en el Laboratorio", "Motor 0.4.0: margen × apalancamiento en cripto", "Diálogos por encima de las vistas a pantalla completa", "Verificado"]` y firma minisign. `latest-android.json`: `version: 0.4.2`, `versionCode: 4002`, `size: 22799788`, `sha256: 1f174f4f92f80260a2d858d699c1ad19103a45a3b4f4089ae678abed497bd390` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.4.2` apunta al commit `61579f9` de `origin/main`. Verificado con `verify-release.mjs 0.4.2` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
+- **Instalación local:** instalada en silencio en este PC (`%LOCALAPPDATA%\WATATRADING`, `ProductVersion 0.4.2`) y abierta. Incluye el creador de estrategias local del Laboratorio, el motor 0.4.0 (tamaño por margen × apalancamiento en cripto con liquidación) y la corrección de capas de diálogos y desplegables. El almacén oficial del Laboratorio sigue con BTCUSDT 1h/4h y USDJPY 5m; para estrategias en diario hay que sincronizar primero BTC/USDT 1D.
+- **Pendiente:** probar la actualización en un dispositivo Android físico y en la app de escritorio desde una instalación anterior.
+
 ### Publicación real 0.4.1 (2026-12-24)
 
 - **Release `v0.4.1`:** publicada el 2026-12-24 (`pub_date` del manifiesto: 2026-12-24T09:20:07.750Z) con 4 archivos: `WATATRADING_0.4.1_x64-setup.exe` (8 519 253 bytes), `WATATRADING_0.4.1_android-arm64.apk` (22 792 828 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.4.1`, `highlights: ["Tema Abisal: azul petróleo con paneles de vidrio", "Laboratorio: cuenta realista de 100 $ y corrección USDJPY (motor 0.3.0)", "Verificado"]` y firma minisign. `latest-android.json`: `version: 0.4.1`, `versionCode: 4001`, `size: 22792828`, `sha256: 9b00c4245f1d37c9e85beb36ade944f345951c974a2f270e21d7881ae2e73499` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.4.1` apunta al commit `0aa407f` de `origin/main`. Verificado con `verify-release.mjs 0.4.1` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
