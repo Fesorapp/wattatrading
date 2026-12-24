@@ -126,6 +126,12 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
+### Publicación real 0.4.1 (2026-12-24)
+
+- **Release `v0.4.1`:** publicada el 2026-12-24 (`pub_date` del manifiesto: 2026-12-24T09:20:07.750Z) con 4 archivos: `WATATRADING_0.4.1_x64-setup.exe` (8 519 253 bytes), `WATATRADING_0.4.1_android-arm64.apk` (22 792 828 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.4.1`, `highlights: ["Tema Abisal: azul petróleo con paneles de vidrio", "Laboratorio: cuenta realista de 100 $ y corrección USDJPY (motor 0.3.0)", "Verificado"]` y firma minisign. `latest-android.json`: `version: 0.4.1`, `versionCode: 4001`, `size: 22792828`, `sha256: 9b00c4245f1d37c9e85beb36ade944f345951c974a2f270e21d7881ae2e73499` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.4.1` apunta al commit `0aa407f` de `origin/main`. Verificado con `verify-release.mjs 0.4.1` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
+- **Instalación local:** instalada en silencio en este PC (`%LOCALAPPDATA%\WATATRADING`, `ProductVersion 0.4.1`) y abierta. Incluye la cuenta realista de 100 $ del Laboratorio (motor 0.3.0, `lab-rules-v3`) y el tema Abisal; los experimentos USDJPY del almacén oficial creados con el motor 0.2.0 aparecerán señalados en el Historial como «Motor 0.2.0 · USD no válido».
+- **Pendiente:** probar la actualización en un dispositivo Android físico y en la app de escritorio desde una instalación anterior.
+
 ### Publicación real 0.4.0 (2026-12-24)
 
 - **Release `v0.4.0`:** publicada el 2026-12-24 (`pub_date` del manifiesto: 2026-12-24T06:27:07.433Z) con 4 archivos: `WATATRADING_0.4.0_x64-setup.exe` (8 518 819 bytes), `WATATRADING_0.4.0_android-arm64.apk` (22 788 972 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.4.0`, `highlights: ["Laboratorio v2: cortos, costes obligatorios y datos forex", "Datos forex de Candl Replay en el Laboratorio", "Plantillas Tokyo Fix USDJPY Gotobi y Control", "Verificado"]` y firma minisign. `latest-android.json`: `version: 0.4.0`, `versionCode: 4000`, `size: 22788972`, `sha256: 564a919829bdf3c8d45d94649d509f4a079ec25dec90a5133c87bd0105216503` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.4.0` apunta al commit `c4c066d` de `origin/main`. Verificado con `verify-release.mjs 0.4.0` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
