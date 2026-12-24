@@ -126,6 +126,12 @@ Genera en `src-tauri/target/release/bundle/nsis/`: el instalador `WATATRADING_X.
 
 ## Verificación
 
+### Publicación real 0.3.9 (2026-12-23)
+
+- **Release `v0.3.9`:** publicada el 2026-12-23 (`pub_date` del manifiesto: 2026-12-24T02:41:18.679Z) con 4 archivos: `WATATRADING_0.3.9_x64-setup.exe` (8 491 983 bytes), `WATATRADING_0.3.9_android-arm64.apk` (22 717 368 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.9`, `highlights: ["Laboratorio: historial, ranking, barrido y OOS de una sola vez", "Runner headless del Laboratorio para VPS e importación de resultados", "Crypto Burbujas al redimensionar", "Verificado"]` y firma minisign. `latest-android.json`: `version: 0.3.9`, `versionCode: 3009`, `size: 22717368`, `sha256: 6253575fd563a30b95ba08f4519af0f8853a3c416f98371023ea5c88755996d8` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.3.9` apunta al commit `bf6fd4a` de `origin/main`. Verificado con `verify-release.mjs 0.3.9` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
+- **Instalación local:** instalada en silencio en este PC (`%LOCALAPPDATA%\WATATRADING`, `ProductVersion 0.3.9`) y abierta; el Laboratorio ve el dataset Binance BTCUSDT 1h y los 9 experimentos (1 con OOS revelado).
+- **Pendiente:** probar la actualización en un dispositivo Android físico y en la app de escritorio desde una instalación anterior.
+
 ### Publicación real 0.3.8 (2026-12-23)
 
 - **Release `v0.3.8`:** publicada el 2026-12-23 (`pub_date` del manifiesto: 2026-12-23T17:53:02.699Z) con 4 archivos: `WATATRADING_0.3.8_x64-setup.exe` (8 459 811 bytes), `WATATRADING_0.3.8_android-arm64.apk` (22 730 836 bytes), `latest.json` y `latest-android.json`. `latest.json`: `version: 0.3.8`, `highlights: ["Crypto Burbujas: burbujas interactivas, lista y mapa de calor", "Panel derecho con notificaciones, alertas, calendario y métricas", "Gráficos: pestañas, plantillas y captura para compartir", "Temporalidad de 4 horas y selector único de velas"]` y firma minisign. `latest-android.json`: `version: 0.3.8`, `versionCode: 3008`, `size: 22730836`, `sha256: 1b83b99aabac5b6a6c571b607d16a04556a54ef955089a4e1df6159eb06d6fe2` (igual al APK local) y los mismos `highlights`. La etiqueta `v0.3.8` apunta al commit `68cd533` de `origin/main`. Verificado con `verify-release.mjs 0.3.8` (manifiestos 200, sha y tamaños coinciden, 4 assets en estado `uploaded`).
