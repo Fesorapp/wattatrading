@@ -212,18 +212,34 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
 
         setRunStage("simulating");
         setProgress(0);
-        const result = await runExperiment({
-          templateId: payload.template.id,
-          params: payload.params,
-          execution: payload.execution,
-          meta: payload.meta,
-          origin: "ui",
-          onProgress: (pct) => {
-            if (cancelledRef.current || runTokenRef.current !== token) return;
-            const clean = Math.max(0, Math.min(100, Math.round(pct)));
-            setProgress((prev) => Math.max(prev, clean));
-          },
-        });
+        const onProgress = (pct: number) => {
+          if (cancelledRef.current || runTokenRef.current !== token) return;
+          const clean = Math.max(0, Math.min(100, Math.round(pct)));
+          setProgress((prev) => Math.max(prev, clean));
+        };
+        const isLocalStrategy = payload.template.family === "personalizada";
+        const result = await runExperiment(
+          isLocalStrategy
+            ? {
+                source: payload.template.source,
+                strategyId: payload.template.id,
+                name: payload.template.name,
+                strategyVersion: payload.template.version,
+                params: { ...payload.params },
+                execution: payload.localExecution,
+                meta: payload.meta,
+                origin: "ui",
+                onProgress,
+              }
+            : {
+                templateId: payload.template.id,
+                params: payload.params,
+                execution: payload.execution,
+                meta: payload.meta,
+                origin: "ui",
+                onProgress,
+              },
+        );
         if (cancelledRef.current || runTokenRef.current !== token) return;
 
         let hydrated = null;

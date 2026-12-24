@@ -20,6 +20,7 @@ export {
   hashLabInput,
   mapExitReason,
   runLabFromWasm,
+  validateExecution,
   validateLabInput,
   wilderAtr,
 } from "./core.ts";

@@ -99,6 +99,7 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
         maxDrawdownPercent: template.execution.maxDrawdownPercent,
         allowedSide: template.execution.allowedSide,
         riskPct: template.execution.riskPct,
+        ...(template.execution.marginSizing ? { marginSizing: template.execution.marginSizing } : {}),
         initialCapitalDefault: LAB_LIMITS.defaultCapital,
         ...(template.execution.forex !== undefined
           ? {
@@ -131,7 +132,7 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
           safetyStop: { mode: "pct", value: 4 },
           maxDrawdownPercent: 20,
         },
-        note: "Si usas 'source', el código wrun-ts debe declarar onBar(); el capital inicial es 100 $ (editable), el stop de seguridad 4 % y la caída máxima 20 %.",
+        note: "Si usas 'source', el código wrun-ts debe declarar onBar(); puedes pasar 'execution' completa (tamaño por riesgo o por margen × apalancamiento) o dejar la ejecución fija por defecto (capital 100 $, riesgo 1 %, stop 4 %, caída máxima 20 %).",
       },
       harness: {
         split: "70/30 cronológico",

@@ -8,7 +8,7 @@
  * y a una carpeta. Así ambos caminos miden exactamente igual y aplican el
  * mismo bloqueo de OOS.
  */
-import type { LabRun, LabRunInput } from "./engine/types.ts";
+import type { LabExecution, LabRun, LabRunInput } from "./engine/types.ts";
 import { DEMO_DATASET_ID } from "./demoBars.ts";
 import {
   applyOosReveal,
@@ -77,7 +77,7 @@ export interface RunExperimentRequest {
   strategyId?: string | null;
   strategyVersion?: string | null;
   params?: Record<string, unknown> | null;
-  /** Ajustes opcionales de riesgo, stop, lado y costes sobre la plantilla. */
+  /** Ajustes de ejecución sobre la plantilla o, con `source`, la ejecución completa de la estrategia. */
   execution?: unknown;
   datasetId?: string | null;
   /** Dataset ya elegido en la UI; evita volver a resolverlo por id. */
@@ -157,10 +157,12 @@ function resolveStrategy(request: RunExperimentRequest): ResolvedStrategy {
   if (!source) {
     throw new Error("Indica una plantilla con 'templateId' o el código wrun-ts en 'source'.");
   }
-  if (request.execution !== undefined && request.execution !== null) {
-    throw new Error(
-      "Las estrategias personalizadas usan la ejecución fija del Laboratorio; los ajustes de ejecución solo se aplican a plantillas.",
-    );
+  if (
+    request.execution !== undefined &&
+    request.execution !== null &&
+    (typeof request.execution !== "object" || Array.isArray(request.execution))
+  ) {
+    throw new Error("La ejecución debe ser un objeto completo con el tamaño, el stop y los costes.");
   }
   if (source.length > MAX_CUSTOM_SOURCE_CHARS) {
     throw new Error(
@@ -177,6 +179,7 @@ function resolveStrategy(request: RunExperimentRequest): ResolvedStrategy {
     id: request.strategyId,
     version: request.strategyVersion,
     params,
+    execution: (request.execution as LabExecution | null | undefined) ?? null,
   });
   return { strategy, templateId: null, template: null };
 }

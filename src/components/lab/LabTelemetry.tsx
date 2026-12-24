@@ -336,12 +336,23 @@ export function LabTelemetry({
           tone={signedTone(state.equity - initialCapital)}
           hint={`Inicial: ${formatLabMoney(initialCapital)}`}
         />
-        <MetricRow
-          label="Riesgo por operación"
-          value={`${formatLabCompact(template.execution.riskPct)} % (máx. ${formatLabCompact(LAB_LIMITS.maxRiskPct)} %)`}
-          tone="text-fg/90"
-          hint="Ajustable en Ejecución · presupuesto de riesgo"
-        />
+        {template.execution.marginSizing ? (
+          <MetricRow
+            label="Tamaño por margen"
+            value={`${formatLabCompact(template.execution.marginSizing.capitalPct)} % × ${formatLabCompact(template.execution.marginSizing.leverage)}`}
+            tone="text-fg/90"
+            hint={`Garantía ${formatLabMoney((initialCapital * template.execution.marginSizing.capitalPct) / 100)} · posición ${formatLabMoney(
+              (initialCapital * template.execution.marginSizing.capitalPct * template.execution.marginSizing.leverage) / 100,
+            )} · stop ${formatLabCompact(template.execution.safetyStop.value)} %`}
+          />
+        ) : (
+          <MetricRow
+            label="Riesgo por operación"
+            value={`${formatLabCompact(template.execution.riskPct)} % (máx. ${formatLabCompact(LAB_LIMITS.maxRiskPct)} %)`}
+            tone="text-fg/90"
+            hint="Ajustable en Ejecución · presupuesto de riesgo"
+          />
+        )}
         {forex ? (
           <MetricRow
             label="Apalancamiento"

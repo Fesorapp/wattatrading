@@ -3,7 +3,7 @@
  * ejecución por defecto o con ajustes validados, prefijo IS, construcción de
  * `LabRunInput` y plantilla reconstruida para reproducir experimentos guardados.
  */
-import { LAB_COSTS, LAB_LIMITS } from "./engine/core.ts";
+import { LAB_COSTS, LAB_LIMITS, validateExecution } from "./engine/core.ts";
 import type {
   LabAllowedSide,
   LabBars as EngineLabBars,
@@ -61,7 +61,9 @@ export function makeExecution(
     commissionBps: base.commissionBps,
     halfSpreadBps: base.halfSpreadBps,
     slippageBps: base.slippageBps,
-    sizing: { type: "risk", riskPct: base.riskPct },
+    sizing: base.marginSizing
+      ? { type: "margin", capitalPct: base.marginSizing.capitalPct, leverage: base.marginSizing.leverage }
+      : { type: "risk", riskPct: base.riskPct },
     safetyStop: { ...base.safetyStop },
     maxDrawdownPercent: base.maxDrawdownPercent,
     fillTiming: "next_open",
@@ -82,7 +84,7 @@ export function makeExecution(
   };
   if (!overrides) return merged;
   if (overrides.initialCapital !== undefined) merged.initialCapital = overrides.initialCapital;
-  if (overrides.riskPct !== undefined) {
+  if (overrides.riskPct !== undefined && !base.marginSizing) {
     merged.sizing = { type: "risk", riskPct: overrides.riskPct };
   }
   if (overrides.leverage !== undefined && merged.forex !== undefined) {
@@ -155,6 +157,9 @@ export function resolveExecutionOverrides(
     out.leverage = leverage;
   }
   if (input.riskPct !== undefined) {
+    if (template.execution.marginSizing) {
+      throw new Error("Esta estrategia usa tamaño por margen; el riesgo por operación no se edita aquí.");
+    }
     const risk = finiteNumber(input.riskPct, "El riesgo por operación");
     if (!(risk > 0) || risk > LAB_LIMITS.maxRiskPct) {
       throw new Error(
@@ -272,9 +277,18 @@ export function strategyFromCustom(args: {
   id?: string | null;
   version?: string | null;
   params?: Record<string, number | boolean> | null;
+  /** Ejecución completa validada (estrategias locales del creador); sin ella se usa la fija. */
+  execution?: LabExecution | null;
 }): LabStrategySpec {
   const rawName = args.name?.trim() || "Estrategia personalizada";
   const rawId = args.id?.trim() || "estrategia-personalizada";
+  let execution: LabExecution;
+  if (args.execution) {
+    validateExecution(args.execution);
+    execution = args.execution;
+  } else {
+    execution = makeCustomExecution();
+  }
   return {
     id: rawId,
     name: rawName,
@@ -283,7 +297,7 @@ export function strategyFromCustom(args: {
     params: { ...(args.params ?? {}) },
     templateId: null,
     custom: true,
-    execution: makeCustomExecution(),
+    execution,
   };
 }
 
@@ -421,7 +435,15 @@ export function strategySpecFromRecord(record: LabExperimentRecord): LabStrategy
 /** Plantilla reconstruida para la telemetría y la consola al abrir un guardado. */
 export function templateForRecord(record: LabExperimentRecord): LabTemplate {
   const execution: LabTemplateExecution = {
-    riskPct: record.execution.sizing.riskPct,
+    riskPct: record.execution.sizing.type === "risk" ? record.execution.sizing.riskPct : 0,
+    ...(record.execution.sizing.type === "margin"
+      ? {
+          marginSizing: {
+            capitalPct: record.execution.sizing.capitalPct,
+            leverage: record.execution.sizing.leverage,
+          },
+        }
+      : {}),
     safetyStop: { ...record.execution.safetyStop },
     maxDrawdownPercent: record.execution.maxDrawdownPercent,
     allowedSide: record.execution.allowedSide,
@@ -469,13 +491,13 @@ export function templateForRecord(record: LabExperimentRecord): LabTemplate {
         ? "Definida en el código wrun-ts de la estrategia."
         : "Definida por la plantilla seleccionada.",
       exit: "Definida en el código de la estrategia y el stop de seguridad.",
-      stop: `Stop de seguridad (${
+      stop: `Stop de seguridad ${
         record.execution.safetyStop.mode === "atr"
-          ? "ATR"
+          ? `de ${record.execution.safetyStop.value} × ATR(14)`
           : record.execution.safetyStop.mode === "price"
-            ? "precio"
-            : "porcentaje"
-      }) y caída máxima ${record.execution.maxDrawdownPercent} %.`,
+            ? `en precio (${record.execution.safetyStop.value})`
+            : `del ${record.execution.safetyStop.value} % desde la entrada`
+      } y caída máxima ${record.execution.maxDrawdownPercent} %`,
     },
   };
 }

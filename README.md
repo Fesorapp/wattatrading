@@ -1,13 +1,13 @@
 # WATATRADING
 
 [![Licencia: AGPL-3.0](https://img.shields.io/badge/licencia-AGPL--3.0-blue.svg)](LICENSE.txt)
-![Versión](https://img.shields.io/badge/versi%C3%B3n-0.4.1-informational)
+![Versión](https://img.shields.io/badge/versi%C3%B3n-0.4.2-informational)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%2F11%20%C2%B7%20Android%20arm64-3DDC84)
 [![CI](https://github.com/Fesorapp/wattatrading/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Fesorapp/wattatrading/actions/workflows/ci.yml)
 
 Terminal de trading para Windows y Android: gráfico de velas con visor de análisis estilo TradingView, centro de análisis, alertas, cartera de práctica y cartera contable, lista de seguimiento con cribador, órdenes a mercado y límite, multi-gráfico y cuenta con sincronización en la nube. Nativa con **Tauri 2** (WebView2 en Windows, WebView de Android) y backend de datos en **Rust**, sin Electron ni servidor propio.
 
-> **Estado:** `v0.4.1` — funcional y empaquetada (instalador NSIS para Windows 64 bits y APK firmado para Android arm64), con cuentas, vinculación por QR, actualizaciones automáticas en ambas plataformas, Crypto Burbujas, gráfico con pestañas y plantillas, mapa de calor de liquidaciones, Laboratorio de simulación con historial, barrido de parámetros, agente MCP local o en VPS, importación de resultados, cortos, costes reales, datos forex de Candl Replay y cuenta realista de 100 $ (motor 0.3.0), y apariencia con el tema Abisal. En desarrollo activo: ver [CHANGELOG.md](CHANGELOG.md) y [ROADMAP.md](ROADMAP.md).
+> **Estado:** `v0.4.2` — funcional y empaquetada (instalador NSIS para Windows 64 bits y APK firmado para Android arm64), con cuentas, vinculación por QR, actualizaciones automáticas en ambas plataformas, Crypto Burbujas, gráfico con pestañas y plantillas, mapa de calor de liquidaciones, Laboratorio de simulación con historial, barrido de parámetros, agente MCP local o en VPS, importación de resultados, cortos, costes reales, datos forex de Candl Replay, cuenta realista de 100 $ (motor 0.3.0), creador de estrategias local y margen × apalancamiento en cripto (motor 0.4.0), y apariencia con el tema Abisal. En desarrollo activo: ver [CHANGELOG.md](CHANGELOG.md) y [ROADMAP.md](ROADMAP.md).
 
 ## Capturas
 

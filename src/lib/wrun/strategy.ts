@@ -19,6 +19,7 @@ export type StrategyExitReason =
   | "objetivo"
   | "trail"
   | "safety_stop"
+  | "liquidación"
   | "inversión"
   | "cierre"
   | "fin";
@@ -56,6 +57,12 @@ export interface BrokerForexSpec {
   maxMarginPercent: number;
 }
 
+/** Margen cripto: el margen es `capitalPct` % del capital y la posición `margen × leverage`. */
+export interface BrokerMarginSpec {
+  capitalPct: number;
+  leverage: number;
+}
+
 /** Protección opcional del Laboratorio (retrocompatible: sin ella todo sigue igual). */
 export interface BrokerProtection {
   riskPct?: number;
@@ -71,6 +78,8 @@ export interface BrokerProtection {
   leverage?: number;
   /** Si existe, el broker opera con margen y P&L convertido a la moneda de la cuenta. */
   forex?: BrokerForexSpec;
+  /** Tamaño por margen en cripto (sin conversión de moneda): margen % × apalancamiento. */
+  margin?: BrokerMarginSpec;
 }
 
 export interface WrunFill {
@@ -225,12 +234,14 @@ export class StrategyBroker {
   private pendingHaltClose = false;
   private readonly protection: BrokerProtection | null;
   private readonly forex: BrokerForexSpec | null;
+  private readonly margin: BrokerMarginSpec | null;
 
   constructor(config: WrunStrategyDef, bars: ChartBar[], protection?: BrokerProtection) {
     this.config = config;
     this.bars = bars;
     this.protection = protection ?? null;
     this.forex = protection?.forex ?? null;
+    this.margin = protection?.margin ?? null;
     this.cash = config.initialCapital;
     this.lastEquity = config.initialCapital;
     this.peakEquity = config.initialCapital;
@@ -584,7 +595,7 @@ export class StrategyBroker {
     if (!Number.isFinite(units) || units <= 0) return;
     const notional = this.forex ? this.toAccount(units * price, price) : units * price;
     const fee = (notional * this.config.commissionPercent) / 100;
-    if (this.forex) {
+    if (this.forex || this.margin) {
       // Margen: el nocional no sale de la caja; solo se paga la comisión.
       this.cash -= fee;
     } else if (side === 1) {
@@ -651,6 +662,7 @@ export class StrategyBroker {
 
   private sizeQty(qtyMode: number, price: number, safetyStop: number): { units: number; sizedDown: boolean } {
     if (this.forex) return this.sizeForexQty(price, safetyStop);
+    if (this.margin) return this.sizeMarginQty(price);
     const equity = this.equityNow();
     let requested: number;
     if (Number.isFinite(qtyMode)) {
@@ -738,16 +750,33 @@ export class StrategyBroker {
     };
   }
 
+  /**
+   * Tamaño por margen: el margen comprometido es `capitalPct` % del capital
+   * actual y la posición nocional es `margen × leverage`. El stop de seguridad
+   * obligatorio acota la pérdida; si la vela agota la garantía, liquida.
+   */
+  private sizeMarginQty(price: number): { units: number; sizedDown: boolean } {
+    const spec = this.margin;
+    if (!spec || !Number.isFinite(price) || !(price > 0)) return { units: 0, sizedDown: false };
+    const equity = this.equityNow();
+    if (!(equity > 0)) return { units: 0, sizedDown: false };
+    const marginUsed = (equity * spec.capitalPct) / 100;
+    if (!(marginUsed > 0)) return { units: 0, sizedDown: false };
+    const notional = marginUsed * spec.leverage;
+    const units = notional / price;
+    return { units: Number.isFinite(units) ? units : 0, sizedDown: false };
+  }
+
   private equityNow(): number {
     const price = this.currentBar ? this.currentBar.close : this.lastEquity;
     return this.markEquity(price);
   }
 
-  /** Capital en la moneda de la cuenta: caja + valor de mercado (spot) o P&L abierto (forex). */
+  /** Capital en la moneda de la cuenta: caja + valor de mercado (spot) o P&L abierto (forex y margen). */
   private markEquity(price: number): number {
     if (!this.pos) return this.cash;
     if (!Number.isFinite(price)) return NaN;
-    return this.cash + (this.forex ? this.unrealized(price) : this.pos.qty * price);
+    return this.cash + (this.forex || this.margin ? this.unrealized(price) : this.pos.qty * price);
   }
 
   /** Convierte un importe en moneda cotizada a la moneda de la cuenta (USD). */
@@ -842,8 +871,8 @@ export class StrategyBroker {
     const entryFeePart = pos.entryFee * share;
     const grossQuote = (price - pos.avgPrice) * (long ? units : -units);
     const gross = this.forex ? this.toAccount(grossQuote, price) : grossQuote;
-    if (this.forex) {
-      // Se libera el margen y se liquida el P&L convertido a USD.
+    if (this.forex || this.margin) {
+      // Se libera el margen y se liquida el P&L (convertido a USD en forex).
       this.cash += gross - fee;
     } else if (long) {
       this.cash += notional - fee;
@@ -920,6 +949,30 @@ export class StrategyBroker {
     const low = Number.isFinite(bar.low) ? bar.low : bar.close;
     const long = this.pos.qty > 0;
     const safety = this.pos.safetyStop;
+    if (this.margin) {
+      // Liquidación: la pérdida flotante agota la garantía (1 / apalancamiento
+      // del precio de entrada). Solo liquida si la vela abre ya más allá del
+      // precio de liquidación (gap) o si no hay un stop de seguridad más
+      // cercano; con el stop entre la entrada y la liquidación, un movimiento
+      // continuo toca antes el stop y cierra la posición.
+      const leverage = this.margin.leverage;
+      const liqPrice = long
+        ? this.pos.avgPrice * (1 - 1 / leverage)
+        : this.pos.avgPrice * (1 + 1 / leverage);
+      const beyondLiq = long ? open <= liqPrice : open >= liqPrice;
+      if (beyondLiq) {
+        this.closeUnits(Math.abs(this.pos.qty), open, "liquidación", true);
+        return;
+      }
+      const stopCloser =
+        Number.isFinite(safety) && (long ? safety > liqPrice : safety < liqPrice);
+      const liqHit = long ? low <= liqPrice : high >= liqPrice;
+      if (liqHit && !stopCloser) {
+        const price = long ? Math.min(open, liqPrice) : Math.max(open, liqPrice);
+        this.closeUnits(Math.abs(this.pos.qty), price, "liquidación", true);
+        return;
+      }
+    }
     for (const exit of [...this.pendingExits]) {
       if (!this.pos) return;
       if (exit.from !== 0 && exit.from !== this.pos.entryOrderId) continue;

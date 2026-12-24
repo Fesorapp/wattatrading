@@ -44,7 +44,7 @@ export function Toasts({
 }) {
   return (
     <div
-      className="pointer-events-none fixed bottom-4 left-4 z-[90] flex w-[330px] max-w-[calc(100vw-2rem)] flex-col gap-2 max-lg:bottom-[64px] max-lg:left-3 max-lg:right-3 max-lg:w-auto max-lg:max-w-none"
+      className="pointer-events-none fixed bottom-4 left-4 z-[95] flex w-[330px] max-w-[calc(100vw-2rem)] flex-col gap-2 max-lg:bottom-[64px] max-lg:left-3 max-lg:right-3 max-lg:w-auto max-lg:max-w-none"
       role="region"
       aria-label="Notificaciones"
       aria-live="polite"

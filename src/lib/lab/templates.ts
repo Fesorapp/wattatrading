@@ -21,6 +21,8 @@ export interface LabTemplateParam {
 
 export interface LabTemplateExecution {
   riskPct: number;
+  /** Tamaño por margen cripto (% del capital × apalancamiento); si existe, sustituye al riesgo. */
+  marginSizing?: { capitalPct: number; leverage: number };
   safetyStop: { mode: LabSafetyStopMode; value: number };
   maxDrawdownPercent: number;
   allowedSide: LabAllowedSide;
@@ -47,7 +49,7 @@ export interface LabTemplate {
   name: string;
   version: string;
   description: string;
-  family: "cruce-emas" | "reversion" | "ruptura" | "tokio-fix";
+  family: "cruce-emas" | "reversion" | "ruptura" | "tokio-fix" | "personalizada";
   hypothesisId: string;
   source: string;
   execution: LabTemplateExecution;

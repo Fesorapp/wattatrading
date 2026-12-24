@@ -250,7 +250,7 @@ test("las plantillas compilan, terminan y respetan su lado permitido en 300 vela
     const run = await runLab(input);
 
     assert.equal(run.schemaVersion, 1);
-    assert.equal(run.engineVersion, "0.3.0");
+    assert.equal(run.engineVersion, "0.4.0");
     assert.equal(run.equity.length, 300, `${template.id}: curva de capital completa`);
     assert.equal(run.drawdownPct.length, 300, `${template.id}: drawdown completo`);
     assert.ok(
@@ -305,7 +305,7 @@ test("resolveExecutionOverrides valida, aplica y exige costes no nulos", () => {
     slippagePips: 0.25,
   });
   const execution = makeExecution(template, overrides);
-  assert.equal(execution.sizing.riskPct, 0.75);
+  assert.equal((execution.sizing as { riskPct: number }).riskPct, 0.75);
   assert.equal(execution.allowedSide, "both");
   assert.deepEqual(execution.safetyStop, { mode: "price", value: 0.2 });
   assert.equal(execution.commissionBps, 0.5);
@@ -316,7 +316,7 @@ test("resolveExecutionOverrides valida, aplica y exige costes no nulos", () => {
   assert.equal(execution.leverage, 100);
 
   const spec = strategyFromTemplate(template, {}, overrides);
-  assert.equal(spec.execution?.sizing.riskPct, 0.75);
+  assert.equal((spec.execution?.sizing as { riskPct: number }).riskPct, 0.75);
 
   const accountOverrides = resolveExecutionOverrides(template, {
     initialCapital: 250,
@@ -368,7 +368,7 @@ test("resolveExecutionOverrides valida, aplica y exige costes no nulos", () => {
   );
   const cryptoEdited = makeExecution(crypto, resolveExecutionOverrides(crypto, { allowedSide: "both", riskPct: 1.5 }));
   assert.equal(cryptoEdited.allowedSide, "both");
-  assert.equal(cryptoEdited.sizing.riskPct, 1.5);
+  assert.equal((cryptoEdited.sizing as { riskPct: number }).riskPct, 1.5);
   assert.equal(cryptoEdited.commissionBps, 5);
 });
 

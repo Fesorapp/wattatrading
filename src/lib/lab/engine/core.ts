@@ -23,6 +23,7 @@ import { computeMetrics } from "./metrics.ts";
 import type {
   LabBars,
   LabEvent,
+  LabExecution,
   LabExitReason,
   LabFill,
   LabRun,
@@ -39,6 +40,8 @@ export const LAB_LIMITS = {
   maxCapital: 1_000_000,
   defaultLeverage: 100,
   maxLeverage: 500,
+  /** Apalancamiento máximo del tamaño por margen en cripto (10 = 10x). */
+  maxMarginLeverage: 100,
 };
 
 export const LAB_COSTS = {
@@ -47,7 +50,7 @@ export const LAB_COSTS = {
   slippageBps: 2,
 };
 
-export const LAB_ENGINE_VERSION = "0.3.0";
+export const LAB_ENGINE_VERSION = "0.4.0";
 
 const EPS = 1e-9;
 const ATR_PERIOD = 14;
@@ -101,20 +104,47 @@ function validateInput(input: LabRunInput, tradeFromBar: number): void {
     fail(`tradeFromBar debe ser un entero entre 0 y ${n} (recibido ${tradeFromBar}).`);
   }
 
-  const ex = input.execution;
-  if (!ex) fail("Falta la configuración de ejecución.");
+  if (!input.execution) fail("Falta la configuración de ejecución.");
+  validateExecution(input.execution);
+  if (!input.strategy || typeof input.strategy.source !== "string" || !input.strategy.source.trim()) {
+    fail("La fuente de la estrategia está vacía.");
+  }
+}
+
+/** Valida la configuración de ejecución completa (la usan el motor y las estrategias personalizadas). */
+export function validateExecution(ex: LabExecution): void {
+  if (!ex || typeof ex !== "object") fail("Falta la configuración de ejecución.");
   if (!Number.isFinite(ex.initialCapital) || ex.initialCapital <= 0) {
     fail("El capital inicial debe ser mayor que cero.");
   }
-  if (!ex.sizing || ex.sizing.type !== "risk") {
-    fail('El tamaño de posición debe ser por riesgo (sizing.type = "risk").');
+  const sizing = ex.sizing;
+  if (!sizing || (sizing.type !== "risk" && sizing.type !== "margin")) {
+    fail('El tamaño de posición debe ser por riesgo (sizing.type = "risk") o por margen (sizing.type = "margin").');
   }
-  if (
-    !Number.isFinite(ex.sizing.riskPct) ||
-    !(ex.sizing.riskPct > 0) ||
-    ex.sizing.riskPct > LAB_LIMITS.maxRiskPct
-  ) {
-    fail(`El riesgo por operación debe estar entre 0 y ${LAB_LIMITS.maxRiskPct} % (sin incluir 0).`);
+  if (sizing.type === "risk") {
+    if (
+      !Number.isFinite(sizing.riskPct) ||
+      !(sizing.riskPct > 0) ||
+      sizing.riskPct > LAB_LIMITS.maxRiskPct
+    ) {
+      fail(`El riesgo por operación debe estar entre 0 y ${LAB_LIMITS.maxRiskPct} % (sin incluir 0).`);
+    }
+  } else {
+    if (ex.forex !== undefined) {
+      fail("El tamaño por margen es para cripto spot; las plantillas forex usan tamaño por riesgo.");
+    }
+    if (!Number.isFinite(sizing.capitalPct) || !(sizing.capitalPct > 0) || sizing.capitalPct > 100) {
+      fail("El margen por operación debe ser mayor que 0 y como máximo el 100 % del capital.");
+    }
+    if (
+      !Number.isInteger(sizing.leverage) ||
+      sizing.leverage < 1 ||
+      sizing.leverage > LAB_LIMITS.maxMarginLeverage
+    ) {
+      fail(
+        `El apalancamiento debe ser un entero entre 1 y ${LAB_LIMITS.maxMarginLeverage} (p. ej. 10 = 10x).`,
+      );
+    }
   }
   const costs: Array<[string, number]> = [
     ["comisión", ex.commissionBps],
@@ -209,9 +239,6 @@ function validateInput(input: LabRunInput, tradeFromBar: number): void {
   }
   if (ex.fillTiming !== "next_open") {
     fail("Esta versión del laboratorio solo admite llenado en la apertura siguiente (next_open).");
-  }
-  if (!input.strategy || typeof input.strategy.source !== "string" || !input.strategy.source.trim()) {
-    fail("La fuente de la estrategia está vacía.");
   }
 }
 
@@ -308,6 +335,8 @@ export function mapExitReason(reason: StrategyExitReason | string): LabExitReaso
       return "stop";
     case "safety_stop":
       return "safety_stop";
+    case "liquidación":
+      return "liquidation";
     case "trail":
       return "trail";
     default:
@@ -373,7 +402,10 @@ function canonicalInput(input: LabRunInput, tradeFromBar: number): string {
       commissionBps: ex.commissionBps,
       halfSpreadBps: ex.halfSpreadBps,
       slippageBps: ex.slippageBps,
-      sizing: { type: ex.sizing.type, riskPct: ex.sizing.riskPct },
+      sizing:
+        ex.sizing.type === "risk"
+          ? { type: "risk", riskPct: ex.sizing.riskPct }
+          : { type: "margin", capitalPct: ex.sizing.capitalPct, leverage: ex.sizing.leverage },
       safetyStop: { mode: ex.safetyStop.mode, value: ex.safetyStop.value },
       maxDrawdownPercent: ex.maxDrawdownPercent,
       fillTiming: ex.fillTiming,
@@ -465,8 +497,9 @@ export async function executeLab(
 
   const chartBars = toChartBars(input.bars);
   const atr = ex.safetyStop.mode === "atr" ? wilderAtr(input.bars, ATR_PERIOD) : undefined;
+  const margin = ex.sizing.type === "margin" ? ex.sizing : null;
   const protection: BrokerProtection = {
-    riskPct: ex.sizing.riskPct,
+    riskPct: ex.sizing.type === "risk" ? ex.sizing.riskPct : undefined,
     safetyStop: ex.safetyStop,
     atr,
     halfSpreadBps: ex.halfSpreadBps,
@@ -476,6 +509,7 @@ export async function executeLab(
     slippagePips: ex.slippagePips,
     leverage: ex.leverage,
     forex: ex.forex,
+    margin: margin ? { capitalPct: margin.capitalPct, leverage: margin.leverage } : undefined,
   };
   const broker = new StrategyBroker(buildStrategyConfig(input), chartBars, protection);
 
@@ -560,6 +594,14 @@ export async function executeLab(
           }
         }
         if (barIndex >= tradeFromBar) {
+          let riskPctValue: number;
+          if (margin) {
+            const refEquity = equity.length > 0 ? equity[equity.length - 1] : ex.initialCapital;
+            riskPctValue =
+              refEquity > 0 && Number.isFinite(riskAmount) ? (riskAmount / refEquity) * 100 : 0;
+          } else {
+            riskPctValue = ex.sizing.type === "risk" ? ex.sizing.riskPct : 0;
+          }
           events.push({
             kind: "entry",
             bar: barIndex,
@@ -569,7 +611,8 @@ export async function executeLab(
             price: fill.price,
             stop: Number.isFinite(stop) ? stop : 0,
             riskAmount: Number.isFinite(riskAmount) ? riskAmount : 0,
-            riskPct: ex.sizing.riskPct,
+            riskPct: riskPctValue,
+            ...(margin ? { margin: { capitalPct: margin.capitalPct, leverage: margin.leverage } } : {}),
             fee,
             sizedDown,
           });

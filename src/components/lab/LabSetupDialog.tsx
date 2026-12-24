@@ -9,13 +9,17 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Copy,
   Database,
   FlaskConical,
   Info,
   Loader2,
+  Pencil,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  Trash2,
+  Wand2,
 } from "lucide-react";
 import {
   isLabHistoryAvailable,
@@ -25,7 +29,15 @@ import {
   type LabExchange,
 } from "@/lib/lab/history";
 import { LAB_TEMPLATES, type LabTemplate } from "@/lib/lab/templates";
-import { LAB_LIMITS, type LabAllowedSide } from "@/lib/lab/engine";
+import { formatLocalSizing, templateFromLocalConfig } from "@/lib/lab/builder";
+import {
+  deleteLocalStrategy,
+  duplicateLocalStrategy,
+  listLocalStrategies,
+  type LocalStrategyRecord,
+} from "@/lib/lab/localStrategies";
+import { LabStrategyBuilder } from "./LabStrategyBuilder";
+import { LAB_LIMITS, type LabAllowedSide, type LabExecution } from "@/lib/lab/engine";
 import { DEMO_DATASET_ID, DEMO_DATASET_LABEL, makeDemoBars } from "@/lib/lab/demoBars";
 import {
   makeExecution,
@@ -67,6 +79,8 @@ export interface LabSetupPayload {
   execution?: LabExecutionOverrides;
   /** Si existe, ejecuta un barrido con estos valores por parámetro. */
   sweepAxes?: Record<string, string>;
+  /** Estrategia local: ejecución completa (tamaño, stop, costes y capital ya resueltos). */
+  localExecution?: LabExecution;
 }
 
 export interface LabSetupDialogProps {
@@ -81,6 +95,7 @@ const FAMILY_LABEL: Record<LabTemplate["family"], string> = {
   reversion: "Reversión",
   ruptura: "Ruptura",
   "tokio-fix": "Fijo Tokio",
+  personalizada: "Local",
 };
 
 const INTERVALS = ["15m", "1h", "4h", "1d"] as const;
@@ -140,7 +155,7 @@ function executionFieldsFor(template: LabTemplate): ExecutionFields {
   return {
     initialCapital: String(LAB_LIMITS.defaultCapital),
     leverage: ex.forex ? String(ex.leverage ?? LAB_LIMITS.defaultLeverage) : "",
-    riskPct: String(ex.riskPct),
+    riskPct: ex.marginSizing ? "" : String(ex.riskPct),
     stop: String(Number(stopValue.toFixed(6))),
     allowedSide: ex.allowedSide,
     commissionBps: String(ex.commissionBps),
@@ -244,6 +259,12 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
   const [paramsText, setParamsText] = React.useState<Record<string, string>>({});
   const [sweepAxesText, setSweepAxesText] = React.useState<Record<string, string>>({});
   const [executionText, setExecutionText] = React.useState<ExecutionFields | null>(null);
+  const [localRecords, setLocalRecords] = React.useState<LocalStrategyRecord[]>(() =>
+    listLocalStrategies(),
+  );
+  const [builderOpen, setBuilderOpen] = React.useState(false);
+  const [editingRecord, setEditingRecord] = React.useState<LocalStrategyRecord | null>(null);
+  const [deleteArmedId, setDeleteArmedId] = React.useState<string | null>(null);
 
   const [datasets, setDatasets] = React.useState<LabDatasetMeta[]>([]);
   const [datasetsLoading, setDatasetsLoading] = React.useState(true);
@@ -341,10 +362,22 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
     })();
   }, []);
 
-  const template = React.useMemo(
-    () => (templateId ? LAB_TEMPLATES.find((item) => item.id === templateId) ?? null : null),
-    [templateId],
+  const localTemplates = React.useMemo(
+    () =>
+      localRecords.map((record) =>
+        templateFromLocalConfig({ id: record.id, name: record.name, config: record.config }),
+      ),
+    [localRecords],
   );
+  const allTemplates = React.useMemo(
+    () => [...LAB_TEMPLATES, ...localTemplates],
+    [localTemplates],
+  );
+  const template = React.useMemo(
+    () => (templateId ? allTemplates.find((item) => item.id === templateId) ?? null : null),
+    [allTemplates, templateId],
+  );
+  const isLocalTemplate = template?.family === "personalizada";
   const selectedDataset = React.useMemo(
     () => datasets.find((item) => item.id === selectedId) ?? null,
     [datasets, selectedId],
@@ -406,6 +439,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
     }
     const base = template.execution;
     const usesPips = base.pipSize !== undefined;
+    const isMarginTemplate = base.marginSizing !== undefined;
     const errors: Record<string, string> = {};
     const readNumber = (key: keyof ExecutionFields): number | null => {
       const raw = executionText[key].trim().replace(",", ".");
@@ -437,9 +471,12 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
         errors.leverage = `Entero entre 1 y ${formatLabCompact(LAB_LIMITS.maxLeverage)}.`;
       }
     }
-    const risk = readNumber("riskPct");
-    if (risk !== null && (risk <= 0 || risk > LAB_LIMITS.maxRiskPct)) {
-      errors.riskPct = `Debe estar entre 0 y ${formatLabCompact(LAB_LIMITS.maxRiskPct)} % (sin incluir 0).`;
+    let risk: number | null = 0;
+    if (!isMarginTemplate) {
+      risk = readNumber("riskPct");
+      if (risk !== null && (risk <= 0 || risk > LAB_LIMITS.maxRiskPct)) {
+        errors.riskPct = `Debe estar entre 0 y ${formatLabCompact(LAB_LIMITS.maxRiskPct)} % (sin incluir 0).`;
+      }
     }
     const stopRaw = readNumber("stop");
     let stopValue: number | null = null;
@@ -485,7 +522,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
     if (
       capital === null ||
       (base.forex !== undefined && leverage === null) ||
-      risk === null ||
+      (!isMarginTemplate && risk === null) ||
       stopValue === null ||
       commission === null ||
       halfSpreadBps === null ||
@@ -503,7 +540,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
     const rawOverrides: LabExecutionOverrides = {
       initialCapital: capital,
       ...(base.forex !== undefined && leverage !== null ? { leverage } : {}),
-      riskPct: risk,
+      ...(isMarginTemplate ? {} : { riskPct: risk as number }),
       allowedSide: executionText.allowedSide,
       safetyStop: { mode: base.safetyStop.mode, value: stopValue },
       commissionBps: commission,
@@ -526,6 +563,10 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
   }, [template, executionText]);
   const execErrorCount = Object.keys(execState.errors).length;
   const execution = execState.execution;
+  const marginSizing =
+    execution?.sizing.type === "margin"
+      ? execution.sizing
+      : template?.execution.marginSizing ?? null;
 
   const sweepEnabled = Object.keys(sweepAxesText).length > 0;
   const sweepPlan = React.useMemo(() => {
@@ -580,6 +621,45 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
     if (next.requiresDataset) {
       const hasCompatible = datasets.some((item) => !templateDatasetError(next, item));
       if (!hasCompatible) applyForexSyncDefaults();
+    }
+  }
+
+  function openCreateStrategy() {
+    setEditingRecord(null);
+    setDeleteArmedId(null);
+    setBuilderOpen(true);
+  }
+
+  function openEditStrategy(record: LocalStrategyRecord) {
+    setEditingRecord(record);
+    setDeleteArmedId(null);
+    setBuilderOpen(true);
+  }
+
+  function handleDuplicateStrategy(record: LocalStrategyRecord) {
+    const copy = duplicateLocalStrategy(record.id);
+    if (!copy) return;
+    setLocalRecords(listLocalStrategies());
+    setDeleteArmedId(null);
+    selectTemplate(templateFromLocalConfig({ id: copy.id, name: copy.name, config: copy.config }));
+  }
+
+  function handleDeleteStrategy(record: LocalStrategyRecord) {
+    deleteLocalStrategy(record.id);
+    setLocalRecords(listLocalStrategies());
+    setDeleteArmedId(null);
+    if (templateId === record.id) {
+      setTemplateId(null);
+      setExecutionText(null);
+      setParamsText({});
+      setSweepAxesText({});
+    }
+  }
+
+  function handleBuilderSaved(saved: LocalStrategyRecord, use: boolean) {
+    setLocalRecords(listLocalStrategies());
+    if (use || templateId === saved.id) {
+      selectTemplate(templateFromLocalConfig({ id: saved.id, name: saved.name, config: saved.config }));
     }
   }
 
@@ -667,8 +747,9 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
       template,
       params: { ...paramState.values },
       meta: selectedDataset,
-      execution: execState.overrides,
-      sweepAxes: sweepEnabled ? { ...sweepAxesText } : undefined,
+      execution: isLocalTemplate ? undefined : execState.overrides,
+      sweepAxes: !isLocalTemplate && sweepEnabled ? { ...sweepAxesText } : undefined,
+      ...(isLocalTemplate && execution ? { localExecution: execution } : {}),
     });
   }
 
@@ -693,8 +774,8 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
 
         <SectionCard
           step="1"
-          title="Elige una plantilla"
-          description="Cinco estrategias con ejecución editable, stop de seguridad obligatorio y costes incluidos. Las de cripto operan en largo; Tokyo Fix opera en corto sobre USDJPY."
+          title="Elige una plantilla o una estrategia local"
+          description="Cinco plantillas con ejecución editable, stop de seguridad obligatorio y costes incluidos (las de cripto operan en largo; Tokyo Fix opera en corto sobre USDJPY), y tus estrategias locales con reglas editables."
         >
           <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
             {LAB_TEMPLATES.map((item) => {
@@ -755,6 +836,151 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
               );
             })}
           </div>
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-line/70 pt-2.5">
+            <div>
+              <h3 className="text-[12px] font-semibold text-fg">Mis estrategias locales</h3>
+              <p className="text-[10.5px] text-muted">
+                Creadas por ti con el creador: entrada, salida, tamaño y costes editables.
+              </p>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={openCreateStrategy}>
+              <Wand2 className="h-3.5 w-3.5" />
+              Crear estrategia
+            </Button>
+          </div>
+          {localRecords.length > 0 ? (
+            <div className="mt-2.5 grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+              {localRecords.map((record) => {
+                const localTemplate = localTemplates.find((item) => item.id === record.id);
+                if (!localTemplate) return null;
+                const selected = record.id === templateId;
+                const armed = deleteArmedId === record.id;
+                return (
+                  <div
+                    key={record.id}
+                    className={cn(
+                      "flex h-full flex-col rounded-[11px] border p-3",
+                      selected
+                        ? "border-[#22C55E]/60 bg-[#22C55E]/[0.07] ring-1 ring-[#22C55E]/25"
+                        : "border-line bg-white/[0.02]",
+                    )}
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => selectTemplate(localTemplate)}
+                      className="flex flex-1 flex-col rounded-[8px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                    >
+                      <div className="mb-2 flex items-start justify-between gap-2">
+                        <span
+                          className={cn(
+                            "inline-flex h-7 w-7 items-center justify-center rounded-[8px] border",
+                            selected
+                              ? "border-[#22C55E]/35 bg-[#22C55E]/15 text-up"
+                              : "border-line bg-white/[0.04] text-muted",
+                          )}
+                        >
+                          <Wand2 className="h-3.5 w-3.5" />
+                        </span>
+                        <div className="flex flex-wrap items-center justify-end gap-1">
+                          <Badge variant={selected ? "up" : "neutral"}>Local</Badge>
+                          {selected ? (
+                            <CheckCircle2 className="h-4 w-4 text-up" aria-label="Seleccionada" />
+                          ) : null}
+                        </div>
+                      </div>
+                      <h3 className="text-[13px] font-semibold text-fg">{record.name}</h3>
+                      <p className="mt-1 flex-1 text-[11px] leading-snug text-muted">
+                        {record.config.description || localTemplate.description}
+                      </p>
+                      <dl className="mt-2.5 w-full space-y-1 border-t border-line/70 pt-2 text-[10.5px]">
+                        <div className="flex items-start justify-between gap-2">
+                          <dt className="text-dim">Tamaño</dt>
+                          <dd className="text-right text-fg/85">
+                            {formatLocalSizing(record.config)}
+                          </dd>
+                        </div>
+                        <div className="flex items-start justify-between gap-2">
+                          <dt className="text-dim">Stop de seguridad</dt>
+                          <dd className="text-right text-fg/85">
+                            {formatStopRule(
+                              localTemplate.execution.safetyStop,
+                              localTemplate.execution.pipSize,
+                            )}
+                          </dd>
+                        </div>
+                      </dl>
+                    </button>
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-line/70 pt-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-2"
+                        onClick={() => openEditStrategy(record)}
+                        aria-label={`Editar ${record.name}`}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        Editar
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-2"
+                        onClick={() => handleDuplicateStrategy(record)}
+                        aria-label={`Duplicar ${record.name}`}
+                      >
+                        <Copy className="h-3.5 w-3.5" />
+                        Duplicar
+                      </Button>
+                      {armed ? (
+                        <>
+                          <span className="text-[10.5px] text-down">¿Eliminar?</span>
+                          <Button
+                            type="button"
+                            variant="danger"
+                            size="sm"
+                            className="h-6 px-2"
+                            onClick={() => handleDeleteStrategy(record)}
+                          >
+                            Sí
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="sm"
+                            className="h-6 px-2"
+                            onClick={() => setDeleteArmedId(null)}
+                          >
+                            No
+                          </Button>
+                        </>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-6 px-2 text-down hover:text-down"
+                          onClick={() => setDeleteArmedId(record.id)}
+                          aria-label={`Eliminar ${record.name}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Eliminar
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="mt-2.5 rounded-[9px] border border-dashed border-line px-3 py-3 text-center text-[11px] text-muted">
+              Aún no tienes estrategias locales. Pulsa «Crear estrategia» para configurar una:
+              por ejemplo, compra al tocar sobreventa del RSI con margen 5 % × 10, stop 3 % y
+              objetivo del 50 % sobre el margen.
+            </p>
+          )}
         </SectionCard>
 
         <div className="grid gap-3 min-[1100px]:grid-cols-[minmax(0,1fr)_360px]">
@@ -771,9 +997,9 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
               {template ? (
                 template.params.length === 0 ? (
                   <p className="rounded-[9px] border border-dashed border-line px-3 py-3 text-[11.5px] leading-snug text-muted">
-                    «{template.name}» no tiene parámetros ajustables: sus reglas de calendario y
-                    horario son fijas. El riesgo, el stop, el lado y los costes se editan en
-                    Ejecución.
+                    {isLocalTemplate
+                      ? `«${template.name}» es una estrategia local: la entrada, la salida y el tamaño se editan con «Editar» en su tarjeta. Aquí abajo puedes ajustar el capital, el stop, el lado y los costes.`
+                      : `«${template.name}» no tiene parámetros ajustables: sus reglas de calendario y horario son fijas. El riesgo, el stop, el lado y los costes se editan en Ejecución.`}
                   </p>
                 ) : (
                 <div className="grid gap-3 sm:grid-cols-2">
@@ -898,23 +1124,36 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                         </SelectContent>
                       </Select>
                     </label>
-                    <ExecField
-                      id="lab-exec-risk"
-                      label="Riesgo por operación (%)"
-                      value={executionText.riskPct}
-                      error={execState.errors.riskPct}
-                      hint={
-                        template.execution.forex !== undefined
-                          ? `Máx. ${formatLabCompact(LAB_LIMITS.maxRiskPct)} % · el lote mínimo puede saltar la entrada`
-                          : `Máximo ${formatLabCompact(LAB_LIMITS.maxRiskPct)} %`
-                      }
-                      min={0.1}
-                      max={LAB_LIMITS.maxRiskPct}
-                      step={0.1}
-                      onChange={(value) =>
-                        setExecutionText((prev) => (prev ? { ...prev, riskPct: value } : prev))
-                      }
-                    />
+                    {template.execution.marginSizing ? (
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <span className="text-[11px] font-medium text-fg/90">Tamaño por margen</span>
+                        <div className="num flex h-8 items-center justify-end rounded-[10px] border border-line bg-white/[0.03] px-3 text-[12px] text-fg/90">
+                          {formatLabCompact(template.execution.marginSizing.capitalPct)} % ×{" "}
+                          {formatLabCompact(template.execution.marginSizing.leverage)}
+                        </div>
+                        <span className="text-[10px] leading-snug text-dim">
+                          Se edita en el creador de la estrategia
+                        </span>
+                      </div>
+                    ) : (
+                      <ExecField
+                        id="lab-exec-risk"
+                        label="Riesgo por operación (%)"
+                        value={executionText.riskPct}
+                        error={execState.errors.riskPct}
+                        hint={
+                          template.execution.forex !== undefined
+                            ? `Máx. ${formatLabCompact(LAB_LIMITS.maxRiskPct)} % · el lote mínimo puede saltar la entrada`
+                            : `Máximo ${formatLabCompact(LAB_LIMITS.maxRiskPct)} %`
+                        }
+                        min={0.1}
+                        max={LAB_LIMITS.maxRiskPct}
+                        step={0.1}
+                        onChange={(value) =>
+                          setExecutionText((prev) => (prev ? { ...prev, riskPct: value } : prev))
+                        }
+                      />
+                    )}
                     <ExecField
                       id="lab-exec-stop"
                       label={stopFieldLabel(template)}
@@ -1080,8 +1319,9 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
               {template ? (
                 template.params.length === 0 ? (
                   <p className="rounded-[9px] border border-dashed border-line px-3 py-3 text-[11.5px] leading-snug text-muted">
-                    Esta plantilla no tiene parámetros: no hay barrido disponible. Cada experimento
-                    usa sus reglas fijas y la ejecución de arriba.
+                    {isLocalTemplate
+                      ? "Las estrategias locales no tienen parámetros de barrido: cambia su configuración en el creador y relanza la simulación."
+                      : "Esta plantilla no tiene parámetros: no hay barrido disponible. Cada experimento usa sus reglas fijas y la ejecución de arriba."}
                   </p>
                 ) : (
                 <div className="flex flex-col gap-2">
@@ -1605,20 +1845,47 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                     <span className="text-[10px] text-dim">(cuenta simulada)</span>
                   </dd>
                 </div>
-                <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
-                  <dt className="text-muted">Riesgo por operación</dt>
-                  <dd className="num text-right text-fg/90">
-                    {formatLabCompact(
-                      execution?.sizing.riskPct ??
-                        template?.execution.riskPct ??
-                        LAB_LIMITS.defaultRiskPct,
-                    )} %
-                    <span className="text-[10px] text-dim">
-                      {" "}
-                      (editable, máx. {formatLabCompact(LAB_LIMITS.maxRiskPct)} %)
-                    </span>
-                  </dd>
-                </div>
+                {marginSizing ? (
+                  <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
+                    <dt className="text-muted">Tamaño por margen</dt>
+                    <dd className="num text-right text-fg/90">
+                      {formatLabCompact(marginSizing.capitalPct)} % ×{" "}
+                      {formatLabCompact(marginSizing.leverage)}
+                      <span className="text-[10px] text-dim">
+                        {" "}
+                        · garantía{" "}
+                        {formatLabMoney(
+                          ((execution?.initialCapital ?? LAB_LIMITS.defaultCapital) *
+                            marginSizing.capitalPct) /
+                            100,
+                        )}{" "}
+                        · posición{" "}
+                        {formatLabMoney(
+                          ((execution?.initialCapital ?? LAB_LIMITS.defaultCapital) *
+                            marginSizing.capitalPct *
+                            marginSizing.leverage) /
+                            100,
+                        )}
+                      </span>
+                    </dd>
+                  </div>
+                ) : (
+                  <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
+                    <dt className="text-muted">Riesgo por operación</dt>
+                    <dd className="num text-right text-fg/90">
+                      {formatLabCompact(
+                        execution?.sizing.type === "risk"
+                          ? execution.sizing.riskPct
+                          : template?.execution.riskPct ?? LAB_LIMITS.defaultRiskPct,
+                      )}{" "}
+                      %
+                      <span className="text-[10px] text-dim">
+                        {" "}
+                        (editable, máx. {formatLabCompact(LAB_LIMITS.maxRiskPct)} %)
+                      </span>
+                    </dd>
+                  </div>
+                )}
                 {execution?.forex || template?.execution.forex ? (
                   <div className="flex items-baseline justify-between gap-3 border-b border-line/70 pb-1.5">
                     <dt className="text-muted">Apalancamiento</dt>
@@ -1687,7 +1954,9 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                         : "Sin lado"}{" "}
                     {execution?.forex
                       ? `· apalancamiento ${formatLeverage(execution.leverage)}`
-                      : "· sin apalancamiento"}{" "}
+                      : marginSizing
+                        ? `· margen ${formatLabCompact(marginSizing.capitalPct)} % × ${formatLabCompact(marginSizing.leverage)}`
+                        : "· sin apalancamiento"}{" "}
                     · sin dinero real
                   </dd>
                 </div>
@@ -1731,6 +2000,18 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
           </aside>
         </div>
       </div>
+      {builderOpen ? (
+        <LabStrategyBuilder
+          key={editingRecord?.id ?? "nueva"}
+          open
+          record={editingRecord}
+          onClose={() => {
+            setBuilderOpen(false);
+            setEditingRecord(null);
+          }}
+          onSaved={handleBuilderSaved}
+        />
+      ) : null}
     </div>
   );
 }

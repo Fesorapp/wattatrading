@@ -31,12 +31,23 @@ export interface LabForexSpec {
   maxMarginPercent: number;
 }
 
+/** Margen cripto: el margen es `capitalPct` % del capital actual y la posición `margen × leverage`. */
+export interface LabMarginSizing {
+  type: "margin";
+  /** Margen comprometido como porcentaje del capital actual (1–100). */
+  capitalPct: number;
+  /** Apalancamiento entero (10 = 10x). */
+  leverage: number;
+}
+
+export type LabSizing = { type: "risk"; riskPct: number } | LabMarginSizing;
+
 export interface LabExecution {
   initialCapital: number;
   commissionBps: number;
   halfSpreadBps: number;
   slippageBps: number;
-  sizing: { type: "risk"; riskPct: number };
+  sizing: LabSizing;
   /** `price` es distancia absoluta en moneda cotizada (p. ej. 0,15 JPY = 15 pips). */
   safetyStop: { mode: LabSafetyStopMode; value: number };
   maxDrawdownPercent: number;
@@ -60,7 +71,14 @@ export interface LabRunInput {
   tradeFromBar?: number;
 }
 
-export type LabExitReason = "stop" | "safety_stop" | "target" | "trail" | "signal" | "end";
+export type LabExitReason =
+  | "stop"
+  | "safety_stop"
+  | "target"
+  | "trail"
+  | "signal"
+  | "liquidation"
+  | "end";
 
 export type LabFlag =
   | "sizedDown"
@@ -114,7 +132,10 @@ export type LabEvent =
       price: number;
       stop: number;
       riskAmount: number;
+      /** En tamaño por riesgo es el objetivo; en margen, el riesgo real al stop (% del capital). */
       riskPct: number;
+      /** Presente cuando la entrada se abre con tamaño por margen × apalancamiento. */
+      margin?: { capitalPct: number; leverage: number };
       fee: number;
       sizedDown: boolean;
     }

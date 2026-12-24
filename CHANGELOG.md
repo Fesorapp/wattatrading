@@ -4,6 +4,32 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.4.2] — 2026-12-24
+
+### Añadido — Creador de estrategias local en el Laboratorio (2026-12-24)
+
+- **Configuración sin código** (`src/lib/lab/builder.ts`, `src/components/lab/LabStrategyBuilder.tsx`, `LabSetupDialog.tsx`): nueva sección **Mis estrategias locales** en el paso 1 con **Crear estrategia**, editar, duplicar y eliminar. Define nombre y descripción; entrada por RSI (periodo, nivel y tres disparos: al tocar `RSI ≤ nivel`, cruce al alza o cruce a la baja; nivel de sobrecompra para cortos) o por cruce de EMA/SMA; filtro de tendencia EMA/SMA; lado solo compras o compras y ventas; salida por objetivo en % de precio o **% sobre el margen**, stop de seguridad obligatorio en % de precio, salida por señal (RSI o cruce contrario) y máximo de velas; tamaño por riesgo (%) o por **margen % del capital × apalancamiento**; capital, caída máxima, comisión, spread y deslizamiento. Resumen en vivo con garantía, posición, riesgo al stop, objetivo en dólares y R:R, y validación en español.
+- **Generación y ejecución** (`builder.ts`, `localStrategies.ts`, `harness.ts`, `serviceCore.ts`, `LabView.tsx`, `tools.ts`, `docs/MCP.md`): el creador genera el código wrun-ts a partir de la configuración y lo ejecuta con el mismo motor, costes, split 70/30, OOS congelado e historial que las plantillas. `strategyFromCustom` acepta una ejecución completa y `wata_lab_run` la admite con `source`. Las estrategias locales se guardan en el almacén local de la UI del Laboratorio (`wata.lab.ui.v1`) y no salen del equipo.
+- **Consola y telemetría** (`replay.ts`, `LabTelemetry.tsx`, `DecisionConsole.tsx`): las entradas con margen se narran como «Compra simulada: margen 5,00 $ × 10 = 50,00 $ de posición (…) a …; riesgo 1,50 $ (1,5 % del capital)»; la telemetría muestra «Tamaño por margen 5 % × 10» con garantía, posición y stop, y el resumen previo «Tamaño por margen · garantía · posición». Pasos 2 y 4 adaptados a estrategias locales.
+
+### Añadido — Motor 0.4.0: margen × apalancamiento en cripto (2026-12-24)
+
+- **Tamaño por margen** (`src/lib/lab/engine/`, `src/lib/wrun/strategy.ts`, `src/lib/lab/harness.ts`, `docs/MCP.md`): nuevo `sizing: { type: "margin", capitalPct, leverage }` para cripto (margen 1–100 % del capital actual, apalancamiento entero 1–100), incompatible con forex. Margen comprometido = `capitalPct` % de la equity; posición nocional = margen × apalancamiento; la caja solo paga comisiones y la equity es caja + P&L abierto; comisión, spread y deslizamiento sobre el nocional. El tamaño por riesgo (≤ 2 %) sigue siendo el de las plantillas y el forex.
+- **Liquidación** (`strategy.ts`, `core.ts`, `types.ts`): nuevo motivo `liquidation` si el precio de apertura de una vela ya está más allá de entrada × (1 ∓ 1/apalancamiento) (gap) o si no hay un stop de seguridad más cercano y la vela toca ese precio. Con el stop entre la entrada y la liquidación, un movimiento continuo dentro de la vela toca antes el stop y no liquida. Tests de motor para 5 % × 10 con 100 $ (50 $ de posición, riesgo 1,50 $ al 3 %, P&L sobre el margen), prioridad del stop, liquidación y validaciones.
+
+### Corregido — Diálogos por encima de las vistas a pantalla completa (2026-12-24)
+
+- `src/components/ui/dialog.tsx`, `select.tsx` y `Toasts.tsx`: overlay 85 / contenido 86 / desplegables 88 / avisos 95 (antes 50/70/90). El creador abierto desde el Laboratorio (z-60) quedaba tapado; ahora los diálogos Radix y sus selectores se ven sobre Laboratorio, Crypto Burbujas (z-60) y multi-gráfico (z-80).
+
+### Verificado (2026-12-24)
+
+- Typecheck sin errores; `npx oxlint src` 0 errores (69 avisos preexistentes); `npm run lab:test` **105/105** (incluye `tests/lab/builder.test.ts` y los tests v4 de margen, liquidación y validaciones); `npm run indicators:test` 0 fallos; `cargo test` 84/84; `npm run build` correcto.
+- **Renderizado en app de escritorio aislada** con BTC/USDT 1D (Binance, 3.416 velas): creador con la configuración de la estrategia de abajo, resumen en vivo (garantía 5,00 $ · posición 50,00 $ · riesgo 1,50 $ · objetivo +2,50 $ · R:R 1,67), tres tarjetas locales, simulación en muestra (44 operaciones, 27,3 % de acierto, PF 0,92, −3,95 %, idéntico al backtest directo), Consola con «Compra simulada: margen 5,00 $ × 10 = 50,00 $ de posición (0,015679 unidades) a 3.188,97. Stop de seguridad en 3.093,30; riesgo 1,50 $ (1,5 % del capital)» y stop en la misma vela (−1,56 $, −1,04 R); OOS revelado en el Historial (26 operaciones, 23,1 %, PF 0,50). Consola sin errores.
+
+### Probado — Reversión RSI 10x de Teachme en BTC/USDT 1D (2026-12-24)
+
+- Estrategia: RSI(14) 30/70, compra del 5 % de 100 $ como margen a 10x (50 $ de posición, 5 $ de garantía), stop 3 % de precio (riesgo 1,50 $), objetivo 50 % sobre el margen (+5 % de precio, +2,50 $). Sobre 3.416 velas reales (IS 2.391 / OOS 1.025), las tres variantes de entrada pierden: **al tocar RSI ≤ 30** −3,95 % IS (44 ops, PF 0,92) y −14,59 % OOS (26 ops, PF 0,50), −2,10 %/año en total; **cruce al alza de 30** −13,37 % IS (23 ops, PF 0,49) y +4,85 % OOS (11 ops, PF 1,50), −1,02 %/año; **cruce a la baja de 30** −0,98 % IS (25 ops, PF 0,96) y −3,75 % OOS (10 ops, PF 0,66), −0,51 %/año. El acierto (22–28 %) queda por debajo del 37,5 % que exige una relación 5:3 sin costes; queda documentado en `lab/notes/02-datos-y-metodologia.md`.
+
 ## [0.4.1] — 2026-12-24
 
 ### Añadido — Tema Abisal: azul petróleo con paneles de vidrio (2026-12-24)

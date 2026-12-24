@@ -54,7 +54,11 @@ function renderEventIcon(description: LabEventDescription): React.ReactElement {
     case "entry":
       return <LogIn className={className} />;
     case "exit":
-      if (description.detail === "safety_stop" || description.detail === "stop") {
+      if (
+        description.detail === "safety_stop" ||
+        description.detail === "stop" ||
+        description.detail === "liquidation"
+      ) {
         return <ShieldAlert className={className} />;
       }
       if (description.detail === "trail") return <TrendingDown className={className} />;
@@ -84,7 +88,11 @@ const EventCard = React.memo(function EventCard({
   execution?: LabTemplate["execution"];
   current: boolean;
 }) {
-  const description = describeLabEvent(event, rules, execution);
+  const description = describeLabEvent(
+    event,
+    rules,
+    execution ? { forex: execution.forex } : undefined,
+  );
   return (
     <article
       className={cn(

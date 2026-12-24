@@ -208,7 +208,7 @@ test("golden: entrada en la apertura siguiente con costes, salida por señal y h
   const run = await runLab(input, (pct) => progress.push(pct));
 
   assert.equal(run.schemaVersion, 1);
-  assert.equal(run.engineVersion, "0.3.0");
+  assert.equal(run.engineVersion, "0.4.0");
   assert.match(run.inputHash, /^[0-9a-f]{64}$/);
 
   // Progreso: i = 0 (0 % 256 == 0) y última vela.
@@ -1170,8 +1170,166 @@ test("constantes públicas del laboratorio", () => {
     maxCapital: 1_000_000,
     defaultLeverage: 100,
     maxLeverage: 500,
+    maxMarginLeverage: 100,
   });
   assert.deepEqual(LAB_COSTS, { commissionBps: 5, halfSpreadBps: 1, slippageBps: 2 });
+});
+
+test("v4: margen 5 % × 10 con 100 $ abre 50 $ de posición y liquida el P&L sobre el margen", SLOW, async () => {
+  const source = `//@lang=wrun-ts
+output("x", line);
+function onStart(): void {}
+function onBar(): void {
+  if (bar.index() == 1) strategy.long("T").send();
+  if (bar.index() == 3) strategy.closeAll();
+}
+`;
+  const bars = barsFrom([
+    { o: 100, h: 100, l: 100, c: 100 },
+    { o: 100, h: 100, l: 100, c: 100 },
+    { o: 100, h: 110, l: 99, c: 110 },
+    { o: 110, h: 111, l: 109, c: 110 },
+    { o: 110, h: 110, l: 110, c: 110 },
+    { o: 110, h: 110, l: 110, c: 110 },
+  ]);
+  const marginExecution: LabExecution = {
+    initialCapital: 100,
+    commissionBps: 5,
+    halfSpreadBps: 1,
+    slippageBps: 2,
+    sizing: { type: "margin", capitalPct: 5, leverage: 10 },
+    safetyStop: { mode: "pct", value: 3 },
+    maxDrawdownPercent: 20,
+    fillTiming: "next_open",
+    allowedSide: "long",
+  };
+  const run = await runLab(makeInput(source, bars, { execution: marginExecution }));
+  assert.equal(run.trades.length, 1);
+  const trade = run.trades[0];
+  const entry = buyPrice(100, 2, 1);
+  const exit = sellPrice(110, 2, 1);
+  const units = 50 / entry;
+  approx(trade.qty, units, 1e-9, "nocional 50 $ / precio de entrada");
+  approx(trade.entryPrice, entry, 1e-9, "precio de entrada con costes");
+  approx(trade.stopPrice ?? NaN, entry * 0.97, 1e-9, "stop anclado al 3 % de la entrada");
+  approx(trade.riskAmount ?? NaN, 1.5, 1e-9, "riesgo al stop = 50 $ × 3 %");
+  const feeIn = 50 * 0.0005;
+  const feeOut = units * exit * 0.0005;
+  const pnl = (exit - entry) * units - feeIn - feeOut;
+  approx(trade.pnl, pnl, 1e-9, "P&L neto");
+  approx(run.equity[run.equity.length - 1], 100 + pnl, 1e-9, "capital final");
+  const entries = eventsOf(run, "entry");
+  assert.deepEqual(entries[0].margin, { capitalPct: 5, leverage: 10 });
+  approx(entries[0].riskPct, 1.5, 1e-9, "riesgo real al stop (% del capital)");
+  assert.ok(!run.flags.includes("sizedDown"));
+});
+
+test("v4: el stop del 3 % corta antes que la liquidación y pierde ≈ 1,5 $", SLOW, async () => {
+  const source = `//@lang=wrun-ts
+output("x", line);
+function onStart(): void {}
+function onBar(): void {
+  if (bar.index() == 1) strategy.long("T").send();
+}
+`;
+  const bars = barsFrom([
+    { o: 100, h: 100, l: 100, c: 100 },
+    { o: 100, h: 100, l: 100, c: 100 },
+    { o: 100, h: 100, l: 96, c: 96 },
+    { o: 96, h: 96, l: 96, c: 96 },
+    { o: 96, h: 96, l: 96, c: 96 },
+  ]);
+  const run = await runLab(
+    makeInput(source, bars, {
+      execution: {
+        initialCapital: 100,
+        commissionBps: 5,
+        halfSpreadBps: 1,
+        slippageBps: 2,
+        sizing: { type: "margin", capitalPct: 5, leverage: 10 },
+        safetyStop: { mode: "pct", value: 3 },
+        maxDrawdownPercent: 20,
+        fillTiming: "next_open",
+        allowedSide: "long",
+      },
+    }),
+  );
+  assert.equal(run.trades.length, 1);
+  const trade = run.trades[0];
+  assert.equal(trade.exitReason, "safety_stop", "manda el stop del 3 % antes que la liquidación del 10 %");
+  assert.ok(trade.pnl < -1.4 && trade.pnl > -1.75, `pérdida ≈ 1,5 $ + costes (fue ${trade.pnl})`);
+  approx(run.equity[run.equity.length - 1], 100 + trade.pnl, 1e-9);
+});
+
+test("v4: liquidación cuando la vela agota la garantía (stop más lejano que 1/apalancamiento)", SLOW, async () => {
+  const source = `//@lang=wrun-ts
+output("x", line);
+function onStart(): void {}
+function onBar(): void {
+  if (bar.index() == 1) strategy.long("T").send();
+}
+`;
+  const bars = barsFrom([
+    { o: 100, h: 100, l: 100, c: 100 },
+    { o: 100, h: 100, l: 100, c: 100 },
+    { o: 100, h: 100, l: 85, c: 86 },
+    { o: 86, h: 86, l: 86, c: 86 },
+  ]);
+  const run = await runLab(
+    makeInput(source, bars, {
+      execution: {
+        initialCapital: 100,
+        commissionBps: 5,
+        halfSpreadBps: 1,
+        slippageBps: 2,
+        sizing: { type: "margin", capitalPct: 5, leverage: 10 },
+        safetyStop: { mode: "pct", value: 15 },
+        maxDrawdownPercent: 20,
+        fillTiming: "next_open",
+        allowedSide: "long",
+      },
+    }),
+  );
+  assert.equal(run.trades.length, 1);
+  const trade = run.trades[0];
+  assert.equal(trade.exitReason, "liquidation");
+  const exits = eventsOf(run, "exit");
+  assert.equal(exits[0].reason, "liquidation");
+  assert.ok(trade.pnl < -4.7 && trade.pnl > -5.3, `pierde la garantía (5 $) más costes (fue ${trade.pnl})`);
+  approx(run.equity[run.equity.length - 1], 100 + trade.pnl, 1e-9);
+});
+
+test("v4: valida el tamaño por margen (margen, apalancamiento y solo cripto)", async () => {
+  const bars = flatBars(5);
+  const base: LabExecution = {
+    ...BASE_EXECUTION,
+    initialCapital: 100,
+    sizing: { type: "margin", capitalPct: 5, leverage: 10 },
+  };
+  await assert.rejects(
+    runLab(makeInput(GOLDEN_SOURCE, bars, { execution: { ...base, sizing: { type: "margin", capitalPct: 0, leverage: 10 } } })),
+    /margen por operación/,
+  );
+  await assert.rejects(
+    runLab(makeInput(GOLDEN_SOURCE, bars, { execution: { ...base, sizing: { type: "margin", capitalPct: 101, leverage: 10 } } })),
+    /margen por operación/,
+  );
+  await assert.rejects(
+    runLab(makeInput(GOLDEN_SOURCE, bars, { execution: { ...base, sizing: { type: "margin", capitalPct: 5, leverage: 0 } } })),
+    /apalancamiento/,
+  );
+  await assert.rejects(
+    runLab(makeInput(GOLDEN_SOURCE, bars, { execution: { ...base, sizing: { type: "margin", capitalPct: 5, leverage: 101 } } })),
+    /apalancamiento/,
+  );
+  await assert.rejects(
+    runLab(makeInput(GOLDEN_SOURCE, bars, { execution: { ...base, sizing: { type: "margin", capitalPct: 5, leverage: 2.5 } } })),
+    /apalancamiento/,
+  );
+  await assert.rejects(
+    runLab(makeInput(SHORT_PRICE_SOURCE, flatBars(5), { execution: { ...USDJPY_EXECUTION, sizing: { type: "margin", capitalPct: 5, leverage: 10 } } })),
+    /margen es para cripto spot/,
+  );
 });
 
 test("runLabInWorker cae a la ejecución directa si no hay Worker (Node)", SLOW, async () => {

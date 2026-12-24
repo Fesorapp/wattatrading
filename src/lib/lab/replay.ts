@@ -55,9 +55,18 @@ export function formatAccountSummary(execution: {
   initialCapital: number;
   leverage?: number;
   forex?: LabForexSpec;
+  sizing?: LabExecution["sizing"];
 }): string {
   const capital = `Capital ${formatLabMoney(execution.initialCapital)}`;
-  if (!execution.forex) return `${capital} · spot sin apalancamiento`;
+  if (!execution.forex) {
+    const sizing = execution.sizing;
+    if (sizing?.type === "margin") {
+      const margin = (execution.initialCapital * sizing.capitalPct) / 100;
+      const notional = margin * sizing.leverage;
+      return `${capital} · margen ${formatLabCompact(sizing.capitalPct)} % × ${formatLabCompact(sizing.leverage)} = ${formatLabMoney(notional)} de posición (${formatLabMoney(margin)} de garantía)`;
+    }
+    return `${capital} · spot sin apalancamiento`;
+  }
   const fx = execution.forex;
   return `${capital} · apalancamiento ${formatLeverage(execution.leverage)} · lote mínimo ${formatLabNumber(fx.minLot, fx.lotStep < 0.01 ? 3 : 2)} · margen máx. ${formatLabNumber(fx.maxMarginPercent, 0)} %`;
 }
@@ -418,6 +427,8 @@ export interface LabEventDescription {
 }
 
 function exitReasonTitle(reason: string): string {
+  if (reason === "liquidation") return "Liquidación";
+  if (reason === "safety_stop") return "Stop de seguridad";
   switch (reason) {
     case "safety_stop":
       return "Stop de seguridad";
@@ -447,7 +458,7 @@ function exitResultText(pnl: number, pnlR: number): string {
 export function describeLabEvent(
   event: LabEvent,
   rules: LabEventRuleText,
-  execution?: Pick<LabExecution, "forex">,
+  execution?: { forex?: LabForexSpec },
 ): LabEventDescription {
   switch (event.kind) {
     case "signal":
@@ -461,6 +472,20 @@ export function describeLabEvent(
     case "entry": {
       const sized = event.sizedDown ? " Tamaño reducido por el tope de capital." : "";
       const short = event.side === "short";
+      const margin = event.margin;
+      if (margin) {
+        const notional = event.qty * event.price;
+        const guarantee = notional / margin.leverage;
+        return {
+          kind: "entry",
+          tone: short ? "down" : "up",
+          title: short ? "Venta en corto simulada" : "Compra simulada",
+          text:
+            `${short ? "Venta en corto" : "Compra"} simulada: margen ${formatLabMoney(guarantee)} × ${formatLabInteger(margin.leverage)} = ${formatLabMoney(notional)} de posición (${formatLabQty(event.qty)} unidades) a ${formatLabPrice(event.price)}. ` +
+            `Stop de seguridad en ${formatLabPrice(event.stop)}; riesgo ${formatLabMoney(event.riskAmount)} (${formatLabCompact(event.riskPct)} % del capital).${sized}`,
+          detail: "entry",
+        };
+      }
       const forex = execution?.forex;
       const qtyText = forex
         ? `${formatLotSize(event.qty, forex)} (${formatLabInteger(event.qty)} USD)`
@@ -483,6 +508,9 @@ export function describeLabEvent(
       switch (event.reason) {
         case "safety_stop":
           text = `Stop de seguridad ejecutado a ${price} (${rules.stop}). ${result}`;
+          break;
+        case "liquidation":
+          text = `Liquidación forzada a ${price}: la pérdida agotó la garantía de la posición. ${result}`;
           break;
         case "signal":
           text = `Cierre por señal: ${rules.exit}. ${result}`;

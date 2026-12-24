@@ -16,7 +16,7 @@ function DialogOverlay({
     <DialogPrimitive.Overlay
       data-slot="dialog-overlay"
       className={cn(
-        "fixed inset-0 z-50 bg-black/65 backdrop-blur-[3px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:duration-100 data-[state=open]:duration-150",
+        "fixed inset-0 z-[85] bg-black/65 backdrop-blur-[3px] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=closed]:duration-100 data-[state=open]:duration-150",
         className,
       )}
       {...props}
@@ -38,7 +38,7 @@ function DialogContent({
       <DialogPrimitive.Content
         data-slot="dialog-content"
         className={cn(
-          "dialog-content fixed left-1/2 top-1/2 z-50 max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[14px] border border-line-strong bg-panel shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] outline-none max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:w-[calc(100%-1.25rem)]",
+          "dialog-content fixed left-1/2 top-1/2 z-[86] max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-[560px] -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-[14px] border border-line-strong bg-panel shadow-[0_24px_80px_-20px_rgba(0,0,0,0.9)] outline-none max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:w-[calc(100%-1.25rem)]",
           className,
         )}
         {...props}
