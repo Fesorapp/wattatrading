@@ -33,6 +33,13 @@ import { convertPineToWrun } from "@/lib/wrun/pine";
 import { runWrun, type WrunParamValues } from "@/lib/wrun/runtime";
 import { isWrunSource, parseWrunSource, type WrunMeta, type WrunParamDef } from "@/lib/wrun/source";
 import type { StrategyRunResult } from "@/lib/wrun/strategy";
+import {
+  labAvailableDatasets,
+  labExperimentGet,
+  labExperimentsList,
+} from "@/lib/lab/history";
+import { createLabToolHandlers } from "@/lib/lab/tools";
+import { revealExperimentOos, runExperiment } from "@/lib/lab/service";
 
 export interface BridgeRequest {
   id: number;
@@ -64,6 +71,7 @@ export interface BridgeContext {
   pushToast(tone: ToastTone, title: string, description?: string): void;
   getAppInfo(): AppInfo | null;
   isLive(): boolean;
+  openLab?(): void;
 }
 
 type BridgeHandler = (
@@ -570,13 +578,18 @@ function uiNavigate(ctx: BridgeContext, params: Record<string, unknown>) {
 
 function uiOpenPanel(ctx: BridgeContext, params: Record<string, unknown>) {
   const panel = asString(params.panel)?.toLowerCase();
-  if (!panel) throw new Error("Falta 'panel': dashboard, viewer, scripts o indicators.");
+  if (!panel) throw new Error("Falta 'panel': dashboard, viewer, scripts, indicators o lab.");
   if (panel === "dashboard") {
     ctx.setViewerOpen(false);
     return { panel };
   }
   if (panel === "viewer") {
     ctx.setViewerOpen(true);
+    return { panel };
+  }
+  if (panel === "lab") {
+    if (!ctx.openLab) throw new Error("El Laboratorio no está disponible en esta ventana.");
+    ctx.openLab();
     return { panel };
   }
   if (panel === "scripts" || panel === "indicators") {
@@ -594,7 +607,7 @@ function uiOpenPanel(ctx: BridgeContext, params: Record<string, unknown>) {
     ctx.openDialog(panel, targetId);
     return { panel, scriptId: targetId };
   }
-  throw new Error("panel debe ser dashboard, viewer, scripts o indicators.");
+  throw new Error("panel debe ser dashboard, viewer, scripts, indicators o lab.");
 }
 
 function watchlistAdd(ctx: BridgeContext, params: Record<string, unknown>) {
@@ -1073,6 +1086,12 @@ function pineConvert(_ctx: BridgeContext, params: Record<string, unknown>) {
 /* ------------------------------ manejador raíz ----------------------------- */
 
 export function createBridgeHandler(ctx: BridgeContext): BridgeHandler {
+  const labTools = createLabToolHandlers({
+    service: { runExperiment, revealExperimentOos },
+    listDatasets: labAvailableDatasets,
+    listExperiments: labExperimentsList,
+    getExperiment: labExperimentGet,
+  });
   return async (method, params) => {
     const args = params && typeof params === "object" ? params : {};
     switch (method) {
@@ -1108,6 +1127,14 @@ export function createBridgeHandler(ctx: BridgeContext): BridgeHandler {
         return scriptRun(ctx, args);
       case "pine.convert":
         return pineConvert(ctx, args);
+      case "lab.templates":
+        return labTools.templates(args);
+      case "lab.run":
+        return labTools.run(args);
+      case "lab.results":
+        return labTools.results(args);
+      case "lab.reveal_oos":
+        return labTools.revealOos(args);
       default:
         throw new Error(`Método de puente no soportado: ${method}`);
     }

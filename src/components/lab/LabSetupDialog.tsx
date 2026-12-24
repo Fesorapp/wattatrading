@@ -7,6 +7,7 @@ import * as React from "react";
 import {
   AlertTriangle,
   ArrowRight,
+  Check,
   CheckCircle2,
   Database,
   FlaskConical,
@@ -32,6 +33,7 @@ import {
   formatLabTime,
   labSplit,
 } from "@/lib/lab/replay";
+import { buildSweepPlan, defaultSweepValuesText } from "@/lib/lab/sweep";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -48,6 +50,8 @@ export interface LabSetupPayload {
   template: LabTemplate;
   params: Record<string, number>;
   meta: LabDatasetMeta;
+  /** Si existe, ejecuta un barrido con estos valores por parámetro. */
+  sweepAxes?: Record<string, string>;
 }
 
 export interface LabSetupDialogProps {
@@ -121,6 +125,7 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
 
   const [templateId, setTemplateId] = React.useState<string | null>(null);
   const [paramsText, setParamsText] = React.useState<Record<string, string>>({});
+  const [sweepAxesText, setSweepAxesText] = React.useState<Record<string, string>>({});
 
   const [datasets, setDatasets] = React.useState<LabDatasetMeta[]>([]);
   const [datasetsLoading, setDatasetsLoading] = React.useState(true);
@@ -268,8 +273,22 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
     : null;
   const splitInfo = selectedDataset ? labSplit(selectedDataset.bars) : null;
 
+  const sweepEnabled = Object.keys(sweepAxesText).length > 0;
+  const sweepPlan = React.useMemo(() => {
+    if (!template || !sweepEnabled || paramErrorCount > 0) return null;
+    return buildSweepPlan(template, paramState.values, sweepAxesText);
+  }, [template, sweepEnabled, paramErrorCount, paramState.values, sweepAxesText]);
+  const sweepErrors = sweepPlan?.errors ?? {};
+  const sweepErrorCount = Object.keys(sweepErrors).length;
+  const sweepCombinations = sweepPlan?.combinations ?? [];
+  const sweepReady = !sweepEnabled || (sweepErrorCount === 0 && sweepCombinations.length > 0);
+
   const canStart = Boolean(
-    template && selectedDataset && !datasetError && paramErrorCount === 0,
+    template &&
+      selectedDataset &&
+      !datasetError &&
+      paramErrorCount === 0 &&
+      sweepReady,
   );
   const startHint = !template
     ? "Elige una plantilla para continuar."
@@ -279,13 +298,29 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
         ? datasetError
         : paramErrorCount > 0
           ? "Corrige los parámetros marcados antes de iniciar."
-          : null;
+          : sweepErrorCount > 0
+            ? "Revisa los valores del barrido antes de iniciar."
+            : !sweepReady
+              ? "Marca al menos un parámetro con valores válidos para el barrido."
+              : null;
 
   function selectTemplate(next: LabTemplate) {
     setTemplateId(next.id);
     setParamsText(
       Object.fromEntries(next.params.map((param) => [param.name, String(param.value)])),
     );
+    setSweepAxesText({});
+  }
+
+  function toggleSweepAxis(param: LabTemplate["params"][number]) {
+    setSweepAxesText((prev) => {
+      if (Object.prototype.hasOwnProperty.call(prev, param.name)) {
+        const next = { ...prev };
+        delete next[param.name];
+        return next;
+      }
+      return { ...prev, [param.name]: defaultSweepValuesText(param) };
+    });
   }
 
   async function handleSync(event: React.FormEvent<HTMLFormElement>) {
@@ -338,7 +373,12 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
 
   function handleStart() {
     if (!template || !selectedDataset || !canStart) return;
-    onStart({ template, params: { ...paramState.values }, meta: selectedDataset });
+    onStart({
+      template,
+      params: { ...paramState.values },
+      meta: selectedDataset,
+      sweepAxes: sweepEnabled ? { ...sweepAxesText } : undefined,
+    });
   }
 
   return (
@@ -494,6 +534,131 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
 
             <SectionCard
               step="3"
+              title="Barrido de parámetros (opcional)"
+              description="Marca uno o varios parámetros y escribe sus valores separados por comas. Cada combinación se ejecuta y se guarda como experimento; máximo 25 variantes."
+            >
+              {template ? (
+                <div className="flex flex-col gap-2">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {template.params.map((param) => {
+                      const enabled = Object.prototype.hasOwnProperty.call(
+                        sweepAxesText,
+                        param.name,
+                      );
+                      const error = sweepErrors[param.name];
+                      const inputId = `lab-sweep-${template.id}-${param.name}`;
+                      return (
+                        <div
+                          key={param.name}
+                          className={cn(
+                            "rounded-[10px] border p-2.5 transition-colors duration-150",
+                            enabled
+                              ? "border-[#22D3EE]/40 bg-[#22D3EE]/[0.04]"
+                              : "border-line bg-white/[0.02]",
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <button
+                              type="button"
+                              role="checkbox"
+                              aria-checked={enabled}
+                              onClick={() => toggleSweepAxis(param)}
+                              className="flex min-w-0 items-center gap-2 rounded-[6px] text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                            >
+                              <span
+                                className={cn(
+                                  "inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border",
+                                  enabled
+                                    ? "border-[#22D3EE]/60 bg-[#22D3EE]/20 text-[#8BE9FD]"
+                                    : "border-line-strong bg-white/[0.03] text-transparent",
+                                )}
+                              >
+                                <Check className="h-3 w-3" />
+                              </span>
+                              <span className="truncate text-[11.5px] font-medium text-fg/90">
+                                {param.label}
+                              </span>
+                            </button>
+                            <span className="num shrink-0 text-[10px] text-dim">
+                              {formatLabCompact(param.min)} – {formatLabCompact(param.max)}
+                            </span>
+                          </div>
+                          {enabled ? (
+                            <div className="mt-2 flex flex-col gap-1">
+                              <label
+                                htmlFor={inputId}
+                                className="text-[10px] uppercase tracking-[0.08em] text-dim"
+                              >
+                                Valores
+                              </label>
+                              <Input
+                                id={inputId}
+                                type="text"
+                                value={sweepAxesText[param.name] ?? ""}
+                                placeholder="20, 30, 40"
+                                aria-invalid={Boolean(error)}
+                                onChange={(event) =>
+                                  setSweepAxesText((prev) => ({
+                                    ...prev,
+                                    [param.name]: event.target.value,
+                                  }))
+                                }
+                                className={cn(
+                                  "num h-8 text-[12px]",
+                                  error && "border-down/60 focus-visible:border-down/70",
+                                )}
+                              />
+                              {error ? (
+                                <span className="text-[10.5px] leading-snug text-down">
+                                  {error}
+                                </span>
+                              ) : (
+                                <span className="text-[10px] text-dim">
+                                  Separados por comas o espacios · paso{" "}
+                                  {formatLabCompact(param.step ?? 1)}
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {sweepErrors._general ? (
+                    <p
+                      role="alert"
+                      className="flex items-start gap-1.5 rounded-[8px] border border-down/25 bg-down/10 px-2 py-1.5 text-[11px] leading-snug text-down"
+                    >
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      {sweepErrors._general}
+                    </p>
+                  ) : null}
+                  {!sweepEnabled ? (
+                    <p className="text-[10.5px] leading-snug text-muted">
+                      Sin barrido: se ejecuta solo la combinación de parámetros de arriba.
+                    </p>
+                  ) : sweepErrorCount === 0 && sweepCombinations.length > 0 ? (
+                    <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-[#22D3EE]/25 bg-[#22D3EE]/[0.05] px-2 py-1.5 text-[10.5px] text-fg/85">
+                      <span className="font-medium text-[#8BE9FD]">
+                        {formatLabInteger(sweepCombinations.length)}{" "}
+                        {sweepCombinations.length === 1 ? "variante" : "variantes"}
+                      </span>
+                      <span className="text-muted">
+                        {sweepCombinations.slice(0, 4).map((combo) => combo.label).join(" · ")}
+                        {sweepCombinations.length > 4 ? " · …" : ""}
+                      </span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="rounded-[9px] border border-dashed border-line px-3 py-4 text-center text-[11.5px] text-muted">
+                  Elige una plantilla para configurar un barrido.
+                </p>
+              )}
+            </SectionCard>
+
+            <SectionCard
+              step="4"
               title="Dataset"
               description="Velas cerradas en UTC. El reparto es cronológico 70 % en muestra (IS) y 30 % fuera de muestra (OOS)."
             >
@@ -811,11 +976,15 @@ export function LabSetupDialog({ onStart, startError, notice }: LabSetupDialogPr
                 disabled={!canStart}
                 onClick={handleStart}
               >
-                Iniciar simulación
+                {sweepEnabled
+                  ? `Iniciar barrido (${formatLabInteger(sweepCombinations.length)})`
+                  : "Iniciar simulación"}
                 <ArrowRight className="h-4 w-4" />
               </Button>
               <p className="mt-2 text-center text-[10px] text-dim">
-                Se ejecuta el tramo en muestra (70 %) en un Web Worker local.
+                {sweepEnabled
+                  ? "Cada variante ejecuta su tramo IS (70 %) en un Web Worker local y se guarda en el historial."
+                  : "Se ejecuta el tramo en muestra (70 %) en un Web Worker local y se guarda en el historial."}
               </p>
             </section>
           </aside>

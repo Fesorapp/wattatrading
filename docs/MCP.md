@@ -1,6 +1,6 @@
 # Servidor MCP: controlar WATATRADING desde agentes de IA
 
-WATATRADING incluye un servidor **MCP (Model Context Protocol)** por stdio dentro del mismo ejecutable de escritorio. Cualquier cliente compatible (Claude Desktop, Claude Code, Cursor, etc.) puede conectarse para leer el estado de la app, navegar por activos, editar la lista de seguimiento, operar en la cartera simulada, instalar y ajustar scripts wrun-ts, ejecutar el testador y consultar datos de mercado.
+WATATRADING incluye un servidor **MCP (Model Context Protocol)** por stdio dentro del mismo ejecutable de escritorio. Cualquier cliente compatible (Claude Desktop, Claude Code, Cursor, etc.) puede conectarse para leer el estado de la app, navegar por activos, editar la lista de seguimiento, operar en la cartera simulada, instalar y ajustar scripts wrun-ts, ejecutar el testador, probar estrategias con el registro del Laboratorio y consultar datos de mercado.
 
 - **Protocolo:** JSON-RPC 2.0 sobre stdio (un mensaje JSON compacto por línea), versión `2025-06-18`; se aceptan también `2025-03-26` y `2024-11-05`.
 - **Ejecutable:** `wattatrading.exe --mcp` (el instalador incluye el mismo binario).
@@ -22,7 +22,7 @@ El agente lanza `wattatrading.exe --mcp` como proceso hijo y habla con él por s
 
 | App abierta | Qué se puede hacer |
 | --- | --- |
-| **Sí** | Todo: las herramientas de interfaz, cartera y scripts viajan al puente local y se ejecutan en la ventana abierta, así que el gráfico, los paneles, el testador y los avisos cambian en pantalla y todo se guarda como si se hubiera hecho con el ratón. |
+| **Sí** | Todo: las herramientas de interfaz, cartera, scripts y Laboratorio viajan al puente local y se ejecutan en la ventana abierta, así que el gráfico, los paneles, el testador, el historial y los avisos cambian en pantalla y todo se guarda como si se hubiera hecho con el ratón. |
 | **No** | `wata_market_search`, `wata_market_quotes`, `wata_market_chart` y `wata_market_fred` funcionan igual (el backend Rust consulta directamente Yahoo Finance, Binance, Coinbase, Bybit y FRED). `wata_status` y `wata_get_state` avisan de que la app está cerrada y `wata_get_state` devuelve la última cartera guardada (`userdata.json`) en modo lectura. |
 
 ### El puente local
@@ -81,7 +81,7 @@ Todas devuelven texto JSON legible (y `structuredContent` cuando el resultado es
 | `wata_status` | — | Resumen: app abierta, versión, vista actual (símbolo, rango, intervalo, en vivo), cartera (efectivo, patrimonio, P&L, posiciones y órdenes abiertas), scripts instalados/activos, tamaño de la lista de seguimiento. Con la app cerrada indica el estado guardado y dónde está `bridge.json`. |
 | `wata_get_state` | — | Estado completo: vista, cartera con posiciones y cotizaciones, lista de seguimiento, indicadores, scripts (parámetros, estilos, metadatos de estrategia) y ajustes. Con la app cerrada lee `userdata.json` en solo lectura. |
 | `wata_navigate` | `symbol?`, `range?`, `interval?`, `viewer?` | Cambia el activo, rango (`1D`, `5D`, `1M`, `3M`, `6M`, `YTD`, `1A`, `5A`, `MAX`) e intervalo (`1m`…`1mo`; `1h` equivale a `60m`). Si el intervalo no cabe en el rango se ajusta como en la interfaz. `viewer: true/false` abre o cierra el visor ampliado. |
-| `wata_open_panel` | `panel` (`dashboard`, `viewer`, `scripts`, `indicators`), `scriptId?` | Abre el visor y el diálogo en la pestaña pedida; con `scriptId` (id o `catalogId`) muestra los ajustes de ese script. `dashboard` vuelve a la vista principal. |
+| `wata_open_panel` | `panel` (`dashboard`, `viewer`, `scripts`, `indicators`, `lab`), `scriptId?` | Abre el visor y el diálogo en la pestaña pedida; con `scriptId` (id o `catalogId`) muestra los ajustes de ese script. `lab` abre el Laboratorio y `dashboard` vuelve a la vista principal. |
 
 ### Lista de seguimiento
 
@@ -118,6 +118,64 @@ Ejemplo de flujo típico:
 3. `wata_script_configure` para retocar `params` y ver el resultado en el Testador.
 4. `wata_open_panel` con `panel: "scripts"` y el `id` para que el usuario vea los ajustes en pantalla.
 
+### Laboratorio de estrategias
+
+El Laboratorio usa un harness fijo: reparto cronológico 70 % en muestra (IS) y 30 % fuera de muestra (OOS), costes de 5 + 1 + 2 bps, riesgo del 1 %, solo largo, llenado en la apertura siguiente y stop de seguridad obligatorio. Cada experimento se guarda con su `inputHash` en `%APPDATA%\com.wattatrading.desktop%\lab\experiments\` y aparece en Historial y ranking. El OOS se revela una sola vez por experimento; después queda fijado en su registro y no se puede volver a evaluar.
+
+| Herramienta | Argumentos | Qué hace |
+| --- | --- | --- |
+| `wata_lab_templates` | — | Lista las plantillas del Laboratorio (id, versión, parámetros con rango y paso, reglas y stop de seguridad), los datasets disponibles (demo e historial local sincronizado) y las reglas del harness, incluida la ejecución de estrategias `source`. Empieza por aquí para conocer `templateId` y `datasetId`. |
+| `wata_lab_run` | `templateId?` o `source?`, `name?`, `strategyId?`, `strategyVersion?`, `params?`, `datasetId?`, `tradeLimit?` | Ejecuta la estrategia sobre el tramo IS y guarda el experimento en el historial. `params` acepta valores válidos de la plantilla; si se omite, usa los predeterminados. Con `source` (wrun-ts nuevo con `onBar()`, máximo 16 000 caracteres) la ejecución usa stop de seguridad del 4 % y caída máxima del 20 %. `datasetId` por defecto es el demo. Devuelve el experimento resumido, `existed` (ya existía con ese hash), el split y las últimas operaciones cerradas (`tradeLimit` 1–50, por defecto 10). Si el experimento ya tenía OOS revelado, no lo vuelve a ejecutar. |
+| `wata_lab_results` | `datasetId?`, `templateId?`, `metric?`, `limit?`, `includeSource?` | Devuelve el historial ordenado por la métrica IS elegida (`returnPct` por defecto; también `maxDrawdownPct`, `profitFactor`, `sharpe`, `winRatePct`, `expectancyR` o `trades`), con filtros por dataset y plantilla, `limit` 1–100 (20 por defecto) y código de la estrategia si `includeSource: true`. El OOS solo trae métricas cuando ya fue revelado. |
+| `wata_lab_reveal_oos` | `experimentId` | Evalúa el tramo OOS del experimento y lo fija en su registro. Acepta el id completo o un prefijo único de al menos 8 caracteres. Un segundo intento devuelve error y remite a `wata_lab_results`. |
+
+Flujo típico para un agente:
+
+1. `wata_lab_templates` para leer plantillas, datasets y reglas.
+2. `wata_lab_run` con una plantilla y `params`, o con `source` para una estrategia propia.
+3. `wata_lab_results` para comparar variantes por la métrica IS elegida.
+4. Solo cuando la hipótesis esté cerrada, `wata_lab_reveal_oos` con el id del experimento.
+5. `wata_open_panel` con `panel: "lab"` para que el usuario lo vea en pantalla.
+
+### Modo VPS: runner headless (sin la app abierta)
+
+Las cuatro herramientas `wata_lab_*` del ejecutable de escritorio necesitan la app abierta porque viajan por el puente local. Para que un agente trabaje en una máquina remota (VPS) sin depender de tu PC existe un runner sin ventana con el mismo motor, el mismo harness y los mismos experimentos:
+
+- **Script:** `scripts/lab-mcp.mjs` (requiere Node 20+ y el repositorio con `npm ci`).
+- **Arranque:** `npx tsx scripts/lab-mcp.mjs --mcp --data-dir <carpeta>`; también está el script `npm run lab:mcp`.
+- **Datos:** el dataset demo siempre está disponible. Para históricos reales copia `lab/registry.json` y `lab/history/` de `%APPDATA%\com.wattatrading.desktop\` al VPS y pásalos con `--datasets-dir <carpeta>` (o déjalos dentro de `--data-dir`).
+- **Guardado:** cada experimento queda en `<data-dir>/lab/experiments/<id>.json`, el mismo formato que lee la app.
+- **Seguridad:** solo lee datos públicos/históricos y escribe experimentos; no abre cuentas, claves ni conexión a exchanges.
+
+Configuración típica en un cliente MCP (Claude Code, Antigravity, etc.):
+
+```json
+{
+  "mcpServers": {
+    "wattatrading-lab": {
+      "command": "npx",
+      "args": [
+        "tsx",
+        "scripts/lab-mcp.mjs",
+        "--mcp",
+        "--data-dir",
+        "/ruta/datos-lab"
+      ],
+      "cwd": "/ruta/al/repo/wattatrading"
+    }
+  }
+}
+```
+
+Herramientas, validaciones, ranking y bloqueo de OOS son idénticos a los del modo local (mismo `serviceCore` y mismos handlers en `src/lib/lab/tools.ts`).
+
+**Traer los resultados a tu PC:** copia la carpeta `experiments` del VPS a tu equipo (por `scp`, `rsync` o una carpeta sincronizada tipo Syncthing/OneDrive) y en la app abre **Laboratorio → Historial y ranking → Importar**, pega la ruta local de la carpeta y pulsa **Importar carpeta**. La importación añade los experimentos nuevos, actualiza los que traen un OOS recién revelado y nunca pisa un OOS ya revelado en tu equipo; los archivos inválidos se ignoran y se informan.
+
+| Origen | Cómo se guarda | Cómo se ve |
+| --- | --- | --- |
+| Orden local (app abierta) | `wattatrading.exe --mcp` → puente → app → `lab/experiments/<id>.json` | Al instante en Historial y ranking |
+| VPS (runner headless) | `scripts/lab-mcp.mjs --mcp` → motor directo en Node → `<data-dir>/lab/experiments/<id>.json` | Tras copiar la carpeta e importarla en Historial y ranking |
+
 ### Datos de mercado (funcionan con la app cerrada)
 
 | Herramienta | Argumentos | Qué hace |
@@ -137,6 +195,7 @@ Ejemplo de flujo típico:
 
 - Herramienta desconocida o argumentos de protocolo inválidos → error JSON-RPC `-32602`; recurso desconocido → `-32002`.
 - Los fallos de ejecución (script que no compila, símbolo inexistente, parámetro que no existe, orden sin precio límite, app cerrada para una acción de interfaz) llegan como resultado con `isError: true` y un mensaje en español que el agente puede corregir.
-- La app debe estar abierta para las acciones de interfaz, cartera y scripts; si se cierra a mitad de una petición, el puente responde con error tras 120 s como máximo.
+- La app debe estar abierta para las acciones de interfaz, cartera, scripts y Laboratorio del ejecutable de escritorio; si se cierra a mitad de una petición, el puente responde con error tras 120 s como máximo. Para el Laboratorio sin ventana (VPS) usa el runner headless de la sección anterior.
+- Las herramientas del Laboratorio trabajan sobre los mismos experimentos que la interfaz: lo que ejecuta el agente aparece en Historial, y un OOS revelado desde la interfaz tampoco se puede volver a revelar desde MCP (y al revés).
 - Mientras la interfaz aún arranca, las órdenes al puente se rechazan brevemente hasta que se registra `bridge_ready`.
 - No se exponen dibujos del gráfico ni indicadores integrados como herramientas; se pueden inspeccionar en `wata_get_state`.

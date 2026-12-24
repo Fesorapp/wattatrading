@@ -1164,6 +1164,10 @@ export default function App() {
     [narrow],
   );
 
+  const openBridgeLab = React.useCallback(() => {
+    setLabOpen(true);
+  }, []);
+
   const bridgeHandler = React.useMemo(
     () =>
       createBridgeHandler({
@@ -1177,8 +1181,16 @@ export default function App() {
         pushToast,
         getAppInfo: () => appInfoRef.current,
         isLive: () => liveRef.current,
+        openLab: openBridgeLab,
       }),
-    [applyBridgeState, applyBridgeView, handleSetViewerOpen, openBridgeDialog, pushToast],
+    [
+      applyBridgeState,
+      applyBridgeView,
+      handleSetViewerOpen,
+      openBridgeDialog,
+      pushToast,
+      openBridgeLab,
+    ],
   );
   useMcpBridge(bridgeHandler);
 

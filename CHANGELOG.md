@@ -4,6 +4,30 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.3.9] — 2026-12-23
+
+### Añadido — Laboratorio: historial, ranking, barrido y OOS de una sola vez (2026-12-23)
+
+- **Historial y ranking de experimentos** (`src/lib/lab/experiments.ts`, `src/lib/lab/history.ts`, `src/components/lab/LabHistory.tsx`, comandos Rust `lab_experiments_list`, `lab_experiment_get`, `lab_experiment_save` y `lab_experiment_delete`): cada simulación se guarda con su `inputHash` (sha256) en `lab/experiments/`, ordenable por métrica IS (retorno neto, caída máxima, profit factor, Sharpe, acierto, expectativa R u operaciones) y filtrable por dataset y plantilla. El fuera de muestra (OOS) se revela una sola vez por experimento y queda fijado en su registro; la ficha muestra la comparativa IS vs OOS, los avisos y el acceso al reproductor.
+- **Barrido de parámetros controlado** (`src/lib/lab/sweep.ts`, `LabSetupDialog.tsx`): hasta 8 valores por parámetro y 25 combinaciones; cada combinación se ejecuta como experimento independiente y se agrupa en los resultados del barrido.
+- **MCP del Laboratorio** (`src/lib/lab/tools.ts`, `src/lib/bridge.ts`, `src-tauri/src/mcp.rs`, `docs/MCP.md`): nuevas herramientas `wata_lab_templates`, `wata_lab_run`, `wata_lab_results` y `wata_lab_reveal_oos`; `wata_open_panel` acepta `panel: "lab"`. Un agente puede consultar plantillas y datasets, ejecutar una plantilla o una estrategia `source`, ordenar el historial y revelar el OOS con las mismas reglas que la interfaz.
+
+### Añadido — Runner headless del Laboratorio para VPS e importación de resultados (2026-12-23)
+
+- **Núcleo portátil** (`src/lib/lab/serviceCore.ts`, `src/lib/lab/service.ts`, `src/lib/lab/tools.ts`): la lógica del Laboratorio (ejecución IS, barrido, OOS único y validaciones) y los handlers MCP se comparten entre la app y un entorno sin ventana, así que ambos producen los mismos hashes y métricas.
+- **Runner MCP sin la app** (`scripts/lab-mcp.mjs`, `npm run lab:mcp`): servidor MCP por stdio que usa el motor `wrun-ts` directamente en Node; lee el dataset demo y los históricos reales de `--datasets-dir` (con verificación sha256) y guarda los experimentos en `<data-dir>/lab/experiments/<id>.json` con el mismo formato que la app. No necesita la ventana abierta ni toca cuentas o claves.
+- **Importar carpeta** (`lab_experiments_import_from_dir` en `src-tauri/src/lab.rs` y botón **Importar** en Historial): fusiona los experimentos traídos del VPS —añade los nuevos, actualiza los que traen un OOS recién revelado y nunca pisa un OOS ya revelado en el equipo— e informa cuántos nuevos, actualizados, sin cambios e inválidos hubo. Acepta la carpeta del VPS, `<carpeta>/experiments` o `<carpeta>/lab/experiments`.
+
+### Corregido — Crypto Burbujas al redimensionar (2026-12-23)
+
+- **Burbujas adaptadas a la ventana** (`CryptoBubblesView.tsx`): al cambiar el tamaño del lienzo las burbujas se recolocan dentro de los nuevos límites y el bucle de física lee el tamaño actual sin reiniciarse; la deriva suave es algo más viva.
+
+### Verificado (2026-12-23)
+
+- Typecheck sin errores; `npx oxlint src` con 0 errores (69 avisos preexistentes); `npm run indicators:test` 11/11; `npm run lab:test` 76/76 (incluye historial, barrido, aislamiento y runner headless); `cargo test` 81/81; `npm run build` correcto.
+- Runner headless comprobado por stdio en vivo: plantillas con dataset real, ejecución de `cruce-emas-2atr` con guardado en disco, `wata_lab_reveal_oos` una sola vez y rechazo del segundo intento con mensaje en español; `wata_lab_results` devuelve el OOS revelado.
+- Visto renderizado en la app de escritorio (instancia aislada con copia del almacén): Laboratorio → Historial con 9 experimentos sobre Binance BTCUSDT 1h, ganadora marcada como «Revelado −12,84 %», ficha comparativa IS vs OOS y avisos; formulario **Importar** visible en escritorio (en navegador avisa de que solo está disponible en la app de escritorio).
+
 ## [0.3.8] — 2026-12-23
 
 ### Añadido — Crypto Burbujas: burbujas interactivas, lista y mapa de calor (2026-12-23)

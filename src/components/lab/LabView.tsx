@@ -1,46 +1,46 @@
 /**
- * Vista de pantalla completa del Laboratorio (Fase 2):
- * configuración → simulación en worker → reproductor vela a vela con
- * telemetría, consola de decisiones y revelado del fuera de muestra (OOS).
+ * Vista de pantalla completa del Laboratorio (Fase 2 + registro de
+ * experimentos): configuración → simulación/barrido → reproductor vela a vela
+ * → historial y ranking con OOS bloqueado tras un único revelado.
  *
  * Aislamiento: no importa trading/sync/accounts/ledger/bridge ni ejecuta
- * órdenes reales; todo ocurre sobre velas simuladas en memoria.
+ * órdenes reales; todo ocurre sobre velas simuladas en memoria y el registro
+ * local de experimentos del Laboratorio.
  */
 import * as React from "react";
 import {
   ArrowLeft,
+  BarChart3,
   FlaskConical,
   Loader2,
   RotateCcw,
   ShieldAlert,
 } from "lucide-react";
+import { disposeLabWorker } from "@/lib/lab/engine";
+import type { LabRun } from "@/lib/lab/engine/types";
 import {
-  disposeLabWorker,
-  runLabInWorker,
-} from "@/lib/lab/engine";
-import type {
-  LabExecution,
-  LabRun,
-  LabRunInput,
-} from "@/lib/lab/engine/types";
-import {
-  isLabHistoryAvailable,
-  labHistoryRead,
+  labExperimentDelete,
+  labExperimentsImportFromDir,
+  labExperimentsList,
   type LabBars,
-  type LabDatasetMeta,
 } from "@/lib/lab/history";
-import { LAB_COSTS, LAB_LIMITS } from "@/lib/lab/engine";
+import type { LabExperimentRecord } from "@/lib/lab/experiments";
+import { DEMO_DATASET_ID, DEMO_DATASET_LABEL } from "@/lib/lab/demoBars";
+import { datasetLabel } from "@/lib/lab/harness";
 import type { LabTemplate } from "@/lib/lab/templates";
-import { DEMO_DATASET_ID, DEMO_DATASET_LABEL, makeDemoBars } from "@/lib/lab/demoBars";
 import {
   clampCursor,
-  datasetValidationError,
   formatLabInteger,
-  labSplit,
   nextRelevantBar,
   replayIntervalMs,
   type LabReplaySpeed,
 } from "@/lib/lab/replay";
+import {
+  loadExperimentForReplay,
+  revealExperimentOos,
+  runExperiment,
+  runExperimentSweep,
+} from "@/lib/lab/service";
 import { WindowControls } from "@/components/TitleBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -49,70 +49,44 @@ import { LabChart } from "./LabChart";
 import { ReplayBar } from "./ReplayBar";
 import { DecisionConsole } from "./DecisionConsole";
 import { LabTelemetry } from "./LabTelemetry";
+import { LabHistory } from "./LabHistory";
 
 interface LabExperiment {
+  record: LabExperimentRecord;
   template: LabTemplate;
-  params: Record<string, number>;
-  meta: LabDatasetMeta;
   bars: LabBars;
   /** Vela donde empieza el OOS (también = número de velas jugables IS). */
   split: number;
   run: LabRun;
+  oosRevealedAt: string | null;
+}
+
+interface RunningInfo {
+  templateName: string;
+  datasetLabel: string;
+  isSweep?: boolean;
+  sweepLabel?: string;
 }
 
 type LabPhase = "config" | "running" | "replay";
+type LabPanel = "setup" | "history";
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-function makeExecution(template: LabTemplate): LabExecution {
-  return {
-    initialCapital: LAB_LIMITS.defaultCapital,
-    commissionBps: LAB_COSTS.commissionBps,
-    halfSpreadBps: LAB_COSTS.halfSpreadBps,
-    slippageBps: LAB_COSTS.slippageBps,
-    sizing: { type: "risk", riskPct: LAB_LIMITS.defaultRiskPct },
-    safetyStop: template.safetyStop,
-    maxDrawdownPercent: template.maxDrawdownPercent,
-    fillTiming: "next_open",
-    allowedSide: "long",
-  };
-}
-
-function prefixBars(bars: LabBars, count: number): LabBars {
-  return {
-    meta: bars.meta,
-    t: bars.t.slice(0, count),
-    o: bars.o.slice(0, count),
-    h: bars.h.slice(0, count),
-    l: bars.l.slice(0, count),
-    c: bars.c.slice(0, count),
-    v: bars.v.slice(0, count),
-  };
-}
-
-async function loadBarsForMeta(meta: LabDatasetMeta): Promise<LabBars> {
-  if (!isLabHistoryAvailable() || meta.exchange === "demo" || meta.id === DEMO_DATASET_ID) {
-    return makeDemoBars().bars;
-  }
-  return labHistoryRead(meta.id);
-}
-
-function isDemoMeta(meta: LabDatasetMeta): boolean {
+function isDemoMeta(meta: { exchange: string; id: string }): boolean {
   return meta.exchange === "demo" || meta.id === DEMO_DATASET_ID;
 }
 
 export function LabView({ onClose, desktop = false }: { onClose: () => void; desktop?: boolean }) {
   const [phase, setPhase] = React.useState<LabPhase>("config");
+  const [panel, setPanel] = React.useState<LabPanel>("setup");
   const [runStage, setRunStage] = React.useState<"loading" | "simulating">("loading");
   const [progress, setProgress] = React.useState(0);
   const [startError, setStartError] = React.useState<string | null>(null);
   const [configNotice, setConfigNotice] = React.useState<string | null>(null);
-  const [runningInfo, setRunningInfo] = React.useState<{
-    templateName: string;
-    datasetLabel: string;
-  } | null>(null);
+  const [runningInfo, setRunningInfo] = React.useState<RunningInfo | null>(null);
 
   const [experiment, setExperiment] = React.useState<LabExperiment | null>(null);
   const [cursor, setCursor] = React.useState(1);
@@ -120,93 +94,238 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
   const [speed, setSpeed] = React.useState<LabReplaySpeed>(1);
 
   const [oosRun, setOosRun] = React.useState<LabRun | null>(null);
-  const [oosRevealed, setOosRevealed] = React.useState(false);
   const [oosLoading, setOosLoading] = React.useState(false);
   const [oosProgress, setOosProgress] = React.useState(0);
   const [oosError, setOosError] = React.useState<string | null>(null);
 
+  const [records, setRecords] = React.useState<LabExperimentRecord[]>([]);
+  const [historyLoading, setHistoryLoading] = React.useState(true);
+  const [historyError, setHistoryError] = React.useState<string | null>(null);
+  const [historyActionError, setHistoryActionError] = React.useState<string | null>(null);
+  const [summaryGroupId, setSummaryGroupId] = React.useState<string | null>(null);
+  const [sweepFailureNote, setSweepFailureNote] = React.useState<string | null>(null);
+  const [busyRecordId, setBusyRecordId] = React.useState<string | null>(null);
+
   const cancelledRef = React.useRef(false);
   const runTokenRef = React.useRef(0);
+
+  const refreshHistory = React.useCallback(async () => {
+    try {
+      const list = await labExperimentsList();
+      if (cancelledRef.current) return;
+      setRecords(list);
+      setHistoryError(null);
+    } catch (error) {
+      if (!cancelledRef.current) setHistoryError(messageOf(error));
+    } finally {
+      if (!cancelledRef.current) setHistoryLoading(false);
+    }
+  }, []);
 
   // Al desmontar (cerrar la vista) se destruye el worker del laboratorio.
   React.useEffect(() => {
     cancelledRef.current = false;
+    void refreshHistory();
     return () => {
       cancelledRef.current = true;
       runTokenRef.current += 1;
       disposeLabWorker();
     };
+  }, [refreshHistory]);
+
+  const resetReplayState = React.useCallback(() => {
+    setCursor(1);
+    setPlaying(false);
+    setSpeed(1);
+    setOosRun(null);
+    setOosLoading(false);
+    setOosProgress(0);
+    setOosError(null);
   }, []);
 
-  const handleStart = React.useCallback(async (payload: LabSetupPayload) => {
-    setStartError(null);
-    setConfigNotice(null);
-    setRunningInfo({
-      templateName: payload.template.name,
-      datasetLabel: `${payload.meta.exchange} · ${payload.meta.symbol} · ${payload.meta.interval}`,
-    });
-    setPhase("running");
-    setRunStage("loading");
-    setProgress(0);
-    const token = runTokenRef.current + 1;
-    runTokenRef.current = token;
-
-    try {
-      const bars = await loadBarsForMeta(payload.meta);
-      if (cancelledRef.current || runTokenRef.current !== token) return;
-      const total = bars.t.length;
-      const validation = datasetValidationError(total);
-      if (validation) throw new Error(validation);
-      const { split } = labSplit(total);
-
-      setRunStage("simulating");
+  const handleStart = React.useCallback(
+    async (payload: LabSetupPayload) => {
+      setStartError(null);
+      setConfigNotice(null);
+      setHistoryActionError(null);
+      setSweepFailureNote(null);
+      setSummaryGroupId(null);
+      setRunningInfo({
+        templateName: payload.template.name,
+        datasetLabel: datasetLabel(payload.meta),
+        isSweep: Boolean(payload.sweepAxes),
+      });
+      setPhase("running");
+      setRunStage("loading");
       setProgress(0);
-      const input: LabRunInput = {
-        schemaVersion: 1,
-        strategy: {
-          id: payload.template.id,
-          version: payload.template.version,
-          source: payload.template.source,
-          params: payload.params,
-        },
-        // Tramo en muestra: solo las primeras `split` velas, tradeFromBar = 0.
-        bars: prefixBars(bars, split),
-        execution: makeExecution(payload.template),
-        tradeFromBar: 0,
-      };
-      const run = await runLabInWorker(input, (pct) => {
-        if (cancelledRef.current || runTokenRef.current !== token) return;
-        const clean = Math.max(0, Math.min(100, Math.round(pct)));
-        setProgress((prev) => Math.max(prev, clean));
-      });
-      if (cancelledRef.current || runTokenRef.current !== token) return;
+      const token = runTokenRef.current + 1;
+      runTokenRef.current = token;
 
-      setExperiment({
-        template: payload.template,
-        params: payload.params,
-        meta: payload.meta,
-        bars,
-        split,
-        run,
+      try {
+        if (payload.sweepAxes) {
+          setRunningInfo({
+            templateName: payload.template.name,
+            datasetLabel: datasetLabel(payload.meta),
+            isSweep: true,
+          });
+          setRunStage("simulating");
+          const result = await runExperimentSweep({
+            templateId: payload.template.id,
+            baseParams: payload.params,
+            axesText: payload.sweepAxes,
+            meta: payload.meta,
+            onProgress: (info) => {
+              if (cancelledRef.current || runTokenRef.current !== token) return;
+              setProgress(Math.max(0, Math.min(100, Math.round(info.pct))));
+              setRunningInfo({
+                templateName: payload.template.name,
+                datasetLabel: datasetLabel(payload.meta),
+                isSweep: true,
+                sweepLabel:
+                  info.comboIndex < info.total
+                    ? `${info.label} · variante ${info.comboIndex + 1} de ${info.total}`
+                    : `${info.total} variantes completadas`,
+              });
+            },
+          });
+          if (cancelledRef.current || runTokenRef.current !== token) return;
+          await refreshHistory();
+          if (result.records.length === 0) {
+            throw new Error(
+              result.failures[0]?.error ?? "El barrido no produjo ningún resultado.",
+            );
+          }
+          setSummaryGroupId(result.groupId);
+          setSweepFailureNote(
+            result.failures.length > 0
+              ? `${result.failures.length} variante(s) fallaron: ${result.failures
+                  .map((failure) => `${failure.label}: ${failure.error}`)
+                  .join(" · ")}`
+              : null,
+          );
+          setPanel("history");
+          setRunningInfo(null);
+          setPhase("config");
+          return;
+        }
+
+        setRunStage("simulating");
+        setProgress(0);
+        const result = await runExperiment({
+          templateId: payload.template.id,
+          params: payload.params,
+          meta: payload.meta,
+          origin: "ui",
+          onProgress: (pct) => {
+            if (cancelledRef.current || runTokenRef.current !== token) return;
+            const clean = Math.max(0, Math.min(100, Math.round(pct)));
+            setProgress((prev) => Math.max(prev, clean));
+          },
+        });
+        if (cancelledRef.current || runTokenRef.current !== token) return;
+
+        let hydrated = null;
+        if (result.record.oos.revealedAt) {
+          hydrated = await loadExperimentForReplay(result.record);
+          if (cancelledRef.current || runTokenRef.current !== token) return;
+        }
+        const record = hydrated?.record ?? result.record;
+        setExperiment({
+          record,
+          template: hydrated?.template ?? result.template,
+          bars: hydrated?.bars ?? result.bars,
+          split: hydrated?.split ?? result.split,
+          run: hydrated?.run ?? result.run,
+          oosRevealedAt: record.oos.revealedAt,
+        });
+        resetReplayState();
+        setOosRun(hydrated?.oosRun ?? null);
+        await refreshHistory();
+        setPhase("replay");
+      } catch (error) {
+        if (cancelledRef.current || runTokenRef.current !== token) return;
+        setStartError(messageOf(error));
+        setRunningInfo(null);
+        setPanel("setup");
+        setPhase("config");
+      }
+    },
+    [refreshHistory, resetReplayState],
+  );
+
+  const handleOpenRecord = React.useCallback(
+    async (record: LabExperimentRecord) => {
+      if (busyRecordId) return;
+      setHistoryActionError(null);
+      setStartError(null);
+      setConfigNotice(null);
+      setSummaryGroupId(null);
+      setBusyRecordId(record.id);
+      setRunningInfo({
+        templateName: record.strategy.name,
+        datasetLabel: datasetLabel(record.dataset),
       });
-      setCursor(1);
-      setPlaying(false);
-      setSpeed(1);
-      setOosRun(null);
-      setOosRevealed(false);
-      setOosLoading(false);
-      setOosProgress(0);
-      setOosError(null);
-      setPhase("replay");
-    } catch (error) {
-      if (cancelledRef.current || runTokenRef.current !== token) return;
-      setStartError(messageOf(error));
-      setPhase("config");
-    }
-  }, []);
+      setRunStage("loading");
+      setProgress(0);
+      setPhase("running");
+      const token = runTokenRef.current + 1;
+      runTokenRef.current = token;
+      try {
+        const hydrated = await loadExperimentForReplay(record, (pct) => {
+          if (cancelledRef.current || runTokenRef.current !== token) return;
+          setRunStage("simulating");
+          const clean = Math.max(0, Math.min(100, Math.round(pct)));
+          setProgress((prev) => Math.max(prev, clean));
+        });
+        if (cancelledRef.current || runTokenRef.current !== token) return;
+        setExperiment({
+          record: hydrated.record,
+          template: hydrated.template,
+          bars: hydrated.bars,
+          split: hydrated.split,
+          run: hydrated.run,
+          oosRevealedAt: hydrated.record.oos.revealedAt,
+        });
+        resetReplayState();
+        setOosRun(hydrated.oosRun ?? null);
+        setRunningInfo(null);
+        setPhase("replay");
+      } catch (error) {
+        if (cancelledRef.current || runTokenRef.current !== token) return;
+        setHistoryActionError(messageOf(error));
+        setRunningInfo(null);
+        setPhase("config");
+        setPanel("history");
+      } finally {
+        if (!cancelledRef.current && runTokenRef.current === token) {
+          setBusyRecordId(null);
+        }
+      }
+    },
+    [busyRecordId, resetReplayState],
+  );
+
+  const handleDeleteRecord = React.useCallback(
+    async (record: LabExperimentRecord) => {
+      if (busyRecordId) return;
+      setBusyRecordId(record.id);
+      setHistoryActionError(null);
+      try {
+        await labExperimentDelete(record.id);
+        if (cancelledRef.current) return;
+        await refreshHistory();
+      } catch (error) {
+        if (!cancelledRef.current) setHistoryActionError(messageOf(error));
+      } finally {
+        if (!cancelledRef.current) setBusyRecordId(null);
+      }
+    },
+    [busyRecordId, refreshHistory],
+  );
 
   const split = experiment?.split ?? 1;
   const cursorSafe = experiment ? clampCursor(cursor, experiment.split) : 1;
+  const oosRevealed = Boolean(experiment?.oosRevealedAt);
   const cursorRef = React.useRef(1);
 
   React.useEffect(() => {
@@ -331,7 +450,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
   }, [phase, experiment, handleTogglePlay, handleStep]);
 
   const handleRevealOos = React.useCallback(async () => {
-    if (!experiment || oosLoading || oosRevealed) return;
+    if (!experiment || oosLoading || experiment.oosRevealedAt) return;
     setPlaying(false);
     setOosLoading(true);
     setOosError(null);
@@ -339,61 +458,71 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
     const token = runTokenRef.current + 1;
     runTokenRef.current = token;
     try {
-      const { template, params, bars, split: oosStart } = experiment;
-      const input: LabRunInput = {
-        schemaVersion: 1,
-        strategy: {
-          id: template.id,
-          version: template.version,
-          source: template.source,
-          params,
-        },
-        // OOS: todas las velas y tradeFromBar = split (calentamiento sin operar).
-        bars,
-        execution: makeExecution(template),
-        tradeFromBar: oosStart,
-      };
-      const run = await runLabInWorker(input, (pct) => {
+      const { run, record } = await revealExperimentOos(experiment.record, (pct) => {
         if (cancelledRef.current || runTokenRef.current !== token) return;
         const clean = Math.max(0, Math.min(100, Math.round(pct)));
         setOosProgress((prev) => Math.max(prev, clean));
       });
       if (cancelledRef.current || runTokenRef.current !== token) return;
       setOosRun(run);
-      setOosRevealed(true);
+      setExperiment((prev) =>
+        prev ? { ...prev, record, oosRevealedAt: record.oos.revealedAt } : prev,
+      );
+      void refreshHistory();
     } catch (error) {
       if (cancelledRef.current || runTokenRef.current !== token) return;
       setOosError(messageOf(error));
+      void refreshHistory();
     } finally {
       if (!cancelledRef.current && runTokenRef.current === token) {
         setOosLoading(false);
       }
     }
-  }, [experiment, oosLoading, oosRevealed]);
+  }, [experiment, oosLoading, refreshHistory]);
 
   const handleNewExperiment = React.useCallback(() => {
     if (phase !== "replay") return;
     runTokenRef.current += 1;
-    setPlaying(false);
+    const hadRevealed = Boolean(experiment?.oosRevealedAt);
     setConfigNotice(
-      oosRevealed
+      hadRevealed
         ? "El fuera de muestra (OOS) ya se reveló en el experimento anterior. Un nuevo experimento es una prueba nueva: no reutilices el mismo OOS como validación."
         : null,
     );
     setExperiment(null);
-    setCursor(1);
-    setSpeed(1);
-    setOosRun(null);
-    setOosRevealed(false);
-    setOosLoading(false);
-    setOosProgress(0);
-    setOosError(null);
+    resetReplayState();
     setStartError(null);
     setRunningInfo(null);
+    setSummaryGroupId(null);
+    setSweepFailureNote(null);
+    setHistoryActionError(null);
+    setPanel("setup");
     setPhase("config");
-  }, [phase, oosRevealed]);
+  }, [phase, experiment, resetReplayState]);
 
-  const demoDataset = experiment ? isDemoMeta(experiment.meta) : false;
+  const handleGoHistory = React.useCallback(() => {
+    runTokenRef.current += 1;
+    setExperiment(null);
+    resetReplayState();
+    setRunningInfo(null);
+    setStartError(null);
+    setConfigNotice(null);
+    setSummaryGroupId(null);
+    setSweepFailureNote(null);
+    setHistoryActionError(null);
+    setPanel("history");
+    setPhase("config");
+    void refreshHistory();
+  }, [refreshHistory, resetReplayState]);
+
+  const handleGoSetup = React.useCallback(() => {
+    setHistoryActionError(null);
+    setSummaryGroupId(null);
+    setSweepFailureNote(null);
+    setPanel("setup");
+  }, []);
+
+  const demoDataset = experiment ? isDemoMeta(experiment.record.dataset) : false;
 
   return (
     <div
@@ -440,30 +569,74 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
                 {experiment.template.name}
               </span>
               <span className="max-w-[46vw] truncate text-[10px] text-muted">
-                {experiment.meta.exchange} · {experiment.meta.symbol} ·{" "}
-                {experiment.meta.interval} · {formatLabInteger(experiment.bars.t.length)}{" "}
-                velas
+                {experiment.record.dataset.exchange} · {experiment.record.dataset.symbol} ·{" "}
+                {experiment.record.dataset.interval} ·{" "}
+                {formatLabInteger(experiment.bars.t.length)} velas
                 {demoDataset ? ` · ${DEMO_DATASET_LABEL}` : ""}
               </span>
             </div>
-          ) : phase === "config" ? (
+          ) : phase === "config" && panel === "setup" ? (
             <span className="hidden text-[11px] text-muted sm:inline">
               Configuración del experimento · sin dinero real
             </span>
           ) : null}
 
+          {phase === "config" ? (
+            <div className="flex items-center gap-1 rounded-[9px] border border-line bg-white/[0.025] p-0.5">
+              <button
+                type="button"
+                onClick={handleGoSetup}
+                className={
+                  panel === "setup"
+                    ? "rounded-[7px] bg-white/[0.09] px-2.5 py-1 text-[11px] font-medium text-fg"
+                    : "rounded-[7px] px-2.5 py-1 text-[11px] text-muted hover:text-fg"
+                }
+              >
+                Configurar
+              </button>
+              <button
+                type="button"
+                onClick={handleGoHistory}
+                className={
+                  panel === "history"
+                    ? "inline-flex items-center gap-1.5 rounded-[7px] bg-white/[0.09] px-2.5 py-1 text-[11px] font-medium text-fg"
+                    : "inline-flex items-center gap-1.5 rounded-[7px] px-2.5 py-1 text-[11px] text-muted hover:text-fg"
+                }
+              >
+                <BarChart3 className="h-3 w-3" />
+                Historial
+                <span className="num rounded-full bg-white/[0.08] px-1.5 text-[9.5px] text-muted">
+                  {records.length}
+                </span>
+              </button>
+            </div>
+          ) : null}
+
           {phase === "replay" ? (
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              className="shrink-0"
-              onClick={handleNewExperiment}
-              title="Volver a configuración para plantear un experimento nuevo"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Nuevo experimento
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                className="shrink-0"
+                onClick={handleGoHistory}
+                title="Ver historial y ranking de experimentos"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                Historial
+              </Button>
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                className="shrink-0"
+                onClick={handleNewExperiment}
+                title="Volver a configuración para plantear un experimento nuevo"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Nuevo experimento
+              </Button>
+            </>
           ) : null}
           {desktop ? (
             <WindowControls
@@ -524,6 +697,24 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
             </div>
           </div>
         </div>
+      ) : panel === "history" ? (
+        <LabHistory
+          records={records}
+          loading={historyLoading}
+          error={historyError ?? historyActionError}
+          sweepGroupId={summaryGroupId}
+          busyId={busyRecordId}
+          failureNote={sweepFailureNote}
+          onOpen={(record) => void handleOpenRecord(record)}
+          onDelete={(record) => void handleDeleteRecord(record)}
+          onRefresh={() => void refreshHistory()}
+          onImport={async (dir) => {
+            const summary = await labExperimentsImportFromDir(dir);
+            await refreshHistory();
+            return summary;
+          }}
+          onBackToSetup={handleGoSetup}
+        />
       ) : (
         <div className="relative flex min-h-0 flex-1 flex-col">
           <LabSetupDialog
@@ -533,22 +724,28 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
           />
           {phase === "running" ? (
             <div className="absolute inset-0 z-10 flex items-center justify-center overflow-y-auto bg-[#0A0B0F]/95 p-4">
-              <div className="panel w-full max-w-[460px] rounded-[14px] p-5 text-center">
+              <div className="panel w-full max-w-[480px] rounded-[14px] p-5 text-center">
                 <span className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#22D3EE]/30 bg-[#22D3EE]/10 text-[#8BE9FD]">
                   <Loader2 className="h-5 w-5 animate-spin" />
                 </span>
                 <h2 className="num mt-3 text-[14px] font-semibold text-fg">
-                  Simulando… {runStage === "loading" ? 0 : progress} %
+                  {runningInfo?.isSweep ? "Simulando barrido…" : "Simulando…"}{" "}
+                  {runStage === "loading" ? 0 : progress} %
                 </h2>
                 {runningInfo ? (
                   <p className="mt-1 text-[11.5px] text-muted">
                     {runningInfo.templateName} · {runningInfo.datasetLabel}
                   </p>
                 ) : null}
+                {runningInfo?.sweepLabel ? (
+                  <p className="num mt-1 text-[11px] text-[#8BE9FD]">{runningInfo.sweepLabel}</p>
+                ) : null}
                 <p className="mt-1.5 text-[11px] leading-snug text-muted">
                   {runStage === "loading"
                     ? "Cargando las velas del dataset…"
-                    : "Compilando la estrategia y recorriendo el tramo en muestra (70 %)."}
+                    : runningInfo?.isSweep
+                      ? "Compilando la estrategia, recorriendo cada variante en muestra (70 %) y guardando su registro."
+                      : "Compilando la estrategia, recorriendo el tramo en muestra (70 %) y guardando el experimento."}
                 </p>
                 <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
                   <div
@@ -566,6 +763,47 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
           ) : null}
         </div>
       )}
+
+      {phase === "running" && panel === "history" ? (
+        <div className="absolute inset-0 z-40 flex items-center justify-center overflow-y-auto bg-[#0A0B0F]/95 p-4">
+          <div className="panel w-full max-w-[480px] rounded-[14px] p-5 text-center">
+            <span className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#22D3EE]/30 bg-[#22D3EE]/10 text-[#8BE9FD]">
+              <Loader2 className="h-5 w-5 animate-spin" />
+            </span>
+            <h2 className="num mt-3 text-[14px] font-semibold text-fg">
+              Abriendo experimento… {progress} %
+            </h2>
+            {runningInfo ? (
+              <p className="mt-1 text-[11.5px] text-muted">
+                {runningInfo.templateName} · {runningInfo.datasetLabel}
+              </p>
+            ) : null}
+            <p className="mt-1.5 text-[11px] leading-snug text-muted">
+              {runStage === "loading"
+                ? "Cargando las velas del dataset…"
+                : "Reproduciendo el tramo IS y comprobando su hash de entrada."}
+            </p>
+            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+              <div
+                className="h-full rounded-full bg-[#22C55E]/80 transition-[width] duration-150"
+                style={{ width: `${runStage === "loading" ? 4 : Math.max(3, progress)}%` }}
+              />
+            </div>
+            <p className="mt-2.5 text-[10.5px] text-dim">
+              Un experimento guardado se reproduce de forma determinista
+            </p>
+          </div>
+        </div>
+      ) : null}
+
+      {phase === "running" && panel === "history" && historyActionError ? (
+        <div
+          role="alert"
+          className="pointer-events-none absolute bottom-4 left-1/2 z-20 max-w-[80vw] -translate-x-1/2 rounded-[10px] border border-down/30 bg-[#1A0D0D]/95 px-3 py-2 text-[11.5px] text-down"
+        >
+          {historyActionError}
+        </div>
+      ) : null}
     </div>
   );
 }

@@ -244,6 +244,7 @@ function BubbleCloud({
   }, [layout]);
 
   const nodesRef = React.useRef<BubbleNode[]>([]);
+  const sizeRef = React.useRef(size);
   const elementsRef = React.useRef(new Map<string, HTMLDivElement>());
   const pointerRef = React.useRef({ x: 0, y: 0, active: false });
   const dragRef = React.useRef<BubbleDrag | null>(null);
@@ -256,6 +257,7 @@ function BubbleCloud({
   }, [size.width, size.height]);
 
   React.useLayoutEffect(() => {
+    sizeRef.current = size;
     const currentLayout = layoutRef.current;
     const existing = new Map(nodesRef.current.map((node) => [node.key, node]));
     const nodes = currentLayout.map((bubble) => {
@@ -291,7 +293,7 @@ function BubbleCloud({
         element.style.transform = `translate3d(${(node.x - node.r).toFixed(2)}px, ${(node.y - node.r).toFixed(2)}px, 0)`;
       }
     }
-  }, [layoutSignature, clampNode]);
+  }, [layoutSignature, clampNode, size]);
 
   React.useEffect(() => {
     const onPointerMove = (event: PointerEvent) => {
@@ -359,8 +361,7 @@ function BubbleCloud({
       const dt = Math.min(0.034, Math.max(0.001, (now - last) / 1000));
       last = now;
       const nodes = nodesRef.current;
-      const width = size.width;
-      const height = size.height;
+      const { width, height } = sizeRef.current;
       if (nodes.length > 0 && width > 0 && height > 0) {
         const pointer = pointerRef.current;
         const drag = dragRef.current;
@@ -385,8 +386,8 @@ function BubbleCloud({
 
           // Deriva suave para que el enjambre nunca quede quieto.
           const drift = prefersReduced ? 0.15 : 1;
-          node.vx += Math.sin(time * 0.55 + node.phase) * 7.5 * drift * dt;
-          node.vy += Math.cos(time * 0.47 + node.phase * 1.7) * 7.5 * drift * dt;
+          node.vx += Math.sin(time * 0.55 + node.phase) * 13 * drift * dt;
+          node.vy += Math.cos(time * 0.47 + node.phase * 1.7) * 13 * drift * dt;
 
           if (pointer.active && !drag?.moved) {
             const dx = node.x - pointer.x;
@@ -514,7 +515,7 @@ function BubbleCloud({
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [layoutSignature, size.width, size.height]);
+  }, []);
 
   const layoutByKey = React.useMemo(
     () => new Map(layout.map((bubble) => [bubble.key, bubble])),

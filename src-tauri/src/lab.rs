@@ -118,6 +118,34 @@ pub fn lab_history_read(id: String) -> Result<LabBars, String> {
     read_in(&dir, &id)
 }
 
+#[tauri::command]
+pub fn lab_experiments_list() -> Result<Vec<serde_json::Value>, String> {
+    let dir = data_dir()?;
+    list_experiments_in(&dir)
+}
+
+#[tauri::command]
+pub fn lab_experiment_save(record: serde_json::Value) -> Result<(), String> {
+    let dir = data_dir()?;
+    save_experiment_in(&dir, &record)
+}
+
+#[tauri::command]
+pub fn lab_experiment_delete(id: String) -> Result<(), String> {
+    let dir = data_dir()?;
+    delete_experiment_in(&dir, &id)
+}
+
+#[tauri::command]
+pub fn lab_experiments_import_from_dir(dir: String) -> Result<LabImportSummary, String> {
+    let data = data_dir()?;
+    let source = dir.trim();
+    if source.is_empty() {
+        return Err("Indica la carpeta que contiene los experimentos del VPS.".to_string());
+    }
+    import_experiments_in(&data, Path::new(source))
+}
+
 // ---- descarga ---------------------------------------------------------------------------
 
 async fn sync_in(
@@ -570,6 +598,208 @@ fn upsert_registry(data_dir: &Path, meta: &LabDatasetMeta) -> Result<(), String>
     let bytes = serde_json::to_vec_pretty(&registry)
         .map_err(|e| format!("No se pudo serializar el registro del Laboratorio: {e}"))?;
     write_atomic(&registry_path(data_dir), &bytes)
+}
+
+fn experiments_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("lab").join("experiments")
+}
+
+fn validate_experiment_id(raw: &str) -> Result<String, String> {
+    let id = raw.trim();
+    if id.is_empty()
+        || id.len() > 80
+        || !id
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return Err("Id de experimento no válido.".to_string());
+    }
+    Ok(id.to_string())
+}
+
+fn experiment_path(data_dir: &Path, id: &str) -> Result<PathBuf, String> {
+    Ok(experiments_dir(data_dir).join(format!("{}.json", validate_experiment_id(id)?)))
+}
+
+fn save_experiment_in(data_dir: &Path, record: &serde_json::Value) -> Result<(), String> {
+    let id = record
+        .get("id")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| "El experimento debe incluir 'id'.".to_string())?;
+    let path = experiment_path(data_dir, id)?;
+    let bytes = serde_json::to_vec_pretty(record)
+        .map_err(|e| format!("No se pudo serializar el experimento: {e}"))?;
+    write_atomic(&path, &bytes)
+}
+
+fn list_experiments_in(data_dir: &Path) -> Result<Vec<serde_json::Value>, String> {
+    let dir = experiments_dir(data_dir);
+    if !dir.exists() {
+        return Ok(Vec::new());
+    }
+    let entries = fs::read_dir(&dir)
+        .map_err(|e| format!("No se pudo leer la carpeta de experimentos: {e}"))?;
+    let mut out = Vec::new();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("No se pudo leer un experimento: {e}"))?;
+        let path = entry.path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            continue;
+        };
+        if let Ok(value) = serde_json::from_str::<serde_json::Value>(&content) {
+            if value.is_object() {
+                out.push(value);
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        let av = a.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("");
+        let bv = b.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("");
+        bv.cmp(av)
+    });
+    Ok(out)
+}
+
+fn delete_experiment_in(data_dir: &Path, id: &str) -> Result<(), String> {
+    let path = experiment_path(data_dir, id)?;
+    match fs::remove_file(&path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("No se pudo borrar el experimento: {e}")),
+    }
+}
+
+const MAX_IMPORTED_EXPERIMENT_BYTES: u64 = 4 * 1024 * 1024;
+
+#[derive(Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LabImportSummary {
+    pub added: usize,
+    pub updated: usize,
+    pub skipped: usize,
+    pub invalid: usize,
+    pub total: usize,
+}
+
+fn revealed_at(value: &serde_json::Value) -> Option<&str> {
+    value
+        .get("oos")
+        .and_then(|oos| oos.get("revealedAt"))
+        .and_then(|v| v.as_str())
+        .filter(|text| !text.is_empty())
+}
+
+fn import_dir_with_experiments(source_dir: &Path) -> PathBuf {
+    let has_json = |dir: &Path| {
+        fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .filter_map(|entry| entry.ok())
+                    .any(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
+            })
+            .unwrap_or(false)
+    };
+    if has_json(source_dir) {
+        return source_dir.to_path_buf();
+    }
+    for candidate in [
+        source_dir.join("experiments"),
+        source_dir.join("lab").join("experiments"),
+    ] {
+        if candidate.is_dir() && has_json(&candidate) {
+            return candidate;
+        }
+    }
+    source_dir.to_path_buf()
+}
+
+fn should_replace_experiment(local: &serde_json::Value, incoming: &serde_json::Value) -> bool {
+    let local_revealed = revealed_at(local).is_some();
+    let incoming_revealed = revealed_at(incoming).is_some();
+    if local_revealed && !incoming_revealed {
+        return false;
+    }
+    if incoming_revealed && !local_revealed {
+        return true;
+    }
+    let local_at = local.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("");
+    let incoming_at = incoming.get("updatedAt").and_then(|v| v.as_str()).unwrap_or("");
+    incoming_at > local_at
+}
+
+fn import_experiments_in(data_dir: &Path, source_dir: &Path) -> Result<LabImportSummary, String> {
+    if !source_dir.is_dir() {
+        return Err(format!(
+            "La carpeta no existe o no es un directorio: {}",
+            source_dir.display()
+        ));
+    }
+    let scan_dir = import_dir_with_experiments(source_dir);
+    let entries = fs::read_dir(&scan_dir).map_err(|e| {
+        format!(
+            "No se pudo leer la carpeta {}: {e}",
+            scan_dir.display()
+        )
+    })?;
+    let mut summary = LabImportSummary::default();
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("No se pudo leer un archivo de la carpeta: {e}"))?;
+        let path = entry.path();
+        if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        summary.total += 1;
+        let Ok(metadata) = fs::metadata(&path) else {
+            summary.invalid += 1;
+            continue;
+        };
+        if metadata.len() > MAX_IMPORTED_EXPERIMENT_BYTES {
+            summary.invalid += 1;
+            continue;
+        }
+        let Ok(content) = fs::read_to_string(&path) else {
+            summary.invalid += 1;
+            continue;
+        };
+        let Ok(incoming) = serde_json::from_str::<serde_json::Value>(&content) else {
+            summary.invalid += 1;
+            continue;
+        };
+        let valid = incoming.get("schemaVersion").and_then(|v| v.as_u64()) == Some(1)
+            && incoming.get("inputHash").and_then(|v| v.as_str()).is_some();
+        let Some(id) = incoming.get("id").and_then(|v| v.as_str()) else {
+            summary.invalid += 1;
+            continue;
+        };
+        let Ok(target) = experiment_path(data_dir, id) else {
+            summary.invalid += 1;
+            continue;
+        };
+        if !valid {
+            summary.invalid += 1;
+            continue;
+        }
+        let existing = fs::read_to_string(&target)
+            .ok()
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok());
+        match existing {
+            None => {
+                save_experiment_in(data_dir, &incoming)?;
+                summary.added += 1;
+            }
+            Some(local) if should_replace_experiment(&local, &incoming) => {
+                save_experiment_in(data_dir, &incoming)?;
+                summary.updated += 1;
+            }
+            Some(_) => {
+                summary.skipped += 1;
+            }
+        }
+    }
+    Ok(summary)
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -1086,5 +1316,168 @@ mod tests {
     fn list_returns_empty_without_registry() {
         let dir = TempDir::new("empty");
         assert!(list_in(dir.path()).unwrap().is_empty());
+    }
+
+    #[test]
+    fn experiments_roundtrip_save_list_and_delete() {
+        let dir = TempDir::new("experiments");
+        assert!(list_experiments_in(dir.path()).unwrap().is_empty());
+
+        let first = serde_json::json!({
+            "id": "a".repeat(64),
+            "updatedAt": "2026-12-23T10:00:00.000Z",
+            "is": { "metrics": { "returnPct": 1.5 } }
+        });
+        let second = serde_json::json!({
+            "id": "b".repeat(64),
+            "updatedAt": "2026-12-23T11:00:00.000Z"
+        });
+        save_experiment_in(dir.path(), &first).unwrap();
+        save_experiment_in(dir.path(), &second).unwrap();
+        let listed = list_experiments_in(dir.path()).unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0]["updatedAt"], "2026-12-23T11:00:00.000Z");
+
+        let path = experiment_path(dir.path(), &"a".repeat(64)).unwrap();
+        assert!(path.exists());
+        delete_experiment_in(dir.path(), &"a".repeat(64)).unwrap();
+        assert!(!path.exists());
+        assert_eq!(list_experiments_in(dir.path()).unwrap().len(), 1);
+        // Borrar dos veces no es un error.
+        delete_experiment_in(dir.path(), &"a".repeat(64)).unwrap();
+    }
+
+    #[test]
+    fn experiments_reject_unsafe_ids_and_missing_id() {
+        let dir = TempDir::new("experiments-id");
+        let bad = serde_json::json!({ "id": "../escape" });
+        assert_eq!(
+            save_experiment_in(dir.path(), &bad).unwrap_err(),
+            "Id de experimento no válido."
+        );
+        let missing = serde_json::json!({ "updatedAt": "2026-12-23T10:00:00.000Z" });
+        assert_eq!(
+            save_experiment_in(dir.path(), &missing).unwrap_err(),
+            "El experimento debe incluir 'id'."
+        );
+        assert_eq!(
+            delete_experiment_in(dir.path(), "../escape").unwrap_err(),
+            "Id de experimento no válido."
+        );
+        assert!(validate_experiment_id("sweep-abc_123").is_ok());
+        assert!(validate_experiment_id(&"a".repeat(81)).is_err());
+    }
+
+    fn experiment_fixture(id: &str, updated_at: &str, revealed_at: Option<&str>) -> serde_json::Value {
+        serde_json::json!({
+            "schemaVersion": 1,
+            "id": id,
+            "updatedAt": updated_at,
+            "inputHash": id,
+            "is": { "metrics": { "returnPct": 2.0 } },
+            "oos": { "revealedAt": revealed_at }
+        })
+    }
+
+    #[test]
+    fn import_merges_remote_experiments_without_losing_revealed_oos() {
+        let local = TempDir::new("import-local");
+        let remote = TempDir::new("import-remote");
+        let id_new = "1".repeat(64);
+        let id_newer = "2".repeat(64);
+        let id_local_oos = "3".repeat(64);
+        let id_remote_oos = "4".repeat(64);
+
+        fs::create_dir_all(experiments_dir(local.path())).unwrap();
+        save_experiment_in(
+            local.path(),
+            &experiment_fixture(&id_newer, "2026-12-23T10:00:00.000Z", None),
+        )
+        .unwrap();
+        save_experiment_in(
+            local.path(),
+            &experiment_fixture(
+                &id_local_oos,
+                "2026-12-23T10:00:00.000Z",
+                Some("2026-12-23T10:00:00.000Z"),
+            ),
+        )
+        .unwrap();
+        save_experiment_in(
+            local.path(),
+            &experiment_fixture(&id_remote_oos, "2026-12-23T10:00:00.000Z", None),
+        )
+        .unwrap();
+
+        fs::write(
+            remote.path().join("new.json"),
+            experiment_fixture(&id_new, "2026-12-23T11:00:00.000Z", None).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            remote.path().join("newer.json"),
+            experiment_fixture(&id_newer, "2026-12-23T11:00:00.000Z", None).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            remote.path().join("local-oos.json"),
+            experiment_fixture(&id_local_oos, "2026-12-23T12:00:00.000Z", None).to_string(),
+        )
+        .unwrap();
+        fs::write(
+            remote.path().join("remote-oos.json"),
+            experiment_fixture(
+                &id_remote_oos,
+                "2026-12-23T09:00:00.000Z",
+                Some("2026-12-23T09:00:00.000Z"),
+            )
+            .to_string(),
+        )
+        .unwrap();
+        fs::write(remote.path().join("broken.json"), "{ no es json").unwrap();
+        fs::write(
+            remote.path().join("missing-id.json"),
+            serde_json::json!({ "schemaVersion": 1, "inputHash": "x" }).to_string(),
+        )
+        .unwrap();
+
+        let summary = import_experiments_in(local.path(), remote.path()).unwrap();
+        assert_eq!(summary.added, 1);
+        assert_eq!(summary.updated, 2);
+        assert_eq!(summary.skipped, 1);
+        assert_eq!(summary.invalid, 2);
+        assert_eq!(summary.total, 6);
+
+        let listed = list_experiments_in(local.path()).unwrap();
+        assert_eq!(listed.len(), 4);
+        let local_oos = listed
+            .iter()
+            .find(|value| value["id"] == id_local_oos)
+            .unwrap();
+        assert_eq!(local_oos["oos"]["revealedAt"], "2026-12-23T10:00:00.000Z");
+        let remote_oos = listed
+            .iter()
+            .find(|value| value["id"] == id_remote_oos)
+            .unwrap();
+        assert_eq!(remote_oos["oos"]["revealedAt"], "2026-12-23T09:00:00.000Z");
+    }
+
+    #[test]
+    fn import_finds_nested_experiments_folder_and_rejects_missing() {
+        let local = TempDir::new("import-nested-local");
+        let remote = TempDir::new("import-nested-remote");
+        let nested = remote.path().join("lab").join("experiments");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(
+            nested.join("x.json"),
+            experiment_fixture(&"9".repeat(64), "2026-12-23T11:00:00.000Z", None).to_string(),
+        )
+        .unwrap();
+        let summary = import_experiments_in(local.path(), remote.path()).unwrap();
+        assert_eq!(summary.added, 1);
+        assert_eq!(summary.total, 1);
+
+        let missing = remote.path().join("no-existe");
+        assert!(import_experiments_in(local.path(), &missing).is_err());
     }
 }

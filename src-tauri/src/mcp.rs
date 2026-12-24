@@ -24,6 +24,7 @@ Servidor MCP de WATATRADING, una terminal de trading de escritorio (datos de Yah
 
 - Para controlar la app en vivo, WATATRADING debe estar abierto en el escritorio. Las herramientas wata_* actúan sobre la ventana abierta: navegar por activos y temporalidades, abrir paneles, editar la lista de seguimiento, instalar/editar scripts, operar en la cartera simulada y ejecutar el testador.
 - Antes de escribir o modificar un script wrun-ts, lee el recurso wata://docs/scripting. Usa wata_script_run para compilar y simular sin tocar la cartera ni el gráfico, y wata_script_save o wata_script_install para dejarlo instalado.
+- Para probar estrategias con el registro del Laboratorio (IS/OOS 70/30, costes obligatorios y ranking persistente) usa wata_lab_templates, wata_lab_run, wata_lab_results y wata_lab_reveal_oos. Requieren la app abierta. El OOS de cada experimento solo se puede revelar una vez.
 - wata_market_search, wata_market_quotes, wata_market_chart y wata_market_fred funcionan aunque la app esté cerrada.
 - Todas las órdenes de wata_place_order son simuladas en la cartera de práctica local; no se envía nada a ningún bróker real.";
 
@@ -388,6 +389,55 @@ fn tools() -> Vec<Value> {
             &[],
         ),
         tool(
+            "wata_lab_templates",
+            "Plantillas y datasets del Laboratorio",
+            "Lista las plantillas de estrategia del Laboratorio (id, versión, parámetros con rango y paso, reglas y stop de seguridad), los datasets disponibles (demo y historial local sincronizado) y las reglas fijas del harness: reparto IS/OOS 70/30, costes 5+1+2 bps, riesgo 1 %, solo largo, llenado en apertura siguiente. Requiere la app abierta. Empieza siempre por aquí para conocer templateId y datasetId.",
+            json!({}),
+            &[],
+        ),
+        tool(
+            "wata_lab_run",
+            "Ejecutar experimento del Laboratorio",
+            "Ejecuta una estrategia en el harness del Laboratorio sobre el tramo en muestra (IS, primeras 70 % velas) y guarda el experimento en el historial con su inputHash. Indica templateId (plantilla existente con un params válido) o source (código wrun-ts nuevo con onBar(); ejecución por defecto: stop de seguridad 4 % y caída máxima 20 %). Devuelve métricas IS, avisos, id del experimento y una muestra de operaciones. El OOS queda congelado: solo wata_lab_reveal_oos lo revela, una sola vez. Requiere la app abierta.",
+            json!({
+                "templateId": { "type": "string", "description": "Id de plantilla (p. ej. cruce-emas-2atr). Alternativa a source." },
+                "source": { "type": "string", "description": "Código wrun-ts nuevo de la estrategia. Alternativa a templateId." },
+                "name": { "type": "string", "description": "Nombre legible para una estrategia con source." },
+                "strategyId": { "type": "string", "description": "Id estable opcional para una estrategia con source." },
+                "strategyVersion": { "type": "string", "description": "Versión opcional para una estrategia con source (por defecto 0.1.0)." },
+                "params": { "type": "object", "description": "Valores de parámetros: { \"rapida\": 20, \"lenta\": 50 }. Si faltan, se usan los valores por defecto." },
+                "datasetId": { "type": "string", "description": "Dataset del Laboratorio (ver wata_lab_templates). Por defecto el dataset demo." },
+                "tradeLimit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Operaciones cerradas a devolver en la respuesta (por defecto 10)." }
+            }),
+            &[],
+        ),
+        tool(
+            "wata_lab_results",
+            "Historial y ranking del Laboratorio",
+            "Devuelve los experimentos guardados en el Laboratorio con sus métricas IS, avisos y estado OOS (el OOS solo incluye métricas si ya fue revelado). Ordena por la métrica indicada (por defecto returnPct) y permite filtrar por datasetId y templateId. Úsala para comparar variantes y decidir la siguiente hipótesis. Requiere la app abierta.",
+            json!({
+                "datasetId": { "type": "string", "description": "Filtra por dataset." },
+                "templateId": { "type": "string", "description": "Filtra por plantilla." },
+                "metric": {
+                    "type": "string",
+                    "enum": ["returnPct", "maxDrawdownPct", "profitFactor", "sharpe", "winRatePct", "expectancyR", "trades"],
+                    "description": "Métrica IS de ordenación (por defecto returnPct)."
+                },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 100, "description": "Máximo de experimentos a devolver (por defecto 20)." },
+                "includeSource": { "type": "boolean", "description": "true para incluir el código wrun-ts guardado de cada estrategia." }
+            }),
+            &[],
+        ),
+        tool(
+            "wata_lab_reveal_oos",
+            "Revelar OOS del Laboratorio (una vez)",
+            "Evalúa el tramo fuera de muestra (OOS, últimas 30 % velas) de un experimento guardado y lo fija en su registro. Solo se puede revelar una vez por experimento: un segundo intento devuelve error. Devuelve las métricas OOS y el experimento actualizado. Requiere la app abierta.",
+            json!({
+                "experimentId": { "type": "string", "description": "Id del experimento (completo o prefijo único de al menos 8 caracteres) devuelto por wata_lab_run o wata_lab_results." }
+            }),
+            &["experimentId"],
+        ),
+        tool(
             "wata_pine_convert",
             "Convertir Pine a wrun-ts",
             "Convierte un script de Pine Script open source (subconjunto: input.*, ta.*, plot, hline, colores y asignaciones) a wrun-ts y avisa de lo que no se pudo traducir. No ejecuta Pine propietario ni cubre todo el lenguaje. Devuelve title, source y warnings; después puedes guardarlo con wata_script_save.",
@@ -523,9 +573,13 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         }
         "wata_open_panel" => {
             let panel = required_string(args, "panel")?.to_ascii_lowercase();
-            if !matches!(panel.as_str(), "dashboard" | "viewer" | "scripts" | "indicators") {
+            if !matches!(
+                panel.as_str(),
+                "dashboard" | "viewer" | "scripts" | "indicators" | "lab"
+            ) {
                 return Err(
-                    "panel debe ser 'dashboard', 'viewer', 'scripts' o 'indicators'.".into(),
+                    "panel debe ser 'dashboard', 'viewer', 'scripts', 'indicators' o 'lab'."
+                        .into(),
                 );
             }
             let mut params = json!({ "panel": panel });
@@ -672,6 +726,90 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
                 .filter(|source| !source.trim().is_empty())
                 .ok_or_else(|| "Falta el argumento 'source' con el código Pine.".to_string())?;
             ui_call("pine.convert", &json!({ "source": source }))
+        }
+        "wata_lab_templates" => ui_call("lab.templates", &json!({})),
+        "wata_lab_run" => {
+            let params = pick(
+                args,
+                &[
+                    "templateId",
+                    "source",
+                    "name",
+                    "strategyId",
+                    "strategyVersion",
+                    "params",
+                    "datasetId",
+                    "tradeLimit",
+                ],
+            );
+            let has_template = params.get("templateId").is_some();
+            let has_source = params.get("source").is_some();
+            if !has_template && !has_source {
+                return Err(
+                    "Indica una plantilla con 'templateId' o el código wrun-ts en 'source'."
+                        .into(),
+                );
+            }
+            if has_template && has_source {
+                return Err("Indica 'templateId' o 'source', no ambos.".into());
+            }
+            if params.get("params").is_some_and(|value| !value.is_object()) {
+                return Err("'params' debe ser un objeto { nombre: valor }.".into());
+            }
+            if let Some(limit) = params.get("tradeLimit") {
+                let valid = limit
+                    .as_f64()
+                    .is_some_and(|value| value.fract() == 0.0 && (1.0..=50.0).contains(&value));
+                if !valid {
+                    return Err("tradeLimit debe ser un entero entre 1 y 50.".into());
+                }
+            }
+            ui_call("lab.run", &params)
+        }
+        "wata_lab_results" => {
+            let params = pick(
+                args,
+                &[
+                    "datasetId",
+                    "templateId",
+                    "metric",
+                    "limit",
+                    "includeSource",
+                ],
+            );
+            if let Some(metric) = params.get("metric").and_then(Value::as_str) {
+                if !matches!(
+                    metric,
+                    "returnPct"
+                        | "maxDrawdownPct"
+                        | "profitFactor"
+                        | "sharpe"
+                        | "winRatePct"
+                        | "expectancyR"
+                        | "trades"
+                ) {
+                    return Err(
+                        "metric no válida. Usa returnPct, maxDrawdownPct, profitFactor, sharpe, winRatePct, expectancyR o trades."
+                            .into(),
+                    );
+                }
+            }
+            if let Some(limit) = params.get("limit") {
+                let valid = limit
+                    .as_f64()
+                    .is_some_and(|value| value.fract() == 0.0 && (1.0..=100.0).contains(&value));
+                if !valid {
+                    return Err("limit debe ser un entero entre 1 y 100.".into());
+                }
+            }
+            ui_call("lab.results", &params)
+        }
+        "wata_lab_reveal_oos" => {
+            let experiment_id = required_string(args, "experimentId")?;
+            ui_call(
+                "lab.reveal_oos",
+                &json!({ "experimentId": experiment_id }),
+            )
         }
         "wata_market_search" => {
             let query = optional_string(args, "query").unwrap_or_default();
@@ -1183,5 +1321,59 @@ mod tests {
         assert_eq!(normalize_range("MAX").unwrap(), "max");
         assert_eq!(normalize_range("3mo").unwrap(), "3mo");
         assert!(normalize_range("99X").is_err());
+    }
+
+    #[test]
+    fn lists_lab_tools() {
+        let message = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/list" });
+        let response = handle_message(&message).unwrap();
+        let list = response["result"]["tools"].as_array().unwrap();
+        for name in [
+            "wata_lab_templates",
+            "wata_lab_run",
+            "wata_lab_results",
+            "wata_lab_reveal_oos",
+        ] {
+            let tool = list
+                .iter()
+                .find(|tool| tool["name"] == name)
+                .unwrap_or_else(|| panic!("falta la herramienta {name}"));
+            assert_eq!(tool["inputSchema"]["type"], "object");
+        }
+    }
+
+    #[test]
+    fn lab_reveal_requires_experiment_id() {
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": 8,
+            "method": "tools/call",
+            "params": { "name": "wata_lab_reveal_oos", "arguments": {} }
+        });
+        let response = handle_message(&message).unwrap();
+        assert_eq!(response["result"]["isError"], true);
+        assert!(response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("experimentId"));
+    }
+
+    #[test]
+    fn lab_run_rejects_both_template_and_source() {
+        let message = json!({
+            "jsonrpc": "2.0",
+            "id": 9,
+            "method": "tools/call",
+            "params": {
+                "name": "wata_lab_run",
+                "arguments": { "templateId": "cruce-emas-2atr", "source": "function onBar() {}" }
+            }
+        });
+        let response = handle_message(&message).unwrap();
+        assert_eq!(response["result"]["isError"], true);
+        assert!(response["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("no ambos"));
     }
 }
