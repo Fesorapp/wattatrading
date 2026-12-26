@@ -9,6 +9,7 @@ import type {
   SyncRow,
 } from "@/lib/accounts";
 import type { AssetCategory, ExchangeId } from "@/lib/catalog";
+import type { OrderBookResponse } from "@/lib/orderBook";
 import type { UpdateInstallOutcome, UpdateStatus } from "@/lib/update";
 import type {
   AppInfo,
@@ -111,6 +112,9 @@ export const api = {
   },
   fetchFred(id: string): Promise<FredPoint[]> {
     return call<FredPoint[]>("fetch_fred", { id });
+  },
+  fetchOrderBook(symbol: string, levels = 14): Promise<OrderBookResponse> {
+    return call<OrderBookResponse>("fetch_order_book", { symbol, levels });
   },
   loadState(): Promise<AppStateData | null> {
     return call<AppStateData | null>("load_state");

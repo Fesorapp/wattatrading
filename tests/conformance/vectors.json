@@ -1,0 +1,20 @@
+{
+  "description": "Vectores de conformidad compartidos (inspirados en OpenTick) para verificar aritmética de punto fijo, spread L2 e imbalance.",
+  "fixed_pnl": [
+    { "side": "long", "entry": 96500.0, "mark": 97000.0, "qty": 0.1, "expected_pnl": 50.0, "fee_bps": 4, "expected_entry_fee": 3.86 },
+    { "side": "short", "entry": 3420.5, "mark": 3320.5, "qty": 2.0, "expected_pnl": 200.0, "fee_bps": 4, "expected_entry_fee": 2.7364 },
+    { "side": "long", "entry": 100.0, "mark": 99.5, "qty": 10.0, "expected_pnl": -5.0, "fee_bps": 4, "expected_entry_fee": 0.4 }
+  ],
+  "order_book": {
+    "bids": [
+      { "price": 105197.7, "size": 2.0 },
+      { "price": 105197.6, "size": 1.0 }
+    ],
+    "asks": [
+      { "price": 105197.8, "size": 1.0 },
+      { "price": 105197.9, "size": 1.0 }
+    ],
+    "expected_spread": 0.1,
+    "expected_imbalance": 0.2
+  }
+}

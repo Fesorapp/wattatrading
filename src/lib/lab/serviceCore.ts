@@ -33,7 +33,11 @@ import {
 import type { LabBars, LabDatasetMeta } from "./history.ts";
 import { datasetValidationError, labSplit } from "./replay.ts";
 import { buildSweepPlan } from "./sweep.ts";
-import { getLabTemplate, type LabTemplate } from "./templates.ts";
+import {
+  getLabTemplate,
+  validateTemplateParamCoherence,
+  type LabTemplate,
+} from "./templates.ts";
 
 export class OosAlreadyRevealedError extends Error {
   record: LabExperimentRecord;
@@ -147,6 +151,8 @@ function resolveStrategy(request: RunExperimentRequest): ResolvedStrategy {
       );
     }
     const params = validateTemplateParams(template, request.params);
+    const coherenceError = validateTemplateParamCoherence(template, params);
+    if (coherenceError) throw new Error(coherenceError);
     const overrides = resolveExecutionOverrides(template, request.execution);
     return {
       strategy: strategyFromTemplate(template, params, overrides),
@@ -184,8 +190,45 @@ function resolveStrategy(request: RunExperimentRequest): ResolvedStrategy {
   return { strategy, templateId: null, template: null };
 }
 
+function assertDatasetKindCompatible(execution: LabExecution, meta: LabDatasetMeta): void {
+  const executionIsForex = execution.forex !== undefined;
+  const datasetIsForex = meta.kind === "forex";
+  if (executionIsForex && !datasetIsForex) {
+    throw new Error(
+      `La ejecución es de tipo forex y necesita un dataset forex; «${meta.id}» es ${meta.kind}.`,
+    );
+  }
+  if (!executionIsForex && datasetIsForex) {
+    throw new Error(
+      `La ejecución es spot y no es compatible con el dataset forex «${meta.id}»; elige un dataset spot.`,
+    );
+  }
+}
+
+function assertDatasetUnchanged(
+  bars: LabBars,
+  expected: LabDatasetMeta,
+  expectedSplit: number,
+): number {
+  const validation = datasetValidationError(bars.t.length);
+  if (validation) throw new Error(validation);
+  if (bars.meta.sha256 !== expected.sha256 || bars.t.length !== expected.bars) {
+    throw new Error(
+      "El dataset cambió desde que se guardó el experimento (hash o número de velas distinto); vuelve a ejecutarlo.",
+    );
+  }
+  const split = labSplit(bars.t.length).split;
+  if (split !== expectedSplit) {
+    throw new Error("El dataset cambió desde que se guardó el experimento; vuelve a ejecutarlo.");
+  }
+  return split;
+}
+
+let sweepGroupSequence = 0;
+
 export function createLabService(runtime: LabServiceRuntime): LabService {
   const { runInput, getRecord, saveRecord, listDatasets, readBars } = runtime;
+  const revealingIds = new Set<string>();
 
   async function resolveDataset(
     meta: LabDatasetMeta | null | undefined,
@@ -257,6 +300,7 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
       const datasetError = templateDatasetError(template, meta);
       if (datasetError) throw new Error(datasetError);
     }
+    assertDatasetKindCompatible(strategy.execution, meta);
     const bars = await readBars(meta);
     const validation = datasetValidationError(bars.t.length);
     if (validation) throw new Error(validation);
@@ -279,21 +323,29 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
     record,
     onProgress,
   ) => {
-    const latest = (await getRecord(record.id)) ?? record;
-    if (latest.oos.revealedAt) throw new OosAlreadyRevealedError(latest);
-    const bars = await readBars(latest.dataset);
-    const validation = datasetValidationError(bars.t.length);
-    if (validation) throw new Error(validation);
-    const split = labSplit(bars.t.length).split;
-    if (split !== latest.split) {
-      throw new Error("El dataset cambió desde que se guardó el experimento; vuelve a ejecutarlo.");
+    if (revealingIds.has(record.id)) {
+      throw new Error("El fuera de muestra de este experimento ya se está revelando.");
     }
-    const strategy = strategySpecFromRecord(latest);
-    const input = buildOosInput(strategy, bars, split);
-    const run = await runInput(input, onProgress);
-    const updated = applyOosReveal(latest, run);
-    await saveRecord(updated);
-    return { run, record: updated };
+    revealingIds.add(record.id);
+    try {
+      const latest = await getRecord(record.id);
+      if (!latest) {
+        throw new Error(
+          `El experimento «${record.id}» ya no existe en el registro; no se puede revelar su fuera de muestra.`,
+        );
+      }
+      if (latest.oos.revealedAt) throw new OosAlreadyRevealedError(latest);
+      const bars = await readBars(latest.dataset);
+      const split = assertDatasetUnchanged(bars, latest.dataset, latest.split);
+      const strategy = strategySpecFromRecord(latest);
+      const input = buildOosInput(strategy, bars, split);
+      const run = await runInput(input, onProgress);
+      const updated = applyOosReveal(latest, run);
+      await saveRecord(updated);
+      return { run, record: updated };
+    } finally {
+      revealingIds.delete(record.id);
+    }
   };
 
   const loadExperimentForReplay: LabService["loadExperimentForReplay"] = async (
@@ -302,25 +354,33 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
   ) => {
     const meta = record.dataset;
     const bars = await readBars(meta);
-    const validation = datasetValidationError(bars.t.length);
-    if (validation) throw new Error(validation);
-    const split = labSplit(bars.t.length).split;
-    if (split !== record.split) {
-      throw new Error("El dataset cambió desde que se guardó el experimento; vuelve a ejecutarlo.");
-    }
+    const split = assertDatasetUnchanged(bars, meta, record.split);
     const strategy = strategySpecFromRecord(record);
+    const hasOos = Boolean(record.oos.revealedAt);
+    const isProgress = onProgress
+      ? (pct: number) => {
+          const clean = Math.max(0, Math.min(100, pct));
+          onProgress(hasOos ? Math.round(clean * 0.5) : clean);
+        }
+      : undefined;
     const input = buildIsInput(strategy, bars, split);
-    const run = await runInput(input, onProgress);
+    const run = await runInput(input, isProgress);
     if (run.inputHash !== record.inputHash) {
       throw new Error(
         "El dataset o el motor cambiaron desde que se guardó este experimento. Vuelve a ejecutarlo para actualizar el registro.",
       );
     }
     let oosRun: LabRun | null = null;
-    if (record.oos.revealedAt) {
+    if (hasOos) {
+      const oosProgress = onProgress
+        ? (pct: number) => {
+            const clean = Math.max(0, Math.min(100, pct));
+            onProgress(50 + Math.round(clean * 0.5));
+          }
+        : undefined;
       const oosInput = buildOosInput(strategy, bars, split);
-      const recomputed = await runInput(oosInput);
-      if (record.oos.inputHash && recomputed.inputHash !== record.oos.inputHash) {
+      const recomputed = await runInput(oosInput, oosProgress);
+      if (!record.oos.inputHash || recomputed.inputHash !== record.oos.inputHash) {
         throw new Error(
           "El fuera de muestra guardado no coincide con el dataset o el motor actuales; el registro no es reproducible.",
         );
@@ -353,14 +413,22 @@ export function createLabService(runtime: LabServiceRuntime): LabService {
         plan.errors._general ?? Object.values(plan.errors)[0] ?? "Barrido no válido.",
       );
     }
+    if (plan.combinations.length === 0) {
+      throw new Error("Activa al menos un parámetro para ejecutar el barrido.");
+    }
     const meta = await resolveDataset(args.meta, args.datasetId);
     const datasetError = templateDatasetError(template, meta);
     if (datasetError) throw new Error(datasetError);
+    assertDatasetKindCompatible(
+      strategyFromTemplate(template, plan.combinations[0].params, overrides).execution,
+      meta,
+    );
     const bars = await readBars(meta);
     const validation = datasetValidationError(bars.t.length);
     if (validation) throw new Error(validation);
     const { split } = labSplit(bars.t.length);
-    const groupId = `sweep-${template.id}-${Date.now().toString(36)}`;
+    sweepGroupSequence += 1;
+    const groupId = `sweep-${template.id}-${Date.now().toString(36)}-${sweepGroupSequence.toString(36)}`;
     const records: LabExperimentRecord[] = [];
     const failures: Array<{ label: string; error: string }> = [];
     const total = plan.combinations.length;

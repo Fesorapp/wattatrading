@@ -209,6 +209,7 @@ export function sanitizeDrawings(value: unknown): Drawing[] {
       ...(width != null ? { width } : {}),
       ...(item.locked === true ? { locked: true } : {}),
       ...(item.hidden === true ? { hidden: true } : {}),
+      ...(typeof item.alertId === "string" && item.alertId ? { alertId: item.alertId } : {}),
     });
   });
   return out;

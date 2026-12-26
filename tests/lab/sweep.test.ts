@@ -79,3 +79,34 @@ test("defaultSweepValuesText sugiere valores válidos dentro del parámetro", ()
     assert.ok(value >= rapida.min && value <= rapida.max);
   }
 });
+
+test("parseSweepValues soporta comas decimales en español en pasos fraccionales sin romper listas enteras", () => {
+  const donchian = getLabTemplate("donchian-ruptura")!;
+  const factor = donchian.params.find((param) => param.name === "factor")!;
+
+  const semi = parseSweepValues(factor, "1,5; 2,0");
+  assert.equal(semi.error, null);
+  assert.deepEqual(semi.values, [1.5, 2]);
+
+  const spaced = parseSweepValues(factor, "1,5 2,0");
+  assert.equal(spaced.error, null);
+  assert.deepEqual(spaced.values, [1.5, 2]);
+
+  const commaSpaced = parseSweepValues(factor, "1,5, 2,0");
+  assert.equal(commaSpaced.error, null);
+  assert.deepEqual(commaSpaced.values, [1.5, 2]);
+
+  const dotTight = parseSweepValues(factor, "1.5,2.0,2.5");
+  assert.equal(dotTight.error, null);
+  assert.deepEqual(dotTight.values, [1.5, 2, 2.5]);
+
+  const intTight = parseSweepValues(rapida, "10,20,30");
+  assert.equal(intTight.error, null);
+  assert.deepEqual(intTight.values, [10, 20, 30]);
+});
+
+test("buildSweepPlan exige rapida < lenta en cruce-emas-2atr", () => {
+  const invalid = buildSweepPlan(template, { rapida: 20, lenta: 50 }, { rapida: "30, 50", lenta: "40, 60" });
+  assert.equal(invalid.combinations.length, 0);
+  assert.match(invalid.errors._general ?? "", /EMA rápida debe ser menor/);
+});

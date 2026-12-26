@@ -521,6 +521,7 @@ export async function executeLab(
   let currentBar: ChartBar | null = null;
   let currentIndex = -1;
   let peakEquity = ex.initialCapital;
+  let peakEquityBeforeLast = ex.initialCapital;
   let evaluatedBars = 0;
   let exposureBars = 0;
   let seenFills = 0;
@@ -775,6 +776,7 @@ export async function executeLab(
     if (i >= tradeFromBar) {
       const eq = broker.currentEquity();
       equity.push(eq);
+      peakEquityBeforeLast = peakEquity;
       if (eq > peakEquity) peakEquity = eq;
       const dd = peakEquity > 0 ? Math.max(0, ((peakEquity - eq) / peakEquity) * 100) : 0;
       drawdownPct.push(dd);
@@ -803,6 +805,13 @@ export async function executeLab(
   if (hadPosition) {
     broker.closePositionAtMarket("fin");
     processBrokerChanges(n - 1);
+    if (equity.length > 0) {
+      const eq = broker.currentEquity();
+      equity[equity.length - 1] = eq;
+      peakEquity = Math.max(peakEquityBeforeLast, eq);
+      const dd = peakEquity > 0 ? Math.max(0, ((peakEquity - eq) / peakEquity) * 100) : 0;
+      drawdownPct[drawdownPct.length - 1] = dd;
+    }
   }
   events.push({
     kind: "end",
@@ -891,7 +900,7 @@ export async function runLabFromWasm(
   const prepared = parseWrunSource(input.strategy.source);
   let module: WebAssembly.Module;
   try {
-    module = new WebAssembly.Module(wasmBytes);
+    module = await WebAssembly.compile(wasmBytes);
   } catch (error) {
     throw new Error(`El WebAssembly generado no es válido: ${trapMessage(error)}`);
   }

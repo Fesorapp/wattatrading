@@ -311,3 +311,105 @@ test("builder: el redondeo y la descripción del tamaño para la ficha", () => {
   assert.equal(riskTemplate.execution.riskPct, 1);
   assert.match(riskTemplate.rules.exit, /solo stop de seguridad/);
 });
+
+test("builder: conserva initialCapital, sanitiza saltos de línea, valida maKind/rsiExitLevel y acota resumen", SLOW, async () => {
+  const config = defaultLocalStrategyConfig();
+  config.execution.initialCapital = 500;
+  config.name = "Línea 1\nstrategy.short('evil').send();";
+  config.entry.trend = "ema";
+  config.entry.trendPeriod = 10;
+
+  const template = templateFromLocalConfig({ id: "local-cap", name: config.name, config });
+  assert.equal(template.execution.initialCapital, 500);
+
+  // El nombre con salto de línea no rompe el comentario de cabecera y compila en wrun-ts.
+  const source = buildLocalStrategySource(config);
+  const headerLine = source.split("\n")[1];
+  assert.match(headerLine, /^\/\/ Línea 1 strategy\.short\('evil'\)\.send\(\);$/);
+  assert.match(source, /output\("tendencia", line, overlay, \{ color: "#F59E0B", width: 1\.5/);
+  // tendencia.update(cierre) debe ejecutarse antes del return de calentamiento del RSI.
+  assert.ok(
+    source.indexOf("tendencia.update(cierre)") < source.indexOf("if (isNaN(valor)) return;"),
+    "RSI actualiza filtro de tendencia antes del return de calentamiento",
+  );
+  const compiledRsi = await compileWrun(source);
+  assert.ok(compiledRsi.wasmBytes.length > 0);
+
+  // MA cross con filtro de tendencia y exitOnSignal con rsiExitLevel fuera de rango:
+  // rsiExitLevel no se valida en ma_cross, y maKind se valida siempre.
+  const maConfig: LocalStrategyConfig = {
+    ...defaultLocalStrategyConfig(),
+    entry: {
+      ...defaultLocalStrategyConfig().entry,
+      kind: "ma_cross",
+      maKind: "ema",
+      maFast: 5,
+      maSlow: 15,
+      trend: "sma",
+      trendPeriod: 20,
+    },
+    side: "both",
+    exit: {
+      ...defaultLocalStrategyConfig().exit,
+      targetEnabled: false,
+      exitOnSignal: true,
+      rsiExitLevel: 10,
+    },
+  };
+  assert.deepEqual(validateLocalStrategyConfig(maConfig), []);
+  const maSource = buildLocalStrategySource(maConfig);
+  assert.match(maSource, /output\("tendencia", line, overlay, \{ color: "#F59E0B", width: 1\.5/);
+  assert.ok(
+    maSource.indexOf("tendencia.update(cierre)") <
+      maSource.indexOf("if (isNaN(valorRapida) || isNaN(valorLenta)) return;"),
+    "MA cross actualiza filtro de tendencia antes del return de calentamiento",
+  );
+  const compiledMa = await compileWrun(maSource);
+  assert.ok(compiledMa.wasmBytes.length > 0);
+
+  const badMaKind: LocalStrategyConfig = {
+    ...maConfig,
+    entry: { ...maConfig.entry, maKind: "wma" as unknown as "ema" },
+    exit: { ...maConfig.exit, exitOnSignal: false },
+  };
+  assert.match(validateLocalStrategyConfig(badMaKind).join(" "), /Tipo de media no válido/);
+
+  // Guardas de división por cero y topes en localTargetPricePct y localStrategyMoneySummary.
+  const zeroLev: LocalStrategyConfig = {
+    ...defaultLocalStrategyConfig(),
+    sizing: { mode: "margin", capitalPct: 5, leverage: 0 },
+  };
+  assert.equal(localTargetPricePct(zeroLev), null);
+  const zeroLevMoney = localStrategyMoneySummary(zeroLev);
+  assert.equal(zeroLevMoney.notional, 0);
+  assert.equal(zeroLevMoney.riskAmount, 0);
+
+  // En modo margen, si el stop supera 100/leverage, la pérdida máxima se acota a la garantía (margin).
+  const wideStopMargin: LocalStrategyConfig = {
+    ...defaultLocalStrategyConfig(),
+    sizing: { mode: "margin", capitalPct: 5, leverage: 10 },
+    exit: { ...defaultLocalStrategyConfig().exit, stopPct: 20 },
+  };
+  assert.deepEqual(validateLocalStrategyConfig(wideStopMargin), []);
+  const wideMoney = localStrategyMoneySummary(wideStopMargin);
+  assert.equal(wideMoney.margin, 5);
+  assert.equal(wideMoney.riskAmount, 5, "riesgo acotado a la garantía aportada");
+
+  // En modo riesgo, el nocional se acota al capital y stopPct = 0 no produce Infinity/NaN.
+  const tightRisk: LocalStrategyConfig = {
+    ...defaultLocalStrategyConfig(),
+    sizing: { mode: "risk", riskPct: 2 },
+    exit: { ...defaultLocalStrategyConfig().exit, targetEnabled: false, stopPct: 0.5 },
+  };
+  const tightMoney = localStrategyMoneySummary(tightRisk);
+  assert.equal(tightMoney.notional, 100, "nocional acotado al capital en modo riesgo");
+  assert.ok(Math.abs(tightMoney.riskAmount - 0.5) < 1e-9);
+
+  const zeroStopRisk: LocalStrategyConfig = {
+    ...tightRisk,
+    exit: { ...tightRisk.exit, stopPct: 0 },
+  };
+  const zeroStopMoney = localStrategyMoneySummary(zeroStopRisk);
+  assert.equal(zeroStopMoney.notional, null);
+  assert.equal(zeroStopMoney.riskAmount, 0);
+});

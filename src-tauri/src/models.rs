@@ -564,3 +564,23 @@ pub struct WebhookResult {
 pub struct ExportResult {
     pub path: String,
 }
+
+// ---- Libro de órdenes (DOM L2, solo lectura) ----------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderBookLevel {
+    pub price: f64,
+    pub size: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderBookResponse {
+    pub symbol: String,
+    pub exchange: String,
+    pub bids: Vec<OrderBookLevel>,
+    pub asks: Vec<OrderBookLevel>,
+    /// Instante en ms.
+    pub timestamp_ms: i64,
+}

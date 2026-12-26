@@ -111,9 +111,12 @@ export function defaultLocalStrategyConfig(): LocalStrategyConfig {
 /** Porcentaje de precio que debe moverse la posición para llegar al objetivo. */
 export function localTargetPricePct(config: LocalStrategyConfig): number | null {
   if (!config.exit.targetEnabled) return null;
+  if (!Number.isFinite(config.exit.targetValue) || config.exit.targetValue <= 0) return null;
   if (config.exit.targetMode === "price") return config.exit.targetValue;
   if (config.sizing.mode !== "margin") return null;
-  return config.exit.targetValue / config.sizing.leverage;
+  if (!Number.isFinite(config.sizing.leverage) || config.sizing.leverage <= 0) return null;
+  const pricePct = config.exit.targetValue / config.sizing.leverage;
+  return Number.isFinite(pricePct) ? pricePct : null;
 }
 
 /** Comprueba la configuración y devuelve los errores en español (vacío = válida). */
@@ -149,7 +152,7 @@ export function validateLocalStrategyConfig(config: LocalStrategyConfig): string
     if (isInt(e.maFast) && isInt(e.maSlow) && e.maFast >= e.maSlow) {
       errors.push("La media rápida debe ser menor que la lenta.");
     }
-    if (config.exit.exitOnSignal && config.side === "long" && e.maKind !== "ema" && e.maKind !== "sma") {
+    if (e.maKind !== "ema" && e.maKind !== "sma") {
       errors.push("Tipo de media no válido.");
     }
   }
@@ -177,7 +180,7 @@ export function validateLocalStrategyConfig(config: LocalStrategyConfig): string
       }
     }
   }
-  if (x.exitOnSignal) {
+  if (e.kind === "rsi" && x.exitOnSignal) {
     if (!inRange(x.rsiExitLevel, 50, 95)) {
       errors.push("Nivel de salida del RSI: entre 50 y 95.");
     }
@@ -228,19 +231,44 @@ export function validateLocalStrategyConfig(config: LocalStrategyConfig): string
 
 /** Cifras que la UI muestra en vivo: margen, posición, riesgo y objetivo en dólares. */
 export function localStrategyMoneySummary(config: LocalStrategyConfig): LocalStrategyMoneySummary {
-  const capital = config.execution.initialCapital;
+  const capital =
+    Number.isFinite(config.execution.initialCapital) && config.execution.initialCapital > 0
+      ? config.execution.initialCapital
+      : 0;
+  const stopPct =
+    Number.isFinite(config.exit.stopPct) && config.exit.stopPct > 0 ? config.exit.stopPct : 0;
   const pricePct = localTargetPricePct(config);
   const sizing = config.sizing;
-  const margin = sizing.mode === "margin" ? (capital * sizing.capitalPct) / 100 : null;
-  const leverage = sizing.mode === "margin" ? sizing.leverage : null;
-  const notional =
-    sizing.mode === "margin"
-      ? margin! * sizing.leverage
-      : (capital * sizing.riskPct) / config.exit.stopPct;
-  const riskAmount = (notional * config.exit.stopPct) / 100;
-  const riskPct = capital > 0 ? (riskAmount / capital) * 100 : 0;
+  let margin: number | null = null;
+  let leverage: number | null = null;
+  let notional: number | null = null;
+  let riskAmount = 0;
+
+  if (sizing.mode === "margin") {
+    const capitalPct =
+      Number.isFinite(sizing.capitalPct) && sizing.capitalPct > 0 ? sizing.capitalPct : 0;
+    const lev = Number.isFinite(sizing.leverage) && sizing.leverage > 0 ? sizing.leverage : 0;
+    margin = (capital * capitalPct) / 100;
+    leverage = lev;
+    notional = margin * lev;
+    const rawRisk = (notional * stopPct) / 100;
+    // La liquidación limita la pérdida máxima a la garantía aportada.
+    riskAmount = Math.min(margin, rawRisk);
+  } else {
+    const riskPct = Number.isFinite(sizing.riskPct) && sizing.riskPct > 0 ? sizing.riskPct : 0;
+    if (stopPct > 0) {
+      const rawNotional = (capital * riskPct) / stopPct;
+      // En modo riesgo (spot sin apalancamiento), la posición no supera el capital.
+      notional = Number.isFinite(rawNotional) ? Math.min(capital, rawNotional) : null;
+    } else {
+      notional = null;
+    }
+    riskAmount = notional !== null ? (notional * stopPct) / 100 : 0;
+  }
+
+  const riskPct = capital > 0 && Number.isFinite(riskAmount) ? (riskAmount / capital) * 100 : 0;
   const targetAmount =
-    pricePct !== null
+    pricePct !== null && notional !== null && Number.isFinite(notional)
       ? (notional * pricePct) / 100
       : null;
   const targetMarginPct =
@@ -255,8 +283,7 @@ export function localStrategyMoneySummary(config: LocalStrategyConfig): LocalStr
     targetPricePct: pricePct,
     targetAmount,
     targetMarginPct,
-    rewardRisk:
-      targetAmount !== null && riskAmount > 0 ? targetAmount / riskAmount : null,
+    rewardRisk: targetAmount !== null && riskAmount > 0 ? targetAmount / riskAmount : null,
   };
 }
 
@@ -338,7 +365,7 @@ export function buildLocalStrategySource(config: LocalStrategyConfig): string {
   const targetPct = localTargetPricePct(config);
   const header = [
     "//@lang=wrun-ts",
-    `// ${config.name.trim()}`,
+    `// ${config.name.trim().replace(/\s+/g, " ")}`,
     ...(config.description.trim() ? [`// ${config.description.trim().replace(/\s+/g, " ")}`] : []),
     "// Generada por el creador de estrategias local del Laboratorio.",
   ].join("\n");
@@ -350,6 +377,10 @@ export function buildLocalStrategySource(config: LocalStrategyConfig): string {
     const needExitShort = both && x.exitOnSignal;
     const lines: string[] = [header];
     lines.push(`output("rsi", line, lower, { color: "#F472B6", width: 1, description: "RSI(${integerLiteral(e.rsiPeriod)})" });`);
+    if (e.trend !== "none") {
+      const trendLabel = e.trend === "ema" ? "EMA" : "SMA";
+      lines.push(`output("tendencia", line, overlay, { color: "#F59E0B", width: 1.5, description: "${trendLabel}(${integerLiteral(e.trendPeriod)})" });`);
+    }
     lines.push(`let rsi = new Rsi(${integerLiteral(e.rsiPeriod)});`);
     if (e.trend !== "none") {
       const trendClass = e.trend === "ema" ? "Ema" : "Sma";
@@ -377,10 +408,13 @@ export function buildLocalStrategySource(config: LocalStrategyConfig): string {
     lines.push("function onBar(): void {");
     lines.push("  const cierre = bar.close();");
     lines.push("  const valor = rsi.update(cierre);");
+    if (e.trend !== "none") {
+      lines.push("  const tendenciaActual = tendencia.update(cierre);");
+      lines.push("  if (!isNaN(tendenciaActual)) out_tendencia(tendenciaActual);");
+    }
     lines.push("  if (isNaN(valor)) return;");
     lines.push("  out_rsi(valor);");
     if (e.trend !== "none") {
-      lines.push("  const tendenciaActual = tendencia.update(cierre);");
       lines.push("  if (isNaN(tendenciaActual)) return;");
     }
     if (needCruceLong) {
@@ -454,6 +488,10 @@ export function buildLocalStrategySource(config: LocalStrategyConfig): string {
   const lines: string[] = [header];
   lines.push(`output("rapida", line, overlay, { color: "#22D3EE", width: 2, description: "${maLabel}(${integerLiteral(e.maFast)})" });`);
   lines.push(`output("lenta", line, overlay, { color: "#F472B6", width: 2, description: "${maLabel}(${integerLiteral(e.maSlow)})" });`);
+  if (e.trend !== "none") {
+    const trendLabel = e.trend === "ema" ? "EMA" : "SMA";
+    lines.push(`output("tendencia", line, overlay, { color: "#F59E0B", width: 1.5, description: "${trendLabel}(${integerLiteral(e.trendPeriod)})" });`);
+  }
   lines.push(`let rapida = new ${maClass}(${integerLiteral(e.maFast)});`);
   lines.push(`let lenta = new ${maClass}(${integerLiteral(e.maSlow)});`);
   lines.push("let cruce = new Cross();");
@@ -478,11 +516,14 @@ export function buildLocalStrategySource(config: LocalStrategyConfig): string {
   lines.push("  const cierre = bar.close();");
   lines.push("  const valorRapida = rapida.update(cierre);");
   lines.push("  const valorLenta = lenta.update(cierre);");
+  if (e.trend !== "none") {
+    lines.push("  const tendenciaActual = tendencia.update(cierre);");
+    lines.push("  if (!isNaN(tendenciaActual)) out_tendencia(tendenciaActual);");
+  }
   lines.push("  if (isNaN(valorRapida) || isNaN(valorLenta)) return;");
   lines.push("  out_rapida(valorRapida);");
   lines.push("  out_lenta(valorLenta);");
   if (e.trend !== "none") {
-    lines.push("  const tendenciaActual = tendencia.update(cierre);");
     lines.push("  if (isNaN(tendenciaActual)) return;");
   }
   lines.push("  const cruceValor = cruce.update(valorRapida, valorLenta);");
@@ -561,6 +602,7 @@ export function templateFromLocalConfig(args: {
   const { config } = args;
   const execution = executionFromLocalConfig(config);
   const templateExecution: LabTemplateExecution = {
+    initialCapital: execution.initialCapital,
     riskPct: config.sizing.mode === "risk" ? config.sizing.riskPct : 0,
     ...(config.sizing.mode === "margin"
       ? {

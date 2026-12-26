@@ -67,6 +67,11 @@ function onBar(): void {
   const t = bar.time();
   const diaEntero = Math.floor(t / 86400.0);
   const segundosDia = t - diaEntero * 86400.0;
+  // Cierre de la vela 01:55 UTC (o la primera disponible si falta esa vela o cambia de día):
+  // la salida se llena en la apertura de la vela siguiente (02:00 UTC en flujo continuo).
+  if (strategy.positionSize() != 0.0 && (segundosDia >= 6900.0 || diaEntero > ultimaFechaOperada)) {
+    strategy.closeAll();
+  }
   // Cierre de la vela 00:50 UTC: la orden entra en la apertura de 00:55 UTC.
   if (segundosDia == 3000.0) {
     out_senal(bar.close());
@@ -84,9 +89,5 @@ function onBar(): void {
       ultimaFechaOperada = diaEntero;
     }
     return;
-  }
-  // Cierre de la vela 01:55 UTC: la salida se llena en la apertura de 02:00 UTC.
-  if (segundosDia == 6900.0) {
-    if (strategy.positionSize() != 0.0) strategy.closeAll();
   }
 }

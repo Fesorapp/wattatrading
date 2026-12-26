@@ -20,6 +20,8 @@ export interface LabTemplateParam {
 }
 
 export interface LabTemplateExecution {
+  /** Capital inicial por defecto de la plantilla (p. ej. estrategias locales guardadas). */
+  initialCapital?: number;
   riskPct: number;
   /** Tamaño por margen cripto (% del capital × apalancamiento); si existe, sustituye al riesgo. */
   marginSizing?: { capitalPct: number; leverage: number };
@@ -269,6 +271,11 @@ function onBar(): void {
   const t = bar.time();
   const diaEntero = Math.floor(t / 86400.0);
   const segundosDia = t - diaEntero * 86400.0;
+  // Cierre de la vela 01:55 UTC (o la primera disponible si falta esa vela o cambia de día):
+  // la salida se llena en la apertura de la vela siguiente (02:00 UTC en flujo continuo).
+  if (strategy.positionSize() != 0.0 && (segundosDia >= 6900.0 || diaEntero > ultimaFechaOperada)) {
+    strategy.closeAll();
+  }
   // Cierre de la vela 00:50 UTC: la orden entra en la apertura de 00:55 UTC.
   if (segundosDia == 3000.0) {
     out_senal(bar.close());
@@ -287,10 +294,6 @@ function onBar(): void {
     }
     return;
   }
-  // Cierre de la vela 01:55 UTC: la salida se llena en la apertura de 02:00 UTC.
-  if (segundosDia == 6900.0) {
-    if (strategy.positionSize() != 0.0) strategy.closeAll();
-  }
 }
 `;
 }
@@ -298,30 +301,32 @@ function onBar(): void {
 const TOKYO_FIX_GOTOBI_SOURCE = tokyoFixSource(true);
 const TOKYO_FIX_CONTROL_SOURCE = tokyoFixSource(false);
 
-const TOKYO_FIX_EXECUTION: LabTemplateExecution = {
-  // Perfil micro operable con 100 $: con 0,5 % el lote pedido (~0,005) no llega
-  // al mínimo de 0,01 y se saltaría el día; 1,5 % lo alcanza en todo el rango
-  // histórico de USDJPY (máximo 2 %).
-  riskPct: 1.5,
-  safetyStop: { mode: "price", value: 0.15 },
-  maxDrawdownPercent: 20,
-  allowedSide: "short",
-  commissionBps: 0,
-  halfSpreadBps: 0,
-  slippageBps: 0,
-  pipSize: 0.01,
-  halfSpreadPips: 1,
-  slippagePips: 0,
-  leverage: 100,
-  forex: {
-    quoteCurrency: "JPY",
-    contractSize: 100_000,
-    minLot: 0.01,
-    lotStep: 0.01,
-    maxLot: 1.0,
-    maxMarginPercent: 30,
-  },
-};
+function createTokyoFixExecution(): LabTemplateExecution {
+  return {
+    // Perfil micro operable con 100 $: con 0,5 % el lote pedido (~0,005) no llega
+    // al mínimo de 0,01 y se saltaría el día; 1,5 % lo alcanza en todo el rango
+    // histórico de USDJPY (máximo 2 %).
+    riskPct: 1.5,
+    safetyStop: { mode: "price", value: 0.15 },
+    maxDrawdownPercent: 20,
+    allowedSide: "short",
+    commissionBps: 0,
+    halfSpreadBps: 0,
+    slippageBps: 0,
+    pipSize: 0.01,
+    halfSpreadPips: 1,
+    slippagePips: 0,
+    leverage: 100,
+    forex: {
+      quoteCurrency: "JPY",
+      contractSize: 100_000,
+      minLot: 0.01,
+      lotStep: 0.01,
+      maxLot: 1.0,
+      maxMarginPercent: 30,
+    },
+  };
+}
 
 export const LAB_TEMPLATES: LabTemplate[] = [
   {
@@ -415,7 +420,7 @@ export const LAB_TEMPLATES: LabTemplate[] = [
     family: "tokio-fix",
     hypothesisId: "H-004",
     source: TOKYO_FIX_GOTOBI_SOURCE,
-    execution: { ...TOKYO_FIX_EXECUTION },
+    execution: createTokyoFixExecution(),
     requiresDataset: { kind: "forex", symbol: "USDJPY", interval: "5m" },
     params: [],
     rules: {
@@ -433,7 +438,7 @@ export const LAB_TEMPLATES: LabTemplate[] = [
     family: "tokio-fix",
     hypothesisId: "H-005",
     source: TOKYO_FIX_CONTROL_SOURCE,
-    execution: { ...TOKYO_FIX_EXECUTION },
+    execution: createTokyoFixExecution(),
     requiresDataset: { kind: "forex", symbol: "USDJPY", interval: "5m" },
     params: [],
     rules: {
@@ -446,4 +451,27 @@ export const LAB_TEMPLATES: LabTemplate[] = [
 
 export function getLabTemplate(id: string): LabTemplate | undefined {
   return LAB_TEMPLATES.find((template) => template.id === id);
+}
+
+/** Comprueba reglas de coherencia entre parámetros de una plantilla (vacío = válido). */
+export function validateTemplateParamCoherence(
+  template: Pick<LabTemplate, "id" | "params">,
+  params: Record<string, number>,
+): string | null {
+  if (template.id === "cruce-emas-2atr") {
+    const defaultFast = template.params.find((p) => p.name === "rapida")?.value;
+    const defaultSlow = template.params.find((p) => p.name === "lenta")?.value;
+    const rapida = params.rapida ?? defaultFast;
+    const lenta = params.lenta ?? defaultSlow;
+    if (
+      typeof rapida === "number" &&
+      typeof lenta === "number" &&
+      Number.isFinite(rapida) &&
+      Number.isFinite(lenta) &&
+      rapida >= lenta
+    ) {
+      return "La EMA rápida debe ser menor que la EMA lenta.";
+    }
+  }
+  return null;
 }

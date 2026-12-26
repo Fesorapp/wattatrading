@@ -10,10 +10,13 @@
 use crate::models::Candle;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA_VERSION: u32 = 1;
 const GAPS_POLICY: &str = "reject";
@@ -22,9 +25,27 @@ const FOREX_STEP: i64 = 300;
 const FOREX_SYMBOL: &str = "USDJPY";
 const FOREX_GAPS_POLICY: &str = "allow_forex_sessions";
 const CANDL_EXPORT_URL: &str = "https://candlreplay.com/api/export";
+const MAX_CANDL_YEARS: usize = 15;
 const MIN_BARS: usize = 30;
 const PAGE_LIMIT: usize = 1000;
 const USER_AGENT: &str = "Wattatrading/0.3.5";
+
+static REGISTRY_LOCK: Mutex<()> = Mutex::new(());
+
+fn http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .user_agent(USER_AGENT)
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(60))
+                .build()
+                .map_err(|e| format!("No se pudo crear el cliente HTTP: {e}"))
+        })
+        .as_ref()
+        .map_err(|e| e.clone())
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -124,21 +145,27 @@ pub fn lab_history_list() -> Result<Vec<LabDatasetMeta>, String> {
 }
 
 #[tauri::command]
-pub fn lab_history_read(id: String) -> Result<LabBars, String> {
+pub async fn lab_history_read(id: String) -> Result<LabBars, String> {
     let dir = data_dir()?;
-    read_in(&dir, &id)
+    tokio::task::spawn_blocking(move || read_in(&dir, &id))
+        .await
+        .map_err(|e| format!("Error interno al leer el historial: {e}"))?
 }
 
 #[tauri::command]
-pub fn lab_experiments_list() -> Result<Vec<serde_json::Value>, String> {
+pub async fn lab_experiments_list() -> Result<Vec<serde_json::Value>, String> {
     let dir = data_dir()?;
-    list_experiments_in(&dir)
+    tokio::task::spawn_blocking(move || list_experiments_in(&dir))
+        .await
+        .map_err(|e| format!("Error interno al listar los experimentos: {e}"))?
 }
 
 #[tauri::command]
-pub fn lab_experiment_save(record: serde_json::Value) -> Result<(), String> {
+pub async fn lab_experiment_save(record: serde_json::Value) -> Result<(), String> {
     let dir = data_dir()?;
-    save_experiment_in(&dir, &record)
+    tokio::task::spawn_blocking(move || save_experiment_in(&dir, &record))
+        .await
+        .map_err(|e| format!("Error interno al guardar el experimento: {e}"))?
 }
 
 #[tauri::command]
@@ -148,13 +175,15 @@ pub fn lab_experiment_delete(id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn lab_experiments_import_from_dir(dir: String) -> Result<LabImportSummary, String> {
+pub async fn lab_experiments_import_from_dir(dir: String) -> Result<LabImportSummary, String> {
     let data = data_dir()?;
-    let source = dir.trim();
+    let source = dir.trim().to_string();
     if source.is_empty() {
         return Err("Indica la carpeta que contiene los experimentos del VPS.".to_string());
     }
-    import_experiments_in(&data, Path::new(source))
+    tokio::task::spawn_blocking(move || import_experiments_in(&data, Path::new(&source)))
+        .await
+        .map_err(|e| format!("Error interno al importar los experimentos: {e}"))?
 }
 
 // ---- descarga ---------------------------------------------------------------------------
@@ -166,15 +195,25 @@ async fn sync_in(
     interval: &str,
     range: &str,
 ) -> Result<LabDatasetMeta, String> {
-    let exchange = exchange_slug(exchange_raw).ok_or_else(|| {
-        "Laboratorio v1 solo descarga de Binance spot y Bybit spot.".to_string()
-    })?;
+    let (exchange, exchange_enum) = match exchange_slug(exchange_raw) {
+        Some("binance") => ("binance", crate::exchanges::Exchange::Binance),
+        Some("bybit") => ("bybit", crate::exchanges::Exchange::Bybit),
+        _ => {
+            return Err("Laboratorio v1 solo descarga de Binance spot y Bybit spot.".to_string());
+        }
+    };
     let symbol = validate_symbol(symbol_raw)?;
+    if matches!(interval, "1mo" | "3mo") {
+        return Err(
+            "El intervalo mensual no está disponible en el Laboratorio porque las velas mensuales tienen duración variable."
+                .to_string(),
+        );
+    }
     if crate::exchanges::interval_seconds(interval).is_none() {
         return Err(format!("Intervalo del Laboratorio no válido: {interval}"));
     }
-    let (api_interval, source) = match exchange {
-        "binance" => (
+    let (api_interval, source) = match exchange_enum {
+        crate::exchanges::Exchange::Binance => (
             crate::exchanges::binance_interval(interval)
                 .ok_or_else(|| format!("Intervalo no disponible en Binance: {interval}"))?,
             "binance /api/v3/klines",
@@ -189,76 +228,99 @@ async fn sync_in(
     let now = now_secs();
     let (step, desired, pages) = crate::exchanges::plan_pages(range, interval, now);
     let step = step as i64;
+    let max_pages = pages.saturating_mul(5).max(20).min(100);
 
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .timeout(std::time::Duration::from_secs(20))
-        .build()
-        .map_err(|e| format!("No se pudo crear el cliente HTTP: {e}"))?;
+    let client = http_client()?;
 
-    let mut candles: Vec<Candle> = Vec::new();
+    let mut candles: Vec<Candle> = Vec::with_capacity(desired);
+    let mut seen_times: HashSet<i64> = HashSet::with_capacity(desired);
     let mut remaining = desired;
     let mut end_time: Option<i64> = None;
 
-    for _ in 0..pages {
+    for _ in 0..max_pages {
         let limit = remaining.min(PAGE_LIMIT);
         if limit == 0 {
             break;
         }
-        let result = if exchange == "binance" {
-            match crate::exchanges::binance_klines_url(false, &symbol, api_interval, limit, end_time) {
-                Ok(url) => fetch_page(&client, &url, &symbol)
-                    .await
-                    .map(|body| crate::exchanges::parse_binance_klines(&body)),
-                Err(err) => Err(err),
-            }
+        let batch = if exchange_enum == crate::exchanges::Exchange::Binance {
+            let url = crate::exchanges::binance_klines_url(
+                false,
+                &symbol,
+                api_interval,
+                limit,
+                end_time,
+            )?;
+            let body = match fetch_page(client, &url, &symbol).await {
+                Ok(body) => body,
+                Err(primary_err) => {
+                    if let Some(fallback_url) =
+                        crate::exchanges::binance_vision_fallback_url(&url)
+                    {
+                        fetch_page(client, &fallback_url, &symbol)
+                            .await
+                            .map_err(|_| primary_err)?
+                    } else {
+                        return Err(primary_err);
+                    }
+                }
+            };
+            crate::exchanges::parse_binance_klines(&body)
         } else {
             let url =
                 crate::exchanges::bybit_kline_url(false, &symbol, api_interval, limit, end_time);
-            fetch_page(&client, &url, &symbol)
-                .await
-                .map(|body| crate::exchanges::parse_bybit_klines(&body))
-        };
-        let batch = match result {
-            Ok(batch) => batch,
-            // Si falla una página antigua se conserva lo descargado; la primera sí aborta.
-            Err(err) => {
-                if candles.is_empty() {
-                    return Err(err);
-                }
-                break;
-            }
+            let body = fetch_page(client, &url, &symbol).await?;
+            crate::exchanges::parse_bybit_klines(&body)
         };
         if batch.is_empty() {
             break;
         }
         let earliest = batch.first().map(|c| c.time).unwrap_or(0);
-        candles.extend(batch);
-        remaining = remaining.saturating_sub(limit);
+        let mut added = 0usize;
+        for candle in batch {
+            if seen_times.insert(candle.time) {
+                candles.push(candle);
+                added += 1;
+            }
+        }
+        if added == 0 {
+            break;
+        }
+        remaining = remaining.saturating_sub(added);
         if remaining == 0 || earliest <= 0 {
             break;
         }
-        end_time = Some(earliest * 1000 - 1);
+        let next_end = earliest * 1000 - 1;
+        if end_time == Some(next_end) {
+            break;
+        }
+        end_time = Some(next_end);
     }
 
-    let (candles, quality) = prepare_candles(candles, step, desired, now, &symbol, interval)?;
-    let ndjson = candles_to_ndjson(&candles)?;
-    let sha256 = sha256_hex(ndjson.as_bytes());
-    let fetched_at = crate::exchanges::iso8601_utc(now_secs());
-    let meta = build_meta(
-        exchange,
-        &symbol,
-        interval,
-        &candles,
-        &sha256,
-        source,
-        &fetched_at,
-        "spot",
-        GAPS_POLICY,
-        &quality,
-    )?;
-    save_dataset(data_dir, &meta, ndjson.as_bytes())?;
-    Ok(meta)
+    let data_dir = data_dir.to_path_buf();
+    let interval_owned = interval.to_string();
+    tokio::task::spawn_blocking(move || {
+        let (candles, quality) =
+            prepare_candles(candles, step, desired, now, &symbol, &interval_owned)?;
+        let ndjson = candles_to_ndjson(&candles)?;
+        let sha256 = sha256_hex(ndjson.as_bytes());
+        let fetched_at = crate::exchanges::iso8601_utc(now_secs());
+        let meta = build_meta(
+            exchange,
+            &symbol,
+            &interval_owned,
+            &candles,
+            &sha256,
+            source,
+            &fetched_at,
+            "spot",
+            GAPS_POLICY,
+            &quality,
+        )?;
+        save_dataset(&data_dir, &meta, ndjson.as_bytes())?;
+        Ok(meta)
+    })
+    .await
+    .map_err(|e| format!("Error interno al procesar el historial: {e}"))?
 }
 
 // ---- Candl Replay (forex) ---------------------------------------------------------------
@@ -362,34 +424,50 @@ fn is_expected_forex_gap(prev: i64, next: i64) -> bool {
     if next <= prev {
         return false;
     }
+    let elapsed = next - prev;
     let prev_day = prev.div_euclid(86400);
     let next_day = next.div_euclid(86400);
+    let day_delta = next_day - prev_day;
     let prev_tod = prev.rem_euclid(86400);
     let next_tod = next.rem_euclid(86400);
     let prev_wd = weekday_from_days(prev_day);
     let next_wd = weekday_from_days(next_day);
-    // Rollover diario (aprox. 20:55–23:30 UTC).
-    if prev_day == next_day && prev_tod >= 20 * 3600 + 1800 && next_tod <= 23 * 3600 + 1800 {
+
+    // Rollover diario (aprox. 20:30–23:30 UTC el mismo día, o cruzando 00:00 UTC en <= 90 min).
+    if day_delta == 0 && prev_tod >= 20 * 3600 + 1800 && next_tod <= 23 * 3600 + 1800 {
         return true;
     }
-    // Fin de semana: del cierre del viernes a la apertura del domingo.
-    if prev_wd == 5 && prev_tod >= 20 * 3600 + 1800 {
-        if next_wd == 6 || (next_wd == 0 && next_tod >= 20 * 3600 + 1800) {
+    if day_delta <= 1 && day_delta > 0 && elapsed <= 5400 {
+        return true;
+    }
+
+    // Fin de semana: del cierre del viernes a la apertura del domingo o lunes temprano (<= 3 días).
+    if day_delta <= 3 {
+        if prev_wd == 5 && prev_tod >= 20 * 3600 + 1800 {
+            if next_wd == 6 || (next_wd == 0 && next_tod >= 20 * 3600 + 1800) {
+                return true;
+            }
+            if next_wd == 1 && next_tod <= 7 * 3600 {
+                return true;
+            }
+        }
+        if prev_wd == 6 && next_wd == 0 && next_tod >= 20 * 3600 + 1800 {
             return true;
         }
-        if next_wd == 1 && next_tod <= 7 * 3600 {
+    }
+
+    // Festivos de Navidad / Año Nuevo (<= 12 días).
+    if day_delta <= 12 {
+        let (prev_year, pm, pd) = civil_from_days(prev_day);
+        let (next_year, nm, nd) = civil_from_days(next_day);
+        let christmas = prev_year == next_year && pm == 12 && pd >= 24 && nm == 12 && nd <= 27;
+        let new_year =
+            next_year == prev_year + 1 && pm == 12 && pd >= 24 && nm == 1 && nd <= 4;
+        if christmas || new_year {
             return true;
         }
     }
-    if prev_wd == 6 && next_wd == 0 && next_tod >= 20 * 3600 + 1800 {
-        return true;
-    }
-    // Festivos de Navidad / Año Nuevo.
-    let (_, pm, pd) = civil_from_days(prev_day);
-    let (_, nm, nd) = civil_from_days(next_day);
-    if pm == 12 && pd >= 24 && nm == 1 && nd <= 4 {
-        return true;
-    }
+
     false
 }
 
@@ -418,13 +496,17 @@ fn plan_year_chunks(from_secs: i64, to_exclusive: i64) -> Vec<(i64, i64)> {
 fn parse_candl_csv(text: &str) -> (Vec<Candle>, usize) {
     let mut candles = Vec::new();
     let mut bad = 0usize;
-    for (index, raw_line) in text.lines().enumerate() {
-        let line = raw_line.trim();
+    let mut seen_non_empty = false;
+    for raw_line in text.lines() {
+        let line = raw_line.trim().trim_start_matches('\u{feff}');
         if line.is_empty() {
             continue;
         }
-        if index == 0 && line.to_ascii_lowercase().starts_with("time,") {
-            continue;
+        if !seen_non_empty {
+            seen_non_empty = true;
+            if line.to_ascii_lowercase().starts_with("time,") {
+                continue;
+            }
         }
         let fields: Vec<&str> = line.split(',').collect();
         if fields.len() != 5 {
@@ -539,18 +621,24 @@ async fn sync_candlreplay_in(
         return Err("La fecha inicial debe ser anterior o igual a la final.".to_string());
     }
     let chunks = plan_year_chunks(from_secs, to_exclusive);
-    let client = reqwest::Client::builder()
-        .user_agent(USER_AGENT)
-        .timeout(std::time::Duration::from_secs(60))
-        .build()
-        .map_err(|e| format!("No se pudo crear el cliente HTTP: {e}"))?;
+    if to_exclusive - from_secs > (MAX_CANDL_YEARS as i64) * 366 * 86400
+        || chunks.len() > MAX_CANDL_YEARS + 1
+    {
+        return Err(format!(
+            "El rango máximo por descarga en Candl Replay es de {MAX_CANDL_YEARS} años."
+        ));
+    }
+    let client = http_client()?;
     let mut raw: Vec<Candle> = Vec::new();
     let mut bad_rows = 0usize;
     for (from_ms, to_ms) in chunks {
         let url = format!("{CANDL_EXPORT_URL}?sym={symbol}&tf=5M&from={from_ms}&to={to_ms}");
-        let res = client.get(&url).send().await.map_err(|e| {
-            format!("No se pudo descargar USDJPY 5M de Candl Replay: {e}")
-        })?;
+        let res = client
+            .get(&url)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|e| format!("No se pudo descargar USDJPY 5M de Candl Replay: {e}"))?;
         let status = res.status();
         if !status.is_success() {
             return Err(format!(
@@ -564,7 +652,8 @@ async fn sync_candlreplay_in(
             .map_err(|e| format!("No se pudo leer la respuesta de Candl Replay: {e}"))?;
         let first_line = body
             .lines()
-            .find(|line| !line.trim().is_empty())
+            .map(|line| line.trim().trim_start_matches('\u{feff}'))
+            .find(|line| !line.is_empty())
             .unwrap_or("");
         if !first_line.to_ascii_lowercase().starts_with("time,") {
             return Err("Candl Replay devolvió una respuesta que no es CSV de velas.".to_string());
@@ -573,38 +662,64 @@ async fn sync_candlreplay_in(
         raw.append(&mut parsed);
         bad_rows += bad;
     }
-    let now = now_secs();
-    let (candles, quality) = process_forex_candles(
-        raw,
-        bad_rows,
-        FOREX_STEP,
-        from_secs,
-        to_exclusive,
-        now,
-    );
-    if candles.len() < MIN_BARS {
-        return Err(format!(
-            "Historial insuficiente: {} velas cerradas; se necesitan al menos {MIN_BARS}.",
-            candles.len()
-        ));
+    let data_dir = data_dir.to_path_buf();
+    let interval_owned = interval.to_string();
+    tokio::task::spawn_blocking(move || {
+        let now = now_secs();
+        let (candles, quality) = process_forex_candles(
+            raw,
+            bad_rows,
+            FOREX_STEP,
+            from_secs,
+            to_exclusive,
+            now,
+        );
+        if candles.len() < MIN_BARS {
+            return Err(format!(
+                "Historial insuficiente: {} velas cerradas; se necesitan al menos {MIN_BARS}.",
+                candles.len()
+            ));
+        }
+        let ndjson = candles_to_ndjson(&candles)?;
+        let sha256 = sha256_hex(ndjson.as_bytes());
+        let fetched_at = crate::exchanges::iso8601_utc(now_secs());
+        let meta = build_meta(
+            "candlreplay",
+            &symbol,
+            &interval_owned,
+            &candles,
+            &sha256,
+            "candlreplay.com /api/export (CSV 5M UTC)",
+            &fetched_at,
+            "forex",
+            FOREX_GAPS_POLICY,
+            &quality,
+        )?;
+        save_dataset(&data_dir, &meta, ndjson.as_bytes())?;
+        Ok(meta)
+    })
+    .await
+    .map_err(|e| format!("Error interno al procesar el historial: {e}"))?
+}
+
+fn check_bybit_ret_code(body: &serde_json::Value, symbol: &str) -> Result<(), String> {
+    let ret_code = body
+        .get("retCode")
+        .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())));
+    if let Some(code) = ret_code {
+        if code != 0 {
+            let msg = body
+                .get("retMsg")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("error desconocido");
+            return Err(format!(
+                "Bybit rechazó la descarga del historial de {symbol} (retCode {code}: {msg})."
+            ));
+        }
     }
-    let ndjson = candles_to_ndjson(&candles)?;
-    let sha256 = sha256_hex(ndjson.as_bytes());
-    let fetched_at = crate::exchanges::iso8601_utc(now_secs());
-    let meta = build_meta(
-        "candlreplay",
-        &symbol,
-        interval,
-        &candles,
-        &sha256,
-        "candlreplay.com /api/export (CSV 5M UTC)",
-        &fetched_at,
-        "forex",
-        FOREX_GAPS_POLICY,
-        &quality,
-    )?;
-    save_dataset(data_dir, &meta, ndjson.as_bytes())?;
-    Ok(meta)
+    Ok(())
 }
 
 async fn fetch_page(
@@ -614,6 +729,7 @@ async fn fetch_page(
 ) -> Result<serde_json::Value, String> {
     let res = client
         .get(url)
+        .timeout(Duration::from_secs(20))
         .send()
         .await
         .map_err(|e| format!("No se pudo descargar el historial de {symbol}: {e}"))?;
@@ -624,9 +740,12 @@ async fn fetch_page(
             status.as_u16()
         ));
     }
-    res.json::<serde_json::Value>()
+    let body = res
+        .json::<serde_json::Value>()
         .await
-        .map_err(|e| format!("La respuesta del historial de {symbol} no es válida: {e}"))
+        .map_err(|e| format!("La respuesta del historial de {symbol} no es válida: {e}"))?;
+    check_bybit_ret_code(&body, symbol)?;
+    Ok(body)
 }
 
 // ---- post-proceso (funciones puras) ----------------------------------------------------
@@ -763,6 +882,42 @@ fn candles_to_ndjson(candles: &[Candle]) -> Result<String, String> {
     Ok(out)
 }
 
+struct NdjsonColumns {
+    t: Vec<i64>,
+    o: Vec<f64>,
+    h: Vec<f64>,
+    l: Vec<f64>,
+    c: Vec<f64>,
+    v: Vec<f64>,
+}
+
+fn parse_ndjson_columns(bytes: &[u8], capacity: usize) -> Result<NdjsonColumns, String> {
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| "El archivo de historial está dañado: no es UTF-8 válido.".to_string())?;
+    let mut t = Vec::with_capacity(capacity);
+    let mut o = Vec::with_capacity(capacity);
+    let mut h = Vec::with_capacity(capacity);
+    let mut l = Vec::with_capacity(capacity);
+    let mut c = Vec::with_capacity(capacity);
+    let mut v = Vec::with_capacity(capacity);
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let bar: NdjsonBar = serde_json::from_str(line)
+            .map_err(|e| format!("El archivo de historial está dañado: {e}"))?;
+        t.push(bar.t);
+        o.push(bar.o);
+        h.push(bar.h);
+        l.push(bar.l);
+        c.push(bar.c);
+        v.push(bar.v);
+    }
+    Ok(NdjsonColumns { t, o, h, l, c, v })
+}
+
+#[cfg(test)]
 fn parse_ndjson(bytes: &[u8]) -> Result<Vec<NdjsonBar>, String> {
     let text = std::str::from_utf8(bytes)
         .map_err(|_| "El archivo de historial está dañado: no es UTF-8 válido.".to_string())?;
@@ -910,7 +1065,8 @@ fn dataset_paths(
     let interval_ok = if exch == "candlreplay" {
         interval == FOREX_INTERVAL
     } else {
-        crate::exchanges::interval_seconds(interval).is_some()
+        !matches!(interval, "1mo" | "3mo")
+            && crate::exchanges::interval_seconds(interval).is_some()
             && if exch == "binance" {
                 crate::exchanges::binance_interval(interval).is_some()
             } else {
@@ -949,6 +1105,7 @@ fn read_registry(data_dir: &Path) -> Result<LabRegistry, String> {
 }
 
 fn upsert_registry(data_dir: &Path, meta: &LabDatasetMeta) -> Result<(), String> {
+    let _guard = REGISTRY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let mut registry = read_registry(data_dir)?;
     registry.schema_version = SCHEMA_VERSION;
     let same = |d: &LabDatasetMeta| {
@@ -1009,7 +1166,13 @@ fn list_experiments_in(data_dir: &Path) -> Result<Vec<serde_json::Value>, String
     for entry in entries {
         let entry = entry.map_err(|e| format!("No se pudo leer un experimento: {e}"))?;
         let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+        if !path.is_file() || path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(metadata) = fs::metadata(&path) else {
+            continue;
+        };
+        if metadata.len() > MAX_IMPORTED_EXPERIMENT_BYTES {
             continue;
         }
         let Ok(content) = fs::read_to_string(&path) else {
@@ -1062,15 +1225,14 @@ fn import_dir_with_experiments(source_dir: &Path) -> PathBuf {
     let has_json = |dir: &Path| {
         fs::read_dir(dir)
             .map(|entries| {
-                entries
-                    .filter_map(|entry| entry.ok())
-                    .any(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
+                entries.filter_map(|entry| entry.ok()).any(|entry| {
+                    let path = entry.path();
+                    path.is_file()
+                        && path.extension().and_then(|ext| ext.to_str()) == Some("json")
+                })
             })
             .unwrap_or(false)
     };
-    if has_json(source_dir) {
-        return source_dir.to_path_buf();
-    }
     for candidate in [
         source_dir.join("experiments"),
         source_dir.join("lab").join("experiments"),
@@ -1078,6 +1240,9 @@ fn import_dir_with_experiments(source_dir: &Path) -> PathBuf {
         if candidate.is_dir() && has_json(&candidate) {
             return candidate;
         }
+    }
+    if has_json(source_dir) {
+        return source_dir.to_path_buf();
     }
     source_dir.to_path_buf()
 }
@@ -1169,26 +1334,37 @@ fn import_experiments_in(data_dir: &Path, source_dir: &Path) -> Result<LabImport
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("No se pudo crear la carpeta {}: {e}", parent.display()))?;
     }
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     let mut tmp_name = path
         .file_name()
         .ok_or_else(|| format!("Ruta de archivo no válida: {}", path.display()))?
         .to_os_string();
-    tmp_name.push(".tmp");
+    tmp_name.push(format!(".{}.{seq}.tmp", std::process::id()));
     let tmp = path.with_file_name(tmp_name);
-    {
+
+    let write_res = (|| -> Result<(), String> {
         let mut file = fs::File::create(&tmp)
             .map_err(|e| format!("No se pudo abrir el archivo temporal: {e}"))?;
         file.write_all(bytes)
             .map_err(|e| format!("No se pudo escribir el archivo temporal: {e}"))?;
         file.sync_all()
             .map_err(|e| format!("No se pudo sincronizar el archivo temporal: {e}"))?;
+        Ok(())
+    })();
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp);
+        return Err(err);
     }
-    fs::rename(&tmp, path)
-        .map_err(|e| format!("No se pudo reemplazar {}: {e}", path.display()))
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("No se pudo reemplazar {}: {e}", path.display()));
+    }
+    Ok(())
 }
 
 fn save_dataset(data_dir: &Path, meta: &LabDatasetMeta, ndjson: &[u8]) -> Result<(), String> {
@@ -1222,29 +1398,15 @@ fn read_in(data_dir: &Path, id: &str) -> Result<LabBars, String> {
     if !actual.eq_ignore_ascii_case(&meta.sha256) {
         return Err("El archivo de historial está dañado (sha256 no coincide).".to_string());
     }
-    let bars = parse_ndjson(&bytes)?;
-    let mut t = Vec::with_capacity(bars.len());
-    let mut o = Vec::with_capacity(bars.len());
-    let mut h = Vec::with_capacity(bars.len());
-    let mut l = Vec::with_capacity(bars.len());
-    let mut c = Vec::with_capacity(bars.len());
-    let mut v = Vec::with_capacity(bars.len());
-    for bar in bars {
-        t.push(bar.t);
-        o.push(bar.o);
-        h.push(bar.h);
-        l.push(bar.l);
-        c.push(bar.c);
-        v.push(bar.v);
-    }
+    let cols = parse_ndjson_columns(&bytes, meta.bars)?;
     Ok(LabBars {
         meta,
-        t,
-        o,
-        h,
-        l,
-        c,
-        v,
+        t: cols.t,
+        o: cols.o,
+        h: cols.h,
+        l: cols.l,
+        c: cols.c,
+        v: cols.v,
     })
 }
 
@@ -1253,7 +1415,6 @@ fn read_in(data_dir: &Path, id: &str) -> Result<LabBars, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     struct TempDir(PathBuf);
 
@@ -1986,5 +2147,124 @@ bad,1,2,3,4\r\n\
         );
         assert_eq!(meta.file_name().unwrap(), "5m.meta.json");
         assert!(dataset_paths(Path::new("root"), "candlreplay", "USDJPY", "1h").is_err());
+        assert!(dataset_paths(Path::new("root"), "binance", "BTCUSDT", "1mo").is_err());
+    }
+
+    #[test]
+    fn import_dir_prefers_experiments_subdir_over_registry_json() {
+        let local = TempDir::new("import-reg-local");
+        let lab_dir = TempDir::new("import-reg-source");
+        fs::write(
+            lab_dir.path().join("registry.json"),
+            r#"{"schemaVersion":1,"datasets":[]}"#,
+        )
+        .unwrap();
+        let exp_dir = lab_dir.path().join("experiments");
+        fs::create_dir_all(&exp_dir).unwrap();
+        fs::write(
+            exp_dir.join("exp1.json"),
+            experiment_fixture(&"a".repeat(64), "2026-12-23T11:00:00.000Z", None).to_string(),
+        )
+        .unwrap();
+
+        assert_eq!(import_dir_with_experiments(lab_dir.path()), exp_dir);
+
+        let summary = import_experiments_in(local.path(), lab_dir.path()).unwrap();
+        assert_eq!(summary.added, 1);
+        assert_eq!(summary.invalid, 0);
+        assert_eq!(summary.total, 1);
+    }
+
+    #[test]
+    fn forex_gap_enforces_day_bounds_christmas_and_midnight_rollover() {
+        // Rechaza hueco de 3 meses de viernes a domingo.
+        let fri_mar = date_start_secs(2026, 3, 6) + 20 * 3600 + 55 * 60;
+        let sun_jun = date_start_secs(2026, 6, 7) + 22 * 3600;
+        assert!(!is_expected_forex_gap(fri_mar, sun_jun));
+
+        // Rechaza hueco de 1 semana extra de viernes a domingo siguiente.
+        let sun_next_wk = date_start_secs(2026, 3, 15) + 22 * 3600;
+        assert!(!is_expected_forex_gap(fri_mar, sun_next_wk));
+
+        // Acepta fin de semana normal viernes -> lunes temprano (<= 3 días).
+        let mon_mar = date_start_secs(2026, 3, 9) + 6 * 3600;
+        assert!(is_expected_forex_gap(fri_mar, mon_mar));
+
+        // Acepta Navidad (24 -> 26 dic) y rechaza un salto de 1 año en Navidad.
+        let dec24_2025 = date_start_secs(2025, 12, 24) + 21 * 3600;
+        let dec26_2025 = date_start_secs(2025, 12, 26) + 0 * 3600;
+        let dec26_2026 = date_start_secs(2026, 12, 26) + 0 * 3600;
+        assert!(is_expected_forex_gap(dec24_2025, dec26_2025));
+        assert!(!is_expected_forex_gap(dec24_2025, dec26_2026));
+
+        // Rechaza salto de más de un año entre 24 dic y 2 ene.
+        let dec24_2024 = date_start_secs(2024, 12, 24) + 21 * 3600;
+        let jan2_2026 = date_start_secs(2026, 1, 2) + 6 * 3600;
+        assert!(!is_expected_forex_gap(dec24_2024, jan2_2026));
+
+        // Acepta rollover cruzando 00:00 UTC en <= 90 min, rechaza > 90 min.
+        let wed = date_start_secs(2026, 3, 4);
+        let thu = date_start_secs(2026, 3, 5);
+        assert!(is_expected_forex_gap(
+            wed + 23 * 3600 + 45 * 60,
+            thu + 15 * 60
+        ));
+        assert!(is_expected_forex_gap(
+            wed + 22 * 3600 + 30 * 60,
+            thu
+        ));
+        assert!(!is_expected_forex_gap(
+            wed + 22 * 3600 + 30 * 60,
+            thu + 5 * 60
+        ));
+    }
+
+    #[test]
+    fn bybit_ret_code_detects_api_errors() {
+        let ok = serde_json::json!({
+            "retCode": 0,
+            "retMsg": "OK",
+            "result": { "list": [] }
+        });
+        assert!(check_bybit_ret_code(&ok, "BTCUSDT").is_ok());
+
+        let err_body = serde_json::json!({
+            "retCode": 10001,
+            "retMsg": "Not supported symbols",
+            "result": {}
+        });
+        let err = check_bybit_ret_code(&err_body, "FAKEUSDT").unwrap_err();
+        assert!(err.contains("10001"));
+        assert!(err.contains("Not supported symbols"));
+
+        let binance_arr = serde_json::json!([[1700000000000i64, "1.0", "2.0", "0.5", "1.5", "10.0"]]);
+        assert!(check_bybit_ret_code(&binance_arr, "BTCUSDT").is_ok());
+    }
+
+    #[test]
+    fn parse_candl_csv_skips_header_after_leading_blank_lines() {
+        let csv = "\n   \r\ntime,open,high,low,close\n\
+2026-01-02 06:30,156.85,156.90,156.80,156.88\n\
+2026-01-02 06:35,156.88,156.95,156.85,156.90\n";
+        let (candles, bad) = parse_candl_csv(csv);
+        assert_eq!(candles.len(), 2);
+        assert_eq!(bad, 0);
+    }
+
+    #[test]
+    fn list_experiments_skips_oversized_files() {
+        let dir = TempDir::new("experiments-size");
+        let valid = experiment_fixture(&"c".repeat(64), "2026-12-23T11:00:00.000Z", None);
+        save_experiment_in(dir.path(), &valid).unwrap();
+        let huge_path = experiments_dir(dir.path()).join("huge.json");
+        let mut huge = Vec::with_capacity((MAX_IMPORTED_EXPERIMENT_BYTES as usize) + 64);
+        huge.extend_from_slice(br#"{"id":"huge","pad":""#);
+        huge.resize((MAX_IMPORTED_EXPERIMENT_BYTES as usize) + 32, b'x');
+        huge.extend_from_slice(br#""}"#);
+        fs::write(&huge_path, &huge).unwrap();
+
+        let listed = list_experiments_in(dir.path()).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0]["id"], "c".repeat(64));
     }
 }

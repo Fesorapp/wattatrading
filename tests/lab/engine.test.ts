@@ -1,7 +1,8 @@
 /// <reference types="node" />
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { compileWrun } from "../../src/lib/wrun/compiler.ts";
+import { compileWrun, getCompiledWrun } from "../../src/lib/wrun/compiler.ts";
+import { cancelLabRun } from "../../src/lib/lab/engine/client.ts";
 import {
   describeStrategy,
   disposeLabWorker,
@@ -588,6 +589,8 @@ test("posición abierta al final: se cierra al último cierre, flag y evento end
   assert.ok(run.flags.includes("position_open_at_end"));
   assert.ok(run.warnings.some((warning) => warning.includes("seguía abierta al final")));
   assert.equal(run.metrics.finalEquity, run.equity[2]);
+  approx(run.metrics.netPnl, trade.pnl, 1e-6, "netPnl refleja los costes de cierre final");
+  approx(run.metrics.finalEquity, 10_000 + trade.pnl, 1e-6, "finalEquity coincide con capital + pnl");
   assert.equal(run.equity.length, 3);
 });
 
@@ -669,6 +672,14 @@ test("stop por ATR: el ATR de Wilder bloquea el calentamiento y ancla el stop en
   assert.equal(run.trades[0].exitReason, "end");
   approx(run.trades[0].stopPrice, stopPrice, 1e-9, "stopPrice del trade");
   assert.ok(run.flags.includes("position_open_at_end"));
+
+  // Sin lookahead: un pico extremo en la propia vela 14 no cambia el stop anclado (usa ATR de vela 13 = 2).
+  const spikedSpecs = specs.map((s) => ({ ...s }));
+  spikedSpecs[14] = { o: 100, h: 120, l: 98, c: 115 };
+  const spikedRun = await runLab(
+    makeInput(ATR_SOURCE, barsFrom(spikedSpecs), { execution: { safetyStop: { mode: "atr", value: 2 } } }),
+  );
+  approx(spikedRun.trades[0].stopPrice, stopPrice, 1e-9, "stop ATR usa vela previa (sin lookahead)");
 });
 
 /* ---------------------- 10. Compilación real y parámetros ---------------------- */
@@ -1332,7 +1343,7 @@ test("v4: valida el tamaño por margen (margen, apalancamiento y solo cripto)", 
   );
 });
 
-test("runLabInWorker cae a la ejecución directa si no hay Worker (Node)", SLOW, async () => {
+test("runLabInWorker cae a la ejecución directa si no hay Worker (Node) y soporta AbortSignal", SLOW, async () => {
   const bars = barsFrom([
     { o: 100, h: 100.5, l: 99.5, c: 100 },
     { o: 100, h: 101, l: 99, c: 100 },
@@ -1345,5 +1356,58 @@ test("runLabInWorker cae a la ejecución directa si no hay Worker (Node)", SLOW,
   assert.deepEqual(viaWorker, direct);
   const reasons: LabExitReason[] = viaWorker.trades.map((trade) => trade.exitReason);
   assert.deepEqual(reasons, ["signal"]);
+
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(runLabInWorker(input, undefined, controller.signal), { name: "AbortError" });
+  assert.equal(cancelLabRun(999_999), false);
   disposeLabWorker();
+});
+
+test("compileWrun normaliza CRLF en caché y rechaza scripts con error de compilación", SLOW, async () => {
+  const lf = GOLDEN_SOURCE.replace(/\r\n/g, "\n");
+  const crlf = lf.replace(/\n/g, "\r\n");
+  const first = await compileWrun(lf);
+  const second = await compileWrun(crlf);
+  assert.equal(second, first, "CRLF y LF comparten la misma entrada de caché");
+  assert.equal(getCompiledWrun(crlf), first);
+
+  await assert.rejects(
+    compileWrun(`//@lang=wrun-ts\noutput("x", line);\nfunction onBar(): void { const x: i32 = "no"; }\n`),
+    /Línea|Error de compilación|No se pudo compilar/,
+  );
+});
+
+test("v4: liquidación con capitalPct 100 % y hueco fuerte no deja equity negativa", SLOW, async () => {
+  const source = `//@lang=wrun-ts
+output("x", line);
+function onStart(): void {}
+function onBar(): void {
+  if (bar.index() == 0) strategy.long("T").send();
+}
+`;
+  const bars = barsFrom([
+    { o: 100, h: 100, l: 100, c: 100 },
+    { o: 100, h: 100, l: 100, c: 100 },
+    { o: 50, h: 50, l: 45, c: 48 },
+  ]);
+  const run = await runLab(
+    makeInput(source, bars, {
+      execution: {
+        initialCapital: 100,
+        commissionBps: 5,
+        halfSpreadBps: 1,
+        slippageBps: 2,
+        sizing: { type: "margin", capitalPct: 100, leverage: 10 },
+        safetyStop: { mode: "pct", value: 15 },
+        maxDrawdownPercent: 20,
+        fillTiming: "next_open",
+        allowedSide: "long",
+      },
+    }),
+  );
+  assert.equal(run.trades.length, 1);
+  assert.equal(run.trades[0].exitReason, "liquidation");
+  assert.ok(run.metrics.finalEquity >= 0, `finalEquity no negativa: ${run.metrics.finalEquity}`);
+  approx(run.metrics.finalEquity, 100 + run.trades[0].pnl, 1e-6);
 });

@@ -8,6 +8,7 @@ import {
   Pause,
   Play,
   RotateCcw,
+  SkipBack,
   SkipForward,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -18,7 +19,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { LAB_REPLAY_SPEEDS, type LabReplaySpeed } from "@/lib/lab/replay";
+import {
+  formatLabInteger,
+  LAB_REPLAY_SPEEDS,
+  type LabReplaySpeed,
+} from "@/lib/lab/replay";
 import { cn } from "@/lib/utils";
 
 const SPEED_LABEL: Record<LabReplaySpeed, string> = {
@@ -34,9 +39,11 @@ export interface ReplayBarProps {
   isBars: number;
   playing: boolean;
   speed: LabReplaySpeed;
+  hasPrev?: boolean;
   hasNext: boolean;
   onTogglePlay: () => void;
   onStep: (delta: number) => void;
+  onPrevOperation?: () => void;
   onNextOperation: () => void;
   onRewind: () => void;
   onSpeedChange: (speed: LabReplaySpeed) => void;
@@ -50,15 +57,18 @@ export function ReplayBar({
   isBars,
   playing,
   speed,
+  hasPrev = false,
   hasNext,
   onTogglePlay,
   onStep,
+  onPrevOperation,
   onNextOperation,
   onRewind,
   onSpeedChange,
   onSeek,
 }: ReplayBarProps) {
   const atEnd = cursor >= isBars;
+  const hiddenBars = Math.max(0, isBars - cursor);
   const stateLabel = playing ? "Reproduciendo" : atEnd ? "Fin de los datos" : "Pausa";
 
   return (
@@ -176,14 +186,28 @@ export function ReplayBar({
         >
           <ChevronRight className="h-4 w-4" />
         </Button>
+        {onPrevOperation ? (
+          <Button
+            type="button"
+            variant="default"
+            size="sm"
+            className="ml-1 h-8"
+            onClick={onPrevOperation}
+            disabled={!hasPrev}
+            title="Saltar a la señal, entrada o salida anterior (Mayús + ←)"
+          >
+            <SkipBack className="h-3.5 w-3.5" />
+            <span>Operación anterior</span>
+          </Button>
+        ) : null}
         <Button
           type="button"
           variant="default"
           size="sm"
-          className="ml-1 h-8"
+          className={onPrevOperation ? "h-8" : "ml-1 h-8"}
           onClick={onNextOperation}
           disabled={!hasNext}
-          title="Saltar a la siguiente señal, entrada o salida"
+          title="Saltar a la siguiente señal, entrada o salida (Mayús + →)"
         >
           <SkipForward className="h-3.5 w-3.5" />
           <span>Siguiente operación</span>
@@ -191,10 +215,11 @@ export function ReplayBar({
 
         <span className="ml-auto text-right text-[11px] text-muted">
           <span className="num text-fg/90">
-            Vela {cursor} / {isBars}
+            Vela {formatLabInteger(cursor)} / {formatLabInteger(isBars)}
           </span>
           {" · "}
-          <span className="num">{isBars - cursor}</span> velas futuras ocultas
+          <span className="num">{formatLabInteger(hiddenBars)}</span>{" "}
+          {hiddenBars === 1 ? "vela futura oculta" : "velas futuras ocultas"}
         </span>
       </div>
     </div>

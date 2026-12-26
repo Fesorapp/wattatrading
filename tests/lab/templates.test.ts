@@ -4,7 +4,12 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { LAB_TEMPLATES, getLabTemplate, type LabTemplate } from "../../src/lib/lab/templates.ts";
+import {
+  LAB_TEMPLATES,
+  getLabTemplate,
+  validateTemplateParamCoherence,
+  type LabTemplate,
+} from "../../src/lib/lab/templates.ts";
 import {
   makeExecution,
   resolveExecutionOverrides,
@@ -479,4 +484,47 @@ test("Tokyo Fix Gotobi y Control: calendario, horario, solo corto y stop de 15 p
   }
   // Fines de semana Gotobi (10, 25 y 31 de enero de 2026) se saltan, no se trasladan.
   assert.ok(gotobiDates.every((date) => date !== "2026-01-10" && date !== "2026-01-25" && date !== "2026-01-31"));
+
+  // Copias independientes entre Gotobi y Control (sin objetos anidados compartidos).
+  assert.notEqual(gotobi.execution, control.execution);
+  assert.notEqual(gotobi.execution.safetyStop, control.execution.safetyStop);
+  assert.notEqual(gotobi.execution.forex, control.execution.forex);
+});
+
+test("Tokyo Fix cierra aunque falte la vela exacta de las 01:55 UTC y cruce-emas exige rapida < lenta", SLOW, async () => {
+  const full = syntheticUsdjpy5m();
+  // Eliminamos todas las velas de las 01:55 UTC para simular huecos de datos.
+  const keepIdx: number[] = [];
+  for (let i = 0; i < full.t.length; i += 1) {
+    const secs = full.t[i] % 86400;
+    if (secs !== 6900) keepIdx.push(i);
+  }
+  const gapped: LabBars = {
+    t: keepIdx.map((i) => full.t[i]),
+    o: keepIdx.map((i) => full.o[i]),
+    h: keepIdx.map((i) => full.h[i]),
+    l: keepIdx.map((i) => full.l[i]),
+    c: keepIdx.map((i) => full.c[i]),
+    v: keepIdx.map((i) => full.v[i]),
+  };
+  const gotobi = getLabTemplate("tokyo-fix-gotobi")!;
+  const run = await runLab({
+    schemaVersion: 1,
+    strategy: { id: gotobi.id, version: gotobi.version, source: gotobi.source, params: {} },
+    bars: gapped,
+    execution: makeExecution(gotobi),
+    tradeFromBar: 0,
+  });
+  assert.equal(run.trades.length, 4);
+  for (const trade of run.trades) {
+    assert.equal(trade.exitReason, "signal");
+    assert.equal(dateKeyUtc(trade.entryTime), dateKeyUtc(trade.exitTime));
+    // Sin vela 01:55, cierra al cierre de 02:00 y llena en la apertura de 02:05.
+    assert.equal(new Date(trade.exitTime * 1000).toISOString().slice(11, 19), "02:05:00");
+  }
+
+  const cruce = getLabTemplate("cruce-emas-2atr")!;
+  assert.equal(validateTemplateParamCoherence(cruce, { rapida: 20, lenta: 50 }), null);
+  assert.match(validateTemplateParamCoherence(cruce, { rapida: 50, lenta: 50 }) ?? "", /menor/);
+  assert.match(validateTemplateParamCoherence(cruce, { rapida: 60, lenta: 50 }) ?? "", /menor/);
 });

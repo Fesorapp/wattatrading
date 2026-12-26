@@ -284,6 +284,9 @@ test("equityPointsUpTo recorta la curva hasta el cursor", () => {
   assert.deepEqual(equityPointsUpTo(run, 3), [10_000, 10_020, 10_040]);
   assert.deepEqual(equityPointsUpTo(run, 99, 0), run.equity);
   assert.deepEqual(equityPointsUpTo(run, 4, 2), [10_000, 10_020]);
+  assert.deepEqual(equityPointsUpTo(run, Number.NaN), [10_000]);
+  assert.deepEqual(equityPointsUpTo(run, Number.POSITIVE_INFINITY), [10_000]);
+  assert.deepEqual(equityPointsUpTo(run, Number.NaN, 2), [10_000]);
 });
 
 /* ---------------------- Textos de la consola ---------------------- */
@@ -363,6 +366,7 @@ test("describeLabEvent construye las frases en español", () => {
   );
   assert.equal(signalExit.tone, "up");
   assert.match(signalExit.text, /^Cierre por señal: cruce inverso de las EMAs\./);
+  assert.match(signalExit.text, /\(\+2,00 R\)\./);
 
   const blockedShort = describeLabEvent(
     { kind: "blocked", bar: 3, time: T0, reason: "short" },
@@ -440,6 +444,8 @@ test("helpers de ejecución: lado, stop en pips y costes", () => {
   assert.equal(formatStopRule({ mode: "atr", value: 2 }, undefined), "2 × ATR(14) anclado a la entrada");
   assert.equal(formatStopRule({ mode: "pct", value: 4 }, undefined), "4 % desde la entrada");
   assert.equal(formatStopRule({ mode: "price", value: 0.15 }, 0.01), "15 pips (0,15) desde la entrada");
+  assert.equal(formatStopRule({ mode: "price", value: 0.14 }, 0.01), "14 pips (0,14) desde la entrada");
+  assert.equal(formatStopRule({ mode: "price", value: 0.145 }, 0.01), "14,5 pips (0,145) desde la entrada");
   assert.equal(
     formatCostsSummary({
       commissionBps: 0,
@@ -556,6 +562,10 @@ test("describeLabFlags traduce los flags conocidos y omite los desconocidos", ()
   assert.match(notices[3].text, /seguía abierta al final/);
   assert.equal(notices[4].tone, "down");
   assert.deepEqual(describeLabFlags([], 0), []);
+  const pfInf = describeLabFlags(["pf_infinite"]);
+  assert.equal(pfInf.length, 1);
+  assert.equal(pfInf[0].flag, "pf_infinite");
+  assert.match(pfInf[0].text, /Profit factor infinito/);
 });
 
 test("formato es-ES para precios y porcentajes", () => {

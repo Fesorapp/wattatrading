@@ -8,8 +8,8 @@ use crate::cache::TtlCache;
 use crate::exchanges::{self, Exchange};
 use crate::fred::parse_fred_csv;
 use crate::models::{
-    ChartEvent, ChartResponse, Candle, FredPoint, OpenInterestPoint, Quote, SearchResult,
-    SparkSeries,
+    ChartEvent, ChartResponse, Candle, FredPoint, OpenInterestPoint, OrderBookResponse, Quote,
+    SearchResult, SparkSeries,
 };
 use crate::upstream::{encode_component, Yahoo, TOOL_UA, YAHOO_BASE};
 use serde_json::Value;
@@ -21,6 +21,7 @@ const TTL_CHART_LIVE: u64 = 5;
 const TTL_CHART_PAST: u64 = 60;
 const TTL_CHART_LONG: u64 = 300;
 const TTL_QUOTE: u64 = 4;
+const TTL_ORDER_BOOK: u64 = 2;
 /// El open interest histórico de Binance cambia por periodo; 5 min basta y evita golpear la API.
 const TTL_OPEN_INTEREST: u64 = 300;
 const TTL_SPARK: u64 = 60;
@@ -133,6 +134,13 @@ impl MarketService {
                 Ok((body, "miss".to_string(), 0))
             }
             Err(err) => {
+                // Respaldo oficial de solo lectura de Binance Spot (data-api.binance.vision).
+                if let Some(fallback_url) = exchanges::binance_vision_fallback_url(url) {
+                    if let Ok(body) = self.load_json_for(&fallback_url, label).await {
+                        self.cache.put(url, ttl, body.clone());
+                        return Ok((body, "miss".to_string(), 0));
+                    }
+                }
                 if let Some((body, age)) = self.cache.stale(url) {
                     Ok((body, "stale".to_string(), age))
                 } else {
@@ -140,6 +148,71 @@ impl MarketService {
                 }
             }
         }
+    }
+
+    /// Libro de órdenes L2 público (solo lectura) para exchanges cripto.
+    /// En Coinbase `?level=2` devuelve decenas de miles de niveles (~4 MB): parseamos
+    /// primero los niveles pedidos y solo guardamos en caché el resultado recortado.
+    pub async fn order_book(
+        &self,
+        symbol: &str,
+        levels: u32,
+    ) -> Result<OrderBookResponse, String> {
+        let (exchange, raw) = exchanges::parse_symbol(symbol)?;
+        let want = levels.clamp(1, 50);
+        let url = exchanges::order_book_url(exchange, &raw, want)?;
+        let label = exchanges::meta(exchange).label;
+        let ttl = if exchange == Exchange::Coinbase {
+            5
+        } else {
+            TTL_ORDER_BOOK
+        };
+        let cache_key = format!("orderbook:{}:{want}", exchanges::canonical_symbol(exchange, &raw));
+        if let Some((cached, _)) = self.cache.get(&cache_key) {
+            if let Ok(parsed) = serde_json::from_value::<OrderBookResponse>(cached) {
+                return Ok(parsed);
+            }
+        }
+        let body = match self.load_json_for(&url, label).await {
+            Ok(body) => body,
+            Err(err) => {
+                if let Some(fallback_url) = exchanges::binance_vision_fallback_url(&url) {
+                    match self.load_json_for(&fallback_url, label).await {
+                        Ok(body) => body,
+                        Err(_) => {
+                            if let Some((stale, _)) = self.cache.stale(&cache_key) {
+                                if let Ok(parsed) = serde_json::from_value::<OrderBookResponse>(stale) {
+                                    return Ok(parsed);
+                                }
+                            }
+                            return Err(err);
+                        }
+                    }
+                } else {
+                    if let Some((stale, _)) = self.cache.stale(&cache_key) {
+                        if let Ok(parsed) = serde_json::from_value::<OrderBookResponse>(stale) {
+                            return Ok(parsed);
+                        }
+                    }
+                    return Err(err);
+                }
+            }
+        };
+        let (bids, asks) = exchanges::parse_order_book(exchange, &body, want);
+        let response = OrderBookResponse {
+            symbol: exchanges::canonical_symbol(exchange, &raw),
+            exchange: exchanges::meta(exchange).id.to_string(),
+            bids,
+            asks,
+            timestamp_ms: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i64,
+        };
+        if let Ok(val) = serde_json::to_value(&response) {
+            self.cache.put(&cache_key, ttl, val);
+        }
+        Ok(response)
     }
 
     async fn instruments_body(&self, url: String, label: &str) -> Result<Value, String> {

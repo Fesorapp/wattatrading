@@ -5,6 +5,8 @@
 import * as React from "react";
 import {
   Ban,
+  ChevronDown,
+  ChevronRight,
   Flag,
   ListChecks,
   LogIn,
@@ -23,12 +25,16 @@ import {
   eventsAtBar,
   eventsUpToBar,
   formatLabHour,
+  formatLabInteger,
   formatLabNumber,
   formatLotSize,
   type LabEventDescription,
   type LabEventTone,
 } from "@/lib/lab/replay";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+
+const MAX_VISIBLE_EVENTS = 150;
 
 const TONE_ICON: Record<LabEventTone, string> = {
   up: "border-up/25 bg-up/10 text-up",
@@ -82,25 +88,21 @@ const EventCard = React.memo(function EventCard({
   rules,
   execution,
   current,
+  onSeekEvent,
 }: {
   event: LabEvent;
   rules: LabTemplate["rules"];
   execution?: LabTemplate["execution"];
   current: boolean;
+  onSeekEvent?: (barIndex: number) => void;
 }) {
   const description = describeLabEvent(
     event,
     rules,
     execution ? { forex: execution.forex } : undefined,
   );
-  return (
-    <article
-      className={cn(
-        "flex gap-2 rounded-[10px] border bg-white/[0.025] px-2.5 py-2",
-        TONE_CARD[description.tone],
-        current && "bg-white/[0.055] ring-1 ring-white/15",
-      )}
-    >
+  const content = (
+    <>
       <span
         className={cn(
           "mt-0.5 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-[7px] border",
@@ -116,7 +118,7 @@ const EventCard = React.memo(function EventCard({
             {description.title}
           </h3>
           <span className="num shrink-0 text-[10px] text-dim">
-            #{event.bar + 1} · {formatLabHour(event.time)}
+            #{formatLabInteger(event.bar + 1)} · {formatLabHour(event.time)}
           </span>
         </div>
         <p className="mt-0.5 text-[11.5px] leading-snug text-muted">
@@ -132,8 +134,32 @@ const EventCard = React.memo(function EventCard({
           </p>
         ) : null}
       </div>
-    </article>
+    </>
   );
+
+  const cardClass = cn(
+    "flex w-full gap-2 rounded-[10px] border bg-white/[0.025] px-2.5 py-2 text-left transition-colors duration-150",
+    TONE_CARD[description.tone],
+    current && "bg-white/[0.055] ring-1 ring-white/15",
+  );
+
+  if (onSeekEvent) {
+    return (
+      <button
+        type="button"
+        onClick={() => onSeekEvent(event.bar)}
+        title={`Ir a la vela #${formatLabInteger(event.bar + 1)}`}
+        className={cn(
+          cardClass,
+          "cursor-pointer hover:border-line-strong hover:bg-white/[0.055] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25",
+        )}
+      >
+        {content}
+      </button>
+    );
+  }
+
+  return <article className={cardClass}>{content}</article>;
 });
 
 function RuleRow({
@@ -173,15 +199,33 @@ export interface DecisionConsoleProps {
   cursor: number;
   rules: LabTemplate["rules"];
   execution?: LabTemplate["execution"];
+  onSeekEvent?: (barIndex: number) => void;
 }
 
-export function DecisionConsole({ run, cursor, rules, execution }: DecisionConsoleProps) {
+export function DecisionConsole({
+  run,
+  cursor,
+  rules,
+  execution,
+  onSeekEvent,
+}: DecisionConsoleProps) {
+  const [rulesOpen, setRulesOpen] = React.useState(() =>
+    typeof window !== "undefined" ? window.innerHeight >= 860 && window.innerWidth >= 1100 : false,
+  );
+  const [expandedRun, setExpandedRun] = React.useState<Pick<LabRun, "events"> | null>(null);
+  const showAll = expandedRun === run;
+
   const currentBar = Math.max(0, cursor - 1);
   const events = React.useMemo(() => eventsUpToBar(run, currentBar), [run, currentBar]);
   const currentCount = React.useMemo(() => eventsAtBar(run, currentBar).length, [run, currentBar]);
   const newestFirst = React.useMemo(
     () => events.map((event, index) => ({ event, index })).reverse(),
     [events],
+  );
+  const isTruncated = !showAll && newestFirst.length > MAX_VISIBLE_EVENTS;
+  const visibleEvents = React.useMemo(
+    () => (isTruncated ? newestFirst.slice(0, MAX_VISIBLE_EVENTS) : newestFirst),
+    [isTruncated, newestFirst],
   );
 
   return (
@@ -192,15 +236,37 @@ export function DecisionConsole({ run, cursor, rules, execution }: DecisionConso
           <h2 className="truncate text-[12px] font-semibold text-fg">Consola de decisiones</h2>
         </div>
         <span className="shrink-0 text-[10.5px] text-muted">
-          <span className="num">{events.length}</span> evento(s) hasta la vela{" "}
-          <span className="num">{cursor}</span>
+          <span className="num">{formatLabInteger(events.length)}</span> evento(s) hasta la vela{" "}
+          <span className="num">{formatLabInteger(cursor)}</span>
         </span>
       </header>
 
-      <div className="flex shrink-0 flex-col gap-1.5 border-b border-line px-3 py-2">
-        <RuleRow label="Entrada" text={rules.entry} icon={TrendingUp} tone="brand" />
-        <RuleRow label="Salida" text={rules.exit} icon={LogOut} tone="neutral" />
-        <RuleRow label="Stop" text={rules.stop} icon={ShieldAlert} tone="warn" />
+      <div className="shrink-0 border-b border-line">
+        <button
+          type="button"
+          aria-expanded={rulesOpen}
+          onClick={() => setRulesOpen((prev) => !prev)}
+          className="flex w-full items-center justify-between gap-2 px-3 py-1.5 text-left text-[11px] font-medium text-muted transition-colors duration-150 hover:bg-white/[0.03] hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+        >
+          <span className="flex items-center gap-1.5">
+            {rulesOpen ? (
+              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+            ) : (
+              <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+            )}
+            <span>Reglas de la estrategia</span>
+          </span>
+          <span className="text-[10px] text-dim">
+            {rulesOpen ? "Ocultar" : "Entrada · Salida · Stop"}
+          </span>
+        </button>
+        {rulesOpen ? (
+          <div className="flex flex-col gap-1.5 px-3 pb-2">
+            <RuleRow label="Entrada" text={rules.entry} icon={TrendingUp} tone="brand" />
+            <RuleRow label="Salida" text={rules.exit} icon={LogOut} tone="neutral" />
+            <RuleRow label="Stop" text={rules.stop} icon={ShieldAlert} tone="warn" />
+          </div>
+        ) : null}
       </div>
 
       {currentCount === 0 ? (
@@ -210,20 +276,48 @@ export function DecisionConsole({ run, cursor, rules, execution }: DecisionConso
       ) : null}
 
       <div className="min-h-0 flex-1 space-y-1.5 overflow-y-auto px-3 py-2">
-        {newestFirst.length === 0 ? (
+        {visibleEvents.length === 0 ? (
           <p className="text-[11.5px] text-muted">
             Todavía no hay decisiones registradas en las velas visibles.
           </p>
         ) : (
-          newestFirst.map(({ event, index }) => (
-            <EventCard
-              key={`${index}-${event.bar}-${event.kind}`}
-              event={event}
-              rules={rules}
-              execution={execution}
-              current={event.bar === currentBar}
-            />
-          ))
+          <>
+            {visibleEvents.map(({ event, index }) => (
+              <EventCard
+                key={`${index}-${event.bar}-${event.kind}`}
+                event={event}
+                rules={rules}
+                execution={execution}
+                current={event.bar === currentBar}
+                onSeekEvent={onSeekEvent}
+              />
+            ))}
+            {isTruncated ? (
+              <div className="pt-1 text-center">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-center text-[11px]"
+                  onClick={() => setExpandedRun(run)}
+                >
+                  Mostrar todos ({formatLabInteger(newestFirst.length)})
+                </Button>
+              </div>
+            ) : showAll && newestFirst.length > MAX_VISIBLE_EVENTS ? (
+              <div className="pt-1 text-center">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="w-full justify-center text-[11px]"
+                  onClick={() => setExpandedRun(null)}
+                >
+                  Mostrar solo los últimos {MAX_VISIBLE_EVENTS}
+                </Button>
+              </div>
+            ) : null}
+          </>
         )}
       </div>
     </section>

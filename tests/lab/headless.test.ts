@@ -88,7 +88,7 @@ test("runner headless: tools, persistencia compatible y OOS una sola vez", async
 
     const templates = first[2].result.structuredContent;
     assert.ok(templates.templates.some((template: any) => template.id === "cruce-emas-2atr"));
-    assert.ok(templates.datasets.some((dataset: any) => dataset.demo === true));
+    assert.ok(templates.datasets.some((dataset: any) => dataset.demo === true && dataset.kind === "spot"));
 
     const run = first[3].result.structuredContent;
     assert.equal(run.experiment.origin, "mcp");
@@ -148,6 +148,12 @@ test("runner headless: tools, persistencia compatible y OOS una sola vez", async
           arguments: { templateId: "cruce-emas-2atr", params: { rapida: 15, lenta: 45 } },
         },
       },
+      {
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "wata_lab_reveal_oos", arguments: { experimentId: id.slice(0, 4) } },
+      },
     ]);
 
     const reveal = second[0].result.structuredContent;
@@ -170,7 +176,11 @@ test("runner headless: tools, persistencia compatible y OOS una sola vez", async
     const repeated = second[5].result.structuredContent;
     assert.equal(repeated.experiment.id, id);
     assert.equal(repeated.existed, true);
+    assert.match(repeated.next, /ya se reveló/);
     assert.equal(readdirSync(path.join(dataDir, "lab", "experiments")).length, 1);
+
+    assert.equal(second[6].result.isError, true);
+    assert.match(second[6].result.content[0].text, /demasiado corto/);
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

@@ -62,15 +62,87 @@ function toNumber(raw: string): number {
   return Number(clean);
 }
 
+function roundClean(value: number): number {
+  if (!Number.isFinite(value)) return value;
+  return Math.round(value * 1e4) / 1e4;
+}
+
+function finiteOr(value: number, fallback: number, positiveOnly = false): number {
+  if (!Number.isFinite(value)) return fallback;
+  if (positiveOnly && value <= 0) return fallback;
+  return value;
+}
+
+/** Construye una copia sin NaN/<=0 para que «Resumen en vivo» no parpadee al teclear. */
+function previewConfig(
+  draft: LocalStrategyConfig,
+  fallback: LocalStrategyConfig,
+): LocalStrategyConfig {
+  return {
+    ...draft,
+    entry: {
+      ...draft.entry,
+      rsiPeriod: finiteOr(draft.entry.rsiPeriod, fallback.entry.rsiPeriod, true),
+      rsiLevel: finiteOr(draft.entry.rsiLevel, fallback.entry.rsiLevel),
+      rsiShortLevel: finiteOr(draft.entry.rsiShortLevel, fallback.entry.rsiShortLevel),
+      maFast: finiteOr(draft.entry.maFast, fallback.entry.maFast, true),
+      maSlow: finiteOr(draft.entry.maSlow, fallback.entry.maSlow, true),
+      trendPeriod: finiteOr(draft.entry.trendPeriod, fallback.entry.trendPeriod, true),
+    },
+    exit: {
+      ...draft.exit,
+      targetValue: finiteOr(draft.exit.targetValue, fallback.exit.targetValue, true),
+      stopPct: finiteOr(draft.exit.stopPct, fallback.exit.stopPct, true),
+      rsiExitLevel: finiteOr(draft.exit.rsiExitLevel, fallback.exit.rsiExitLevel),
+      maxBars: finiteOr(draft.exit.maxBars, fallback.exit.maxBars),
+    },
+    sizing:
+      draft.sizing.mode === "margin"
+        ? {
+            mode: "margin",
+            capitalPct: finiteOr(
+              draft.sizing.capitalPct,
+              fallback.sizing.mode === "margin" ? fallback.sizing.capitalPct : 5,
+              true,
+            ),
+            leverage: finiteOr(
+              draft.sizing.leverage,
+              fallback.sizing.mode === "margin" ? fallback.sizing.leverage : 10,
+              true,
+            ),
+          }
+        : {
+            mode: "risk",
+            riskPct: finiteOr(
+              draft.sizing.riskPct,
+              fallback.sizing.mode === "risk" ? fallback.sizing.riskPct : 1,
+              true,
+            ),
+          },
+    execution: {
+      initialCapital: finiteOr(
+        draft.execution.initialCapital,
+        fallback.execution.initialCapital,
+        true,
+      ),
+      maxDrawdownPercent: finiteOr(
+        draft.execution.maxDrawdownPercent,
+        fallback.execution.maxDrawdownPercent,
+        true,
+      ),
+      commissionBps: finiteOr(draft.execution.commissionBps, fallback.execution.commissionBps),
+      halfSpreadBps: finiteOr(draft.execution.halfSpreadBps, fallback.execution.halfSpreadBps),
+      slippageBps: finiteOr(draft.execution.slippageBps, fallback.execution.slippageBps),
+    },
+  };
+}
+
 function NumberField({
   id,
   label,
   value,
   onChange,
   hint,
-  step,
-  min,
-  max,
   disabled,
 }: {
   id: string;
@@ -83,20 +155,40 @@ function NumberField({
   max?: number;
   disabled?: boolean;
 }) {
+  const [rawText, setRawText] = React.useState(() => (Number.isFinite(value) ? String(value) : ""));
+  const lastEmittedRef = React.useRef<number>(value);
+
+  // Sincroniza cuando el padre cambia `value` desde fuera (p. ej. al reescalar el objetivo).
+  React.useEffect(() => {
+    if (!Object.is(value, lastEmittedRef.current)) {
+      lastEmittedRef.current = value;
+      setRawText(Number.isFinite(value) ? String(value) : "");
+    }
+  }, [value]);
+
+  const invalid = !Number.isFinite(value);
+
   return (
     <label htmlFor={id} className="flex min-w-0 flex-col gap-1">
       <span className="text-[11px] font-medium text-fg/90">{label}</span>
       <Input
         id={id}
-        type="number"
+        type="text"
         inputMode="decimal"
-        value={Number.isFinite(value) ? String(value) : ""}
-        min={min}
-        max={max}
-        step={step ?? "any"}
+        value={rawText}
         disabled={disabled}
-        onChange={(event) => onChange(toNumber(event.target.value))}
-        className="num h-8 text-right text-[12px]"
+        aria-invalid={invalid}
+        onChange={(event) => {
+          const nextRaw = event.target.value;
+          setRawText(nextRaw);
+          const parsed = toNumber(nextRaw);
+          lastEmittedRef.current = parsed;
+          onChange(parsed);
+        }}
+        className={cn(
+          "num h-8 text-right text-[12px]",
+          invalid && "border-down/60 focus-visible:border-down/70",
+        )}
       />
       {hint ? <span className="text-[10px] leading-snug text-dim">{hint}</span> : null}
     </label>
@@ -201,15 +293,19 @@ export function LabStrategyBuilder({
 }: LabStrategyBuilderProps) {
   // El diálogo se monta al abrirse (con key por registro), así que el borrador
   // se inicializa aquí y no necesita efectos de sincronización.
-  const [draft, setDraft] = React.useState<LocalStrategyConfig>(() =>
-    cloneConfig(record?.config ?? initialConfig ?? defaultLocalStrategyConfig()),
+  const initialDraft = React.useMemo(
+    () => cloneConfig(record?.config ?? initialConfig ?? defaultLocalStrategyConfig()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
   );
+  const [draft, setDraft] = React.useState<LocalStrategyConfig>(() => cloneConfig(initialDraft));
   const [saveError, setSaveError] = React.useState<string | null>(null);
 
   const errors = React.useMemo(() => validateLocalStrategyConfig(draft), [draft]);
-  const rules = React.useMemo(() => localStrategyRules(draft), [draft]);
-  const money = React.useMemo(() => localStrategyMoneySummary(draft), [draft]);
-  const targetPricePct = localTargetPricePct(draft);
+  const safeDraft = React.useMemo(() => previewConfig(draft, initialDraft), [draft, initialDraft]);
+  const rules = React.useMemo(() => localStrategyRules(safeDraft), [safeDraft]);
+  const money = React.useMemo(() => localStrategyMoneySummary(safeDraft), [safeDraft]);
+  const targetPricePct = localTargetPricePct(safeDraft);
   const isMarginSizing = draft.sizing.mode === "margin";
   const isRsi = draft.entry.kind === "rsi";
 
@@ -239,8 +335,8 @@ export function LabStrategyBuilder({
         if (!next) onClose();
       }}
     >
-      <DialogContent className="max-w-[760px]">
-        <DialogHeader>
+      <DialogContent className="flex max-h-[calc(100dvh-2rem)] max-w-[760px] flex-col overflow-hidden">
+        <DialogHeader className="shrink-0 border-b border-line/70">
           <div className="flex items-center gap-2">
             <span className="inline-flex h-7 w-7 items-center justify-center rounded-[8px] border border-[#22C55E]/35 bg-[#22C55E]/15 text-up">
               <Wand2 className="h-3.5 w-3.5" />
@@ -253,7 +349,7 @@ export function LabStrategyBuilder({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="flex flex-col gap-2.5 px-5 pb-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-5 py-3.5">
           <Group title="Nombre">
             <label htmlFor="lab-strategy-name" className="flex min-w-0 flex-col gap-1">
               <span className="text-[11px] font-medium text-fg/90">Nombre</span>
@@ -479,10 +575,23 @@ export function LabStrategyBuilder({
                   value={draft.exit.targetMode}
                   onChange={(value) =>
                     update((config) => {
-                      config.exit.targetMode = value;
-                      if (value === "margin" && config.sizing.mode !== "margin") {
-                        config.sizing = { mode: "margin", capitalPct: 5, leverage: 10 };
+                      const prevMode = config.exit.targetMode;
+                      if (value === prevMode) return;
+                      if (value === "margin") {
+                        if (config.sizing.mode !== "margin") {
+                          config.sizing = { mode: "margin", capitalPct: 5, leverage: 10 };
+                        }
+                        const lev = config.sizing.leverage;
+                        if (Number.isFinite(config.exit.targetValue) && lev > 0) {
+                          config.exit.targetValue = roundClean(config.exit.targetValue * lev);
+                        }
+                      } else if (prevMode === "margin" && config.sizing.mode === "margin") {
+                        const lev = config.sizing.leverage;
+                        if (Number.isFinite(config.exit.targetValue) && lev > 0) {
+                          config.exit.targetValue = roundClean(config.exit.targetValue / lev);
+                        }
                       }
+                      config.exit.targetMode = value;
                     })
                   }
                   options={[
@@ -600,10 +709,25 @@ export function LabStrategyBuilder({
                 value={draft.sizing.mode}
                 onChange={(value) =>
                   update((config) => {
+                    if (value === config.sizing.mode) return;
                     if (value === "margin") {
                       config.sizing = { mode: "margin", capitalPct: 5, leverage: 10 };
                       if (config.exit.targetMode === "margin") config.exit.targetEnabled = true;
                     } else {
+                      const prevLeverage =
+                        config.sizing.mode === "margin" &&
+                        Number.isFinite(config.sizing.leverage) &&
+                        config.sizing.leverage > 0
+                          ? config.sizing.leverage
+                          : 1;
+                      if (
+                        config.exit.targetMode === "margin" &&
+                        Number.isFinite(config.exit.targetValue)
+                      ) {
+                        config.exit.targetValue = roundClean(
+                          config.exit.targetValue / prevLeverage,
+                        );
+                      }
                       config.sizing = { mode: "risk", riskPct: 1 };
                       config.exit.targetMode = "price";
                     }
@@ -747,7 +871,7 @@ export function LabStrategyBuilder({
               </div>
               <div className="flex items-start justify-between gap-3 border-t border-line/70 pt-1.5">
                 <dt className="text-dim">Tamaño</dt>
-                <dd className="num text-right text-fg/90">{formatLocalSizing(draft)}</dd>
+                <dd className="num text-right text-fg/90">{formatLocalSizing(safeDraft)}</dd>
               </div>
               {isMarginSizing ? (
                 <div className="flex items-start justify-between gap-3">
@@ -785,57 +909,63 @@ export function LabStrategyBuilder({
               <div className="flex items-start justify-between gap-3">
                 <dt className="text-dim">Costes</dt>
                 <dd className="num text-right text-fg/90">
-                  {formatLabCompact(draft.execution.commissionBps)} / {formatLabCompact(draft.execution.halfSpreadBps)} / {formatLabCompact(draft.execution.slippageBps)} bps
+                  {formatLabCompact(safeDraft.execution.commissionBps)} / {formatLabCompact(safeDraft.execution.halfSpreadBps)} / {formatLabCompact(safeDraft.execution.slippageBps)} bps
                 </dd>
               </div>
             </dl>
           </section>
-
-          {errors.length > 0 ? (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-[9px] border border-down/30 bg-down/10 px-3 py-2 text-[11px] leading-snug text-down"
-            >
-              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-              <ul className="list-inside list-disc space-y-0.5">
-                {errors.map((error) => (
-                  <li key={error}>{error}</li>
-                ))}
-              </ul>
-            </div>
-          ) : null}
-          {saveError ? (
-            <p role="alert" className="text-[11px] leading-snug text-down">
-              {saveError}
-            </p>
-          ) : null}
         </div>
 
-        <DialogFooter className="border-t border-line/70 pt-3">
-          <Button type="button" variant="ghost" size="sm" onClick={onClose}>
-            Cancelar
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={errors.length > 0}
-            onClick={() => save(false)}
-          >
-            <Save className="h-3.5 w-3.5" />
-            Guardar
-          </Button>
-          <Button
-            type="button"
-            variant="primary"
-            size="sm"
-            disabled={errors.length > 0}
-            onClick={() => save(true)}
-          >
-            <Save className="h-3.5 w-3.5" />
-            Guardar y seleccionar
-          </Button>
-        </DialogFooter>
+        <div className="shrink-0 border-t border-line/70 bg-panel">
+          {errors.length > 0 || saveError ? (
+            <div className="flex max-h-24 flex-col gap-1.5 overflow-y-auto px-5 pt-3">
+              {errors.length > 0 ? (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-[9px] border border-down/30 bg-down/10 px-3 py-2 text-[11px] leading-snug text-down"
+                >
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <ul className="list-inside list-disc space-y-0.5">
+                    {errors.map((error) => (
+                      <li key={error}>{error}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+              {saveError ? (
+                <p role="alert" className="text-[11px] leading-snug text-down">
+                  {saveError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+
+          <DialogFooter className="pt-3">
+            <Button type="button" variant="ghost" size="sm" onClick={onClose}>
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={errors.length > 0}
+              onClick={() => save(false)}
+            >
+              <Save className="h-3.5 w-3.5" />
+              Guardar
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              disabled={errors.length > 0}
+              onClick={() => save(true)}
+            >
+              <Save className="h-3.5 w-3.5" />
+              Guardar y seleccionar
+            </Button>
+          </DialogFooter>
+        </div>
       </DialogContent>
     </Dialog>
   );

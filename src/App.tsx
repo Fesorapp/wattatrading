@@ -50,6 +50,11 @@ import { useIsNarrow } from "@/lib/useIsNarrow";
 import { useAppUpdate } from "@/lib/useAppUpdate";
 import { summarizeHighlights } from "@/lib/update";
 import { MAX_ALERT_LOG, useAlerts } from "@/lib/alerts";
+import {
+  connectBinanceStream,
+  type StreamStatus,
+  type StreamTick,
+} from "@/lib/binanceStream";
 import { ResearchDock } from "@/components/ResearchDock";
 import { MultiChartWorkspace } from "@/components/MultiChartWorkspace";
 import { BackupDialog } from "@/components/BackupDialog";
@@ -732,56 +737,149 @@ export default function App() {
     [state, quotes],
   );
 
+  // Streaming WebSocket en vivo para Binance Spot (un solo socket para el activo visible).
+  const [streamStatus, setStreamStatus] = React.useState<StreamStatus>("off");
+  const [streamTick, setStreamTick] = React.useState<StreamTick | null>(null);
+  const streamGapTickRef = React.useRef(0);
+  const [streamGapTick, setStreamGapTick] = React.useState(0);
+  React.useEffect(() => {
+    setStreamTick(null);
+    if (!booted) {
+      setStreamStatus("off");
+      return;
+    }
+    const handle = connectBinanceStream({
+      symbol,
+      onStatus: setStreamStatus,
+      onTick: (tick) => {
+        setStreamTick(tick);
+      },
+      onGapRecovered: () => {
+        streamGapTickRef.current += 1;
+        setStreamGapTick(streamGapTickRef.current);
+      },
+    });
+    if (!handle) {
+      setStreamStatus("off");
+      return;
+    }
+    return () => {
+      handle.close();
+    };
+  }, [booted, symbol]);
+
   // Sesión en vivo: mercado regular o cripto (24 h); con el mercado cerrado el gráfico no se mueve.
   const liveSession = React.useMemo(() => {
     const quote = quotes[symbol];
     if (!quote || quotesUpdatedAt == null) return false;
     const crypto =
-      quote.quoteType === "CRYPTOCURRENCY" || symbol.endsWith("-USD");
+      quote.quoteType === "CRYPTOCURRENCY" ||
+      symbol.endsWith("-USD") ||
+      symbol.startsWith("BINANCE:") ||
+      symbol.startsWith("BINANCE_FUTURES:") ||
+      symbol.startsWith("COINBASE:") ||
+      symbol.startsWith("BYBIT:") ||
+      symbol.startsWith("BYBIT_FUTURES:");
     if (!crypto && quote.marketState !== "REGULAR") return false;
     return Number.isFinite(quote.price) && quote.price > 0;
   }, [quotes, quotesUpdatedAt, symbol]);
 
-  // Tick en vivo para el gráfico (las velas semanales/mensuales solo se resincronizan con el backend).
+  // Cotizaciones enriquecidas con el tick WebSocket en tiempo real (cabecera, lista y alertas).
+  const liveQuotes = React.useMemo(() => {
+    if (streamStatus !== "live" || !streamTick || streamTick.symbol !== symbol) {
+      return quotes;
+    }
+    const existing = quotes[symbol];
+    if (!existing) return quotes;
+    const prevClose = existing.previousClose;
+    const nextChange =
+      prevClose != null && Number.isFinite(prevClose) && prevClose > 0
+        ? streamTick.price - prevClose
+        : existing.change;
+    const nextChangePct =
+      streamTick.changePercent != null && Number.isFinite(streamTick.changePercent)
+        ? streamTick.changePercent
+        : prevClose != null && Number.isFinite(prevClose) && prevClose > 0
+          ? ((streamTick.price - prevClose) / prevClose) * 100
+          : existing.changePercent;
+    return {
+      ...quotes,
+      [symbol]: {
+        ...existing,
+        price: streamTick.price,
+        change: nextChange,
+        changePercent: nextChangePct,
+        ...(streamTick.bid != null ? { bid: streamTick.bid } : {}),
+        ...(streamTick.ask != null ? { ask: streamTick.ask } : {}),
+      },
+    };
+  }, [quotes, streamStatus, streamTick, symbol]);
+
+  // Tick en vivo para el gráfico: prioriza WebSocket (Binance Spot/Futuros) y pausa mientras reconecta.
+  // Las velas semanales ya se actualizan en vivo ancladas a la vela actual; las mensuales se resincronizan.
   const chartLive = React.useMemo<LiveTick | null>(() => {
+    if (chartInterval === "1mo") return null;
+    if (streamStatus === "reconnecting") return null;
+    if (streamStatus === "live" && streamTick && streamTick.symbol === symbol) {
+      return {
+        price: streamTick.price,
+        at: streamTick.at,
+        volumeDelta: streamTick.volumeDelta,
+      };
+    }
     const quote = quotes[symbol];
     if (!liveSession || !quote || quotesUpdatedAt == null) return null;
-    if (chartInterval === "1wk" || chartInterval === "1mo") return null;
     return {
       price: quote.price,
       at: Math.floor(quotesUpdatedAt / 1000),
       volume: quote.volume,
     };
-  }, [liveSession, quotes, quotesUpdatedAt, symbol, chartInterval]);
+  }, [
+    liveSession,
+    quotes,
+    quotesUpdatedAt,
+    symbol,
+    chartInterval,
+    streamStatus,
+    streamTick,
+  ]);
+  const silentChartRefresh = React.useCallback(async () => {
+    try {
+      const response = await api.fetchChart(
+        symbol,
+        rangeDef(rangeKey).range,
+        chartInterval,
+        stateRef.current?.settings.chartDisplay.extendedHours ?? false,
+      );
+      setChart((prev) =>
+        prev && prev.symbol.toUpperCase() !== symbol.toUpperCase() ? prev : response,
+      );
+      setChartInterval(chartInterval);
+      setChartRange(rangeKey);
+      setChartError(null);
+    } catch {
+      // Refresco silencioso: si falla, el siguiente tick o intento lo corrige.
+    }
+  }, [symbol, rangeKey, chartInterval]);
+
   // Resincroniza el gráfico con el backend cada 20 s mientras hay mercado en vivo.
   React.useEffect(() => {
     if (!booted || !liveSession) return;
-    let cancelled = false;
-    const refresh = async () => {
-      try {
-        const response = await api.fetchChart(
-          symbol,
-          rangeDef(rangeKey).range,
-          chartInterval,
-          stateRef.current?.settings.chartDisplay.extendedHours ?? false,
-        );
-        if (cancelled) return;
-        setChart(response);
-        setChartInterval(chartInterval);
-        setChartRange(rangeKey);
-        setChartError(null);
-      } catch {
-        // Refresco silencioso: si falla, el siguiente tick o intento lo corrige.
-      }
-    };
     const timer = window.setInterval(() => {
-      void refresh();
+      void silentChartRefresh();
     }, 20_000);
     return () => {
-      cancelled = true;
       window.clearInterval(timer);
     };
-  }, [booted, liveSession, symbol, rangeKey, chartInterval]);
+  }, [booted, liveSession, silentChartRefresh]);
+
+  // Al reconectar tras un corte del WebSocket (> 15 s), rellena las velas perdidas una sola vez.
+  const handledGapRef = React.useRef(0);
+  React.useEffect(() => {
+    if (!booted || streamGapTick === 0 || streamGapTick === handledGapRef.current) return;
+    handledGapRef.current = streamGapTick;
+    void silentChartRefresh();
+  }, [booted, streamGapTick, silentChartRefresh]);
 
   const selectSymbol = React.useCallback((next: string) => {
     const sym = next.toUpperCase();
@@ -849,10 +947,17 @@ export default function App() {
     },
     [updateSettings],
   );
+  // Si el stream WebSocket está reconectando, pausa las alertas del símbolo activo para no evaluar datos viejos.
+  const alertQuotes = React.useMemo(() => {
+    if (streamStatus !== "reconnecting") return liveQuotes;
+    const next = { ...liveQuotes };
+    delete next[symbol];
+    return next;
+  }, [liveQuotes, streamStatus, symbol]);
   useAlerts({
     rules: alertRules,
     channels: alertChannels,
-    quotes,
+    quotes: alertQuotes,
     currentSymbol: symbol,
     currentInterval: chartInterval,
     currentBars: alertDailyBars,
@@ -1232,7 +1337,7 @@ export default function App() {
   const meta =
     chart && chart.symbol.toUpperCase() === symbol.toUpperCase() ? chart : null;
   const watchItem = state.watchlist.find((item) => item.symbol === symbol);
-  const selectedQuote = quotes[symbol];
+  const selectedQuote = liveQuotes[symbol];
   const selectedName =
     selectedQuote?.name ?? meta?.name ?? watchItem?.name ?? symbol;
   const tradable = isTradable(symbol, selectedQuote ?? meta);
@@ -1357,6 +1462,7 @@ export default function App() {
               loading={chartLoading}
               error={chartError}
               live={chartLive}
+              streamStatus={streamStatus}
               desktop={desktop}
               settings={state.settings}
               onUpdateSettings={updateSettings}
@@ -1373,7 +1479,7 @@ export default function App() {
               onOpenPalette={() => setPaletteOpen(true)}
               // Panel izquierdo del visor: lista de seguimiento y cotizaciones.
               watchlist={state?.watchlist ?? []}
-              quotes={quotes}
+              quotes={liveQuotes}
               onSelectSymbol={selectSymbol}
               alerts={state.settings.alerts}
               alertLog={state.settings.alertLog}

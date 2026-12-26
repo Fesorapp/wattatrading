@@ -131,11 +131,22 @@ function readBrowserExperiments(): LabExperimentRecord[] {
 
 function writeBrowserExperiments(records: LabExperimentRecord[]): void {
   if (typeof localStorage === "undefined") return;
-  localStorage.setItem(BROWSER_EXPERIMENTS_KEY, JSON.stringify(records));
+  try {
+    localStorage.setItem(BROWSER_EXPERIMENTS_KEY, JSON.stringify(records));
+  } catch (error) {
+    const detail = error instanceof Error && error.message ? ` (${error.message})` : "";
+    throw new Error(
+      `No se pudo guardar el experimento en el almacenamiento del navegador (cuota llena o almacenamiento bloqueado)${detail}. Elimina experimentos antiguos o usa la app de escritorio.`,
+    );
+  }
 }
 
 function sortExperiments(records: LabExperimentRecord[]): LabExperimentRecord[] {
-  return records.slice().sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return records.slice().sort((a, b) => {
+    const bUpdated = typeof b?.updatedAt === "string" ? b.updatedAt : "";
+    const aUpdated = typeof a?.updatedAt === "string" ? a.updatedAt : "";
+    return bUpdated.localeCompare(aUpdated);
+  });
 }
 
 export async function labExperimentsList(): Promise<LabExperimentRecord[]> {

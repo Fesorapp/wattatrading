@@ -12,11 +12,35 @@ export interface CompiledWrun {
   wasmBytes: Uint8Array;
 }
 
+const COMPILED_CACHE_MAX = 64;
+
 const compiledCache = new Map<string, CompiledWrun>();
 const inflight = new Map<string, Promise<CompiledWrun>>();
 
+function normalizeSource(source: string): string {
+  return source.replace(/\r\n/g, "\n");
+}
+
+function getCachedWrun(key: string): CompiledWrun | null {
+  const cached = compiledCache.get(key);
+  if (!cached) return null;
+  compiledCache.delete(key);
+  compiledCache.set(key, cached);
+  return cached;
+}
+
+function setCachedWrun(key: string, compiled: CompiledWrun): void {
+  if (compiledCache.has(key)) compiledCache.delete(key);
+  compiledCache.set(key, compiled);
+  while (compiledCache.size > COMPILED_CACHE_MAX) {
+    const oldest = compiledCache.keys().next().value;
+    if (oldest === undefined) break;
+    compiledCache.delete(oldest);
+  }
+}
+
 export function getCompiledWrun(source: string): CompiledWrun | null {
-  return compiledCache.get(source) ?? null;
+  return getCachedWrun(normalizeSource(source));
 }
 
 export interface BuiltModuleSource {
@@ -141,13 +165,14 @@ function formatCompileError(
 }
 
 export async function compileWrun(source: string): Promise<CompiledWrun> {
-  const cached = compiledCache.get(source);
+  const normalized = normalizeSource(source);
+  const cached = getCachedWrun(normalized);
   if (cached) return cached;
-  const pending = inflight.get(source);
+  const pending = inflight.get(normalized);
   if (pending) return pending;
 
   const promise = (async (): Promise<CompiledWrun> => {
-    const built = buildWrunModuleSource(source);
+    const built = buildWrunModuleSource(normalized);
     const asc = await import("assemblyscript/asc");
     let result: Awaited<ReturnType<typeof asc.compileString>>;
     try {
@@ -164,14 +189,13 @@ export async function compileWrun(source: string): Promise<CompiledWrun> {
       const fallback = result.error ? result.error.message : null;
       throw new Error(formatCompileError(stderr, fallback, built));
     }
-    const diagnostics = parseDiagnostics(stderr);
-    if (result.error && diagnostics.length > 0) {
+    if (result.error) {
       throw new Error(formatCompileError(stderr, result.error.message, built));
     }
     const wasmBytes = new Uint8Array(result.binary);
     let module: WebAssembly.Module;
     try {
-      module = new WebAssembly.Module(wasmBytes);
+      module = await WebAssembly.compile(wasmBytes);
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       throw new Error(`El WebAssembly generado no es válido: ${detail}`);
@@ -181,14 +205,14 @@ export async function compileWrun(source: string): Promise<CompiledWrun> {
       module,
       wasmBytes,
     };
-    compiledCache.set(source, compiled);
+    setCachedWrun(normalized, compiled);
     return compiled;
   })();
 
-  inflight.set(source, promise);
+  inflight.set(normalized, promise);
   try {
     return await promise;
   } finally {
-    inflight.delete(source);
+    inflight.delete(normalized);
   }
 }

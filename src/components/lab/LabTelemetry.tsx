@@ -110,38 +110,121 @@ function SectionHeading({
   );
 }
 
-function EquityMiniChart({
+const MAX_EQUITY_POINTS = 260;
+
+interface EquitySample {
+  index: number;
+  value: number;
+}
+
+/** Reduce la curva conservando los extremos (mínimo y máximo) por bloque. */
+function downsampleEquity(
+  points: number[],
+  initialCapital: number,
+  maxPoints = MAX_EQUITY_POINTS,
+): { samples: EquitySample[]; min: number; max: number } {
+  let min = initialCapital;
+  let max = initialCapital;
+  for (let i = 0; i < points.length; i += 1) {
+    const v = points[i];
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  if (points.length <= maxPoints) {
+    const samples: EquitySample[] = new Array(points.length);
+    for (let i = 0; i < points.length; i += 1) {
+      samples[i] = { index: i, value: points[i] };
+    }
+    return { samples, min, max };
+  }
+
+  const samples: EquitySample[] = [{ index: 0, value: points[0] }];
+  const interiorCount = points.length - 2;
+  const bucketCount = Math.max(1, Math.floor((maxPoints - 2) / 2));
+  const bucketSize = interiorCount / bucketCount;
+
+  for (let b = 0; b < bucketCount; b += 1) {
+    const start = 1 + Math.floor(b * bucketSize);
+    const end =
+      b === bucketCount - 1
+        ? points.length - 1
+        : Math.min(points.length - 1, 1 + Math.floor((b + 1) * bucketSize));
+    if (start >= end) continue;
+    let minIdx = start;
+    let maxIdx = start;
+    let minVal = points[start];
+    let maxVal = points[start];
+    for (let i = start + 1; i < end; i += 1) {
+      const v = points[i];
+      if (v < minVal) {
+        minVal = v;
+        minIdx = i;
+      }
+      if (v > maxVal) {
+        maxVal = v;
+        maxIdx = i;
+      }
+    }
+    if (minIdx === maxIdx) {
+      samples.push({ index: minIdx, value: minVal });
+    } else if (minIdx < maxIdx) {
+      samples.push({ index: minIdx, value: minVal });
+      samples.push({ index: maxIdx, value: maxVal });
+    } else {
+      samples.push({ index: maxIdx, value: maxVal });
+      samples.push({ index: minIdx, value: minVal });
+    }
+  }
+
+  const lastIdx = points.length - 1;
+  samples.push({ index: lastIdx, value: points[lastIdx] });
+  return { samples, min, max };
+}
+
+const EquityMiniChart = React.memo(function EquityMiniChart({
   points,
   initialCapital,
 }: {
   points: number[];
   initialCapital: number;
 }) {
-  if (points.length === 0) return null;
   const width = 180;
   const height = 54;
   const padX = 5;
   const padY = 6;
-  const values = points.length === 1 ? [points[0], initialCapital] : points;
-  let min = Math.min(...values, initialCapital);
-  let max = Math.max(...values, initialCapital);
-  if (!(max > min)) {
-    min -= 1;
-    max += 1;
-  }
-  const span = max - min;
-  const xAt = (index: number) =>
-    points.length === 1
-      ? width - padX
-      : padX + (index / (points.length - 1)) * (width - padX * 2);
-  const yAt = (value: number) => padY + (1 - (value - min) / span) * (height - padY * 2);
-  const polyline = points
-    .map((value, index) => `${xAt(index).toFixed(2)},${yAt(value).toFixed(2)}`)
-    .join(" ");
-  const last = points[points.length - 1];
-  const positive = last >= initialCapital;
+
+  const geometry = React.useMemo(() => {
+    if (points.length === 0) return null;
+    const { samples, min: rawMin, max: rawMax } = downsampleEquity(points, initialCapital);
+    let min = rawMin;
+    let max = rawMax;
+    if (!(max > min)) {
+      min -= 1;
+      max += 1;
+    }
+    const span = max - min;
+    const denom = Math.max(1, points.length - 1);
+    const xAt = (index: number) =>
+      points.length === 1 ? width - padX : padX + (index / denom) * (width - padX * 2);
+    const yAt = (value: number) => padY + (1 - (value - min) / span) * (height - padY * 2);
+    const coords: string[] = new Array(samples.length);
+    for (let i = 0; i < samples.length; i += 1) {
+      const sample = samples[i];
+      coords[i] = `${xAt(sample.index).toFixed(2)},${yAt(sample.value).toFixed(2)}`;
+    }
+    const last = points[points.length - 1];
+    return {
+      polyline: coords.join(" "),
+      last,
+      lastX: xAt(points.length - 1),
+      lastY: yAt(last),
+      baseY: yAt(initialCapital),
+    };
+  }, [points, initialCapital]);
+
+  if (!geometry) return null;
+  const positive = geometry.last >= initialCapital;
   const stroke = positive ? "#22C55E" : "#EF4444";
-  const baseY = yAt(initialCapital);
 
   return (
     <div className="mt-2 rounded-[9px] border border-line bg-black/25 px-2 pb-1 pt-1.5">
@@ -154,14 +237,14 @@ function EquityMiniChart({
         <line
           x1={padX}
           x2={width - padX}
-          y1={baseY}
-          y2={baseY}
+          y1={geometry.baseY}
+          y2={geometry.baseY}
           stroke="rgba(237,240,245,0.2)"
           strokeWidth={1}
           strokeDasharray="3 3"
         />
         <polyline
-          points={polyline}
+          points={geometry.polyline}
           fill="none"
           stroke={stroke}
           strokeWidth={1.7}
@@ -169,8 +252,8 @@ function EquityMiniChart({
           strokeLinecap="round"
         />
         <circle
-          cx={xAt(points.length - 1)}
-          cy={yAt(last)}
+          cx={geometry.lastX}
+          cy={geometry.lastY}
           r={2.5}
           fill={stroke}
         />
@@ -178,12 +261,12 @@ function EquityMiniChart({
       <div className="mt-0.5 flex items-center justify-between text-[9.5px] text-dim">
         <span>Línea base: {formatLabMoney(initialCapital, 0)}</span>
         <span className={cn("num", positive ? "text-up" : "text-down")}>
-          {formatLabSignedMoney(last - initialCapital)}
+          {formatLabSignedMoney(geometry.last - initialCapital)}
         </span>
       </div>
     </div>
   );
-}
+});
 
 function FlagsAndWarnings({
   flags,
@@ -309,8 +392,11 @@ export function LabTelemetry({
   oosError,
   onRevealOos,
 }: LabTelemetryProps) {
-  const state = metricsAtCursor(run, bars, cursor, { execution: template.execution });
-  const equityPoints = equityPointsUpTo(run, cursor);
+  const state = React.useMemo(
+    () => metricsAtCursor(run, bars, cursor, { execution: template.execution }),
+    [run, bars, cursor, template.execution],
+  );
+  const equityPoints = React.useMemo(() => equityPointsUpTo(run, cursor), [run, cursor]);
   const initialCapital = run.metrics.initialCapital;
   const oosBars = Math.max(0, bars.t.length - isBars);
   const metrics = run.metrics;
@@ -322,11 +408,11 @@ export function LabTelemetry({
       {/* Estado actual: riesgo primero */}
       <section className="rounded-[12px] border border-line bg-panel p-3">
         <SectionHeading
-          title={`Estado en la vela ${cursor}`}
+          title={`Estado en la vela ${formatLabInteger(cursor)}`}
           icon={Wallet}
           right={
             <span className="num shrink-0 text-[10.5px] text-muted">
-              {cursor} / {isBars}
+              {formatLabInteger(cursor)} / {formatLabInteger(isBars)}
             </span>
           }
         />
@@ -343,7 +429,7 @@ export function LabTelemetry({
             tone="text-fg/90"
             hint={`Garantía ${formatLabMoney((initialCapital * template.execution.marginSizing.capitalPct) / 100)} · posición ${formatLabMoney(
               (initialCapital * template.execution.marginSizing.capitalPct * template.execution.marginSizing.leverage) / 100,
-            )} · stop ${formatLabCompact(template.execution.safetyStop.value)} %`}
+            )} (capital inicial) · stop ${formatLabCompact(template.execution.safetyStop.value)} %`}
           />
         ) : (
           <MetricRow
@@ -418,7 +504,7 @@ export function LabTelemetry({
           icon={oosRevealed ? Unlock : Lock}
           right={
             <span className="num shrink-0 text-[10.5px] text-muted">
-              {oosBars} velas · 30 %
+              {formatLabInteger(oosBars)} velas · 30 %
             </span>
           }
         />
@@ -441,9 +527,9 @@ export function LabTelemetry({
         ) : (
           <div className="flex flex-col gap-2">
             <p className="text-[11px] leading-snug text-muted">
-              El tramo fuera de muestra (últimas {formatLabInteger(oosBars)} velas) está
-              congelado. Revélalo una sola vez cuando hayas terminado de estudiar el tramo
-              en muestra; no se podrá reutilizar en este experimento.
+              {oosRevealed
+                ? "El tramo fuera de muestra ya se reveló anteriormente en este experimento y no puede volver a revelarse. Consulta las métricas guardadas en el Historial."
+                : `El tramo fuera de muestra (últimas ${formatLabInteger(oosBars)} velas) está congelado. Revélalo una sola vez cuando hayas terminado de estudiar el tramo en muestra; no se podrá reutilizar en este experimento.`}
             </p>
             <Button
               type="button"
@@ -451,16 +537,20 @@ export function LabTelemetry({
               size="sm"
               className="w-full justify-center"
               onClick={onRevealOos}
-              disabled={oosLoading}
+              disabled={oosLoading || oosRevealed}
             >
               {oosLoading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : oosRevealed ? (
+                <Lock className="h-3.5 w-3.5" />
               ) : (
                 <Unlock className="h-3.5 w-3.5" />
               )}
               {oosLoading
                 ? `Revelando fuera de muestra… ${oosProgress} %`
-                : "Revelar fuera de muestra (30 %)"}
+                : oosRevealed
+                  ? "OOS ya revelado"
+                  : "Revelar fuera de muestra (30 %)"}
             </Button>
             {oosLoading ? (
               <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">

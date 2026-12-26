@@ -3,7 +3,11 @@
  * lista explícita de valores; el resultado es el producto cartesiano en orden
  * estable. Los valores se validan con los mismos límites que la UI.
  */
-import type { LabTemplate, LabTemplateParam } from "./templates.ts";
+import {
+  validateTemplateParamCoherence,
+  type LabTemplate,
+  type LabTemplateParam,
+} from "./templates.ts";
 
 export const LAB_SWEEP_MAX_COMBINATIONS = 25;
 export const LAB_SWEEP_MAX_VALUES_PER_PARAM = 8;
@@ -42,10 +46,26 @@ export function parseSweepValues(
   param: LabTemplateParam,
   text: string,
 ): { values: number[]; error: string | null } {
-  const tokens = text
-    .split(/[,;\s]+/)
-    .map((token) => token.trim())
+  const step = param.step ?? 1;
+  const isFractional = !Number.isInteger(step);
+  const chunks = text
+    .trim()
+    .replace(/;/g, " ")
+    .replace(/,(?=\s|$)/g, " ")
+    .split(/\s+/)
+    .map((chunk) => chunk.trim())
     .filter(Boolean);
+  const tokens: string[] = [];
+  for (const chunk of chunks) {
+    if (isFractional && /^-?\d+,\d+$/.test(chunk)) {
+      tokens.push(chunk.replace(",", "."));
+    } else {
+      for (const part of chunk.split(",")) {
+        const trimmed = part.trim();
+        if (trimmed) tokens.push(trimmed);
+      }
+    }
+  }
   if (tokens.length === 0) {
     return { values: [], error: "Escribe al menos un valor." };
   }
@@ -134,6 +154,13 @@ export function buildSweepPlan(
     combinations = next;
   }
   for (const combo of combinations) {
+    const coherenceError = validateTemplateParamCoherence(template, combo.params);
+    if (coherenceError) {
+      return {
+        combinations: [],
+        errors: { _general: coherenceError },
+      };
+    }
     combo.label = variedParams
       .map((item) => `${item.param.label} ${combo.varied[item.param.name]}`)
       .join(" · ");

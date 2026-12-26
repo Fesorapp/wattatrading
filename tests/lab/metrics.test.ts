@@ -1,6 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { computeMetrics, meanStepSeconds, type LabMetricsInput } from "../../src/lib/lab/engine/metrics.ts";
+import {
+  computeMetrics,
+  meanStepSeconds,
+  medianStepSeconds,
+  type LabMetricsInput,
+} from "../../src/lib/lab/engine/metrics.ts";
 import type { LabTrade } from "../../src/lib/lab/engine/types.ts";
 
 function approx(actual: number | null, expected: number, eps = 1e-6, message?: string): void {
@@ -379,4 +384,42 @@ test("meanStepSeconds usa el tramo evaluado y cae al tramo completo si hace falt
   approx(meanStepSeconds(t, 0), 4500, 1e-9, "paso medio completo");
   approx(meanStepSeconds(t, 3), 7200, 1e-9, "paso medio del tramo");
   assert.equal(meanStepSeconds([0], 0), 0);
+});
+
+test("medianStepSeconds ignora huecos de fin de semana en forex 5m y estabiliza el Sharpe", () => {
+  // 5 velas de 5m + hueco de fin de semana de 48h + 5 velas de 5m.
+  const t: number[] = [];
+  let cur = 1_700_000_000;
+  for (let i = 0; i < 6; i += 1) {
+    t.push(cur);
+    cur += 300;
+  }
+  cur += 48 * 3600;
+  for (let i = 0; i < 6; i += 1) {
+    t.push(cur);
+    cur += 300;
+  }
+  approx(medianStepSeconds(t, 0), 300, 1e-9, "mediana 5m sin distorsión por fin de semana");
+  assert.ok(meanStepSeconds(t, 0) > 10_000, "la media sí se distorsionaba por el hueco");
+  assert.equal(medianStepSeconds([0], 0), 0);
+
+  const equity = t.map((_, idx) => 1000 + (idx % 2 === 0 ? idx * 2 : idx * 2 - 1));
+  const continuousT = t.map((_, idx) => 1_700_000_000 + idx * 300);
+  const withGap = computeMetrics(
+    makeInput({
+      bars: { t, o: t.map(() => 100), c: t.map(() => 100) },
+      equity,
+      drawdownPct: equity.map(() => 0),
+      evaluatedBars: t.length,
+    }),
+  );
+  const withoutGap = computeMetrics(
+    makeInput({
+      bars: { t: continuousT, o: t.map(() => 100), c: t.map(() => 100) },
+      equity,
+      drawdownPct: equity.map(() => 0),
+      evaluatedBars: t.length,
+    }),
+  );
+  approx(withGap.metrics.sharpe, withoutGap.metrics.sharpe!, 1e-9, "Sharpe idéntico con hueco de fin de semana");
 });

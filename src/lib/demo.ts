@@ -17,6 +17,7 @@ import {
   type ExchangeId,
 } from "@/lib/catalog";
 import { rangeDef } from "@/lib/market";
+import { syntheticOrderBook, type OrderBookResponse } from "@/lib/orderBook";
 import type { UpdateStatus } from "@/lib/update";
 import type {
   AppStateData,
@@ -1096,6 +1097,19 @@ export async function demoCall<T>(
     case "fetch_market_movers": {
       await sleep(120);
       const result: MarketMovers = demoMarketMovers();
+      return result as T;
+    }
+    case "fetch_order_book": {
+      await sleep(60);
+      const symbol = String(args?.symbol ?? "BINANCE:BTCUSDT");
+      const levels = typeof args?.levels === "number" ? args.levels : 14;
+      const baseQuote = demoQuote(symbol);
+      const result: OrderBookResponse = syntheticOrderBook(
+        symbol,
+        baseQuote.price,
+        levels,
+        Date.now(),
+      );
       return result as T;
     }
     case "send_webhook": {

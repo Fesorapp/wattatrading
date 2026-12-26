@@ -55,6 +55,39 @@ export function meanStepSeconds(t: number[], tradeFromBar: number): number {
   return 0;
 }
 
+function medianPositiveDeltas(t: number[], start: number, end: number): number {
+  const count = end - start;
+  if (count < 1) return 0;
+  const buf = new Float64Array(count);
+  let valid = 0;
+  for (let i = start + 1; i <= end; i += 1) {
+    const dt = t[i] - t[i - 1];
+    if (Number.isFinite(dt) && dt > 0) {
+      buf[valid] = dt;
+      valid += 1;
+    }
+  }
+  if (valid === 0) return 0;
+  const slice = valid === count ? buf : buf.subarray(0, valid);
+  slice.sort();
+  const mid = valid >> 1;
+  return valid % 2 === 1 ? slice[mid] : (slice[mid - 1] + slice[mid]) / 2;
+}
+
+/**
+ * Paso mediano (en segundos) entre velas consecutivas del tramo evaluado.
+ * A diferencia de la media, los huecos de fin de semana (p. ej. forex 5m) no
+ * distorsionan la anualización del Sharpe ni la clasificación intradía/diario.
+ */
+export function medianStepSeconds(t: number[], tradeFromBar: number): number {
+  const n = t.length;
+  if (n < 2) return 0;
+  const start = Math.max(0, Math.min(tradeFromBar, n - 1));
+  const evaluated = medianPositiveDeltas(t, start, n - 1);
+  if (evaluated > 0) return evaluated;
+  return medianPositiveDeltas(t, 0, n - 1);
+}
+
 function computeSharpe(equity: number[], stepSeconds: number): number | null {
   if (equity.length < 3) return null;
   const returns: number[] = [];
@@ -186,7 +219,7 @@ export function computeMetrics(input: LabMetricsInput): LabMetricsResult {
     if (entryPrice > 0) buyHoldNetPct = (exitPrice / entryPrice - 1) * 100;
   }
 
-  const stepSeconds = meanStepSeconds(times, tf);
+  const stepSeconds = medianStepSeconds(times, tf);
   const sharpe = computeSharpe(equity, stepSeconds);
   const daily = stepSeconds >= 86400;
 

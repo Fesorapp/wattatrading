@@ -37,7 +37,7 @@ export function formatStopRule(
   if (stop.mode === "price") {
     if (pipSize && pipSize > 0) {
       const pips = stop.value / pipSize;
-      const pipText = formatLabNumber(pips, pips % 1 === 0 ? 0 : 1);
+      const pipText = formatLabNumber(pips, Math.abs(pips - Math.round(pips)) < 1e-6 ? 0 : 1);
       return `${pipText} pips (${formatLabCompact(stop.value, 4)}) desde la entrada`;
     }
     return `${amount} desde la entrada`;
@@ -240,7 +240,10 @@ export function metricsAtCursor(
   cursor: number,
   options: { tradeFromBar?: number; execution?: Pick<LabExecution, "forex"> } = {},
 ): LabCursorState {
-  const fromBar = Math.max(0, Math.floor(options.tradeFromBar ?? 0));
+  const fromBar = Math.max(
+    0,
+    Math.floor(Number.isFinite(options.tradeFromBar) ? (options.tradeFromBar as number) : 0),
+  );
   const relative = Math.max(0, Math.round(Number.isFinite(cursor) ? cursor : 1) - 1);
   const bar = fromBar + relative;
   const equityIndex = relative;
@@ -275,8 +278,9 @@ export function equityPointsUpTo(
   cursor: number,
   tradeFromBar = 0,
 ): number[] {
-  const from = Math.max(0, Math.floor(tradeFromBar));
-  const end = Math.max(0, Math.min(run.equity.length, Math.round(cursor) - from));
+  const from = Math.max(0, Math.floor(Number.isFinite(tradeFromBar) ? tradeFromBar : 0));
+  const safeCursor = Math.round(Number.isFinite(cursor) ? cursor : from + 1);
+  const end = Math.max(0, Math.min(run.equity.length, safeCursor - from));
   return run.equity.slice(0, end);
 }
 
@@ -427,9 +431,9 @@ export interface LabEventDescription {
 }
 
 function exitReasonTitle(reason: string): string {
-  if (reason === "liquidation") return "Liquidación";
-  if (reason === "safety_stop") return "Stop de seguridad";
   switch (reason) {
+    case "liquidation":
+      return "Liquidación";
     case "safety_stop":
       return "Stop de seguridad";
     case "signal":
@@ -448,7 +452,7 @@ function exitReasonTitle(reason: string): string {
 }
 
 function exitResultText(pnl: number, pnlR: number): string {
-  return `Resultado: ${formatLabSignedMoney(pnl)} (${formatLabR(pnlR, false)}).`;
+  return `Resultado: ${formatLabSignedMoney(pnl)} (${formatLabR(pnlR, true)}).`;
 }
 
 /**
@@ -647,6 +651,13 @@ export function describeLabFlags(
           flag,
           tone: "down",
           text: "La simulación se detuvo al alcanzar la caída máxima permitida.",
+        });
+        break;
+      case "pf_infinite":
+        notices.push({
+          flag,
+          tone: "neutral",
+          text: "Profit factor infinito: no hubo operaciones perdedoras en el tramo.",
         });
         break;
       default:

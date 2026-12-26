@@ -1805,7 +1805,9 @@ export function PriceChart({
     if (!series || !volumeSeries || !live) return;
 
     let volumeDelta = 0;
-    if (typeof live.volume === "number" && Number.isFinite(live.volume)) {
+    if (typeof live.volumeDelta === "number" && Number.isFinite(live.volumeDelta)) {
+      volumeDelta = Math.max(0, live.volumeDelta);
+    } else if (typeof live.volume === "number" && Number.isFinite(live.volume)) {
       const previous = previousVolumeRef.current;
       if (previous != null && live.volume > previous) {
         volumeDelta = live.volume - previous;

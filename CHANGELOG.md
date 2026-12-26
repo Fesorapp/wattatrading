@@ -4,6 +4,28 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.4.3] — 2026-12-26
+
+### Añadido — Tiempo real cripto, Bar Replay y DOM L2 en el Visor (2026-12-26)
+
+- **WebSocket cripto en tiempo real con watchdog** (`src/lib/binanceStream.ts`, `App.tsx`, `ChartViewer.tsx`, `src-tauri/tauri.conf.json`): un único socket para `BINANCE:*` (`data-stream.binance.vision`) y `BINANCE_FUTURES:*` (`fstream.binance.com`), deduplicación de `aggTrade.a` y `bookTicker.u`, *watchdog* de 15 s (pausa ticks y alertas si se queda mudo y resincroniza velas al volver), volumen en tiempo real (`volumeDelta`) e indicador `WS…` / `LIVE` / `RECONECTANDO`. Fallback REST oficial a `data-api.binance.vision` en `exchanges.rs` y `market.rs`.
+- **Velas semanales en vivo (`1wk`)** (`src/lib/live.ts`): los ticks se anclan al inicio de la última vela semanal (p. ej. lunes UTC en Binance).
+- **Bar Replay en el gráfico principal** (`src/lib/chartReplay.ts`, `ChartReplayBar.tsx`, `ChartViewer.tsx`): anclado por timestamp con búsqueda binaria, velocidades `1×/2×/5×/10×`, slider y paso a paso (`Replay · Solo gráfico`), recortando velas, `adjClose`, eventos y Open Interest antes de dibujar o evaluar indicadores/scripts para evitar fugas de futuro.
+- **Libro de órdenes L2 (DOM, solo lectura)** (`src/lib/orderBook.ts`, `OrderBookPanel.tsx`, `market.rs`, `exchanges.rs`, `lib.rs`): profundidad acumulada, spread exacto sin ruido IEEE-754 e *imbalance* para Binance Spot/Futuros, Coinbase y Bybit. Recorte previo a caché en Coinbase para evitar guardar JSONs de ~4 MB.
+- **Alertas en 1 clic sobre líneas dibujadas** (`types.ts`, `drawings.ts`, `ChartViewer.tsx`): botón de campana en Objetos del gráfico con `cooldown` de 30 s (`alertId` vinculado) y limpieza automática al borrar o usar el borrador.
+- **Cuentas exactas en punto fijo** (`src/lib/lab/engine/fixed.ts`, `src/lib/wrun/strategy.ts`): `FixedCashLedger` en pico-unidades (`10⁻¹²` con `BigInt`) para caja y comisiones sin deriva decimal.
+
+### Corregido y mejorado — Auditoría integral del Laboratorio (2026-12-26)
+
+- **Motor, broker y compilador WASM** (`compiler.ts`, `strategy.ts`, `core.ts`, `worker.ts`, `client.ts`, `metrics.ts`): caché LRU (64) con normalización CRLF y `WebAssembly.compile()` asíncrono; caché de módulos compilados en el worker para barridos; soporte de `AbortSignal`/`cancelLabRun`; eliminación de *look-ahead* en `safetyStop` por ATR (`atr[i - 1]`); `closePositionAtMarket("fin")` ahora actualiza `equity[last]` y `drawdownPct[last]`; liquidación con margen respeta stops más cercanos y no deja saldo negativo al 100 %; `basis` JPY con precio de entrada; objetivo límite sin deslizamiento de mercado; inversión segura con mismo `orderId` o `units <= 0`; `stop` vs `trail`, `stop-limit`, `close(id)`, `closeAll() + entry`, `position(7)` en `O(1)` y Sharpe con mediana de paso (`medianStepSeconds`).
+- **Builder, plantillas, barrido y seguridad OOS** (`builder.ts`, `templates.ts`, `sweep.ts`, `serviceCore.ts`, `service.ts`, `history.ts`, `tools.ts`, `replay.ts`): `initialCapital` preservado en estrategias locales; filtro de tendencia actualizado antes del calentamiento y visible (`output("tendencia")`); Tokyo Fix cierra también si falta la vela `01:55 UTC`; `rapida < lenta` en `cruce-emas-2atr`; comas decimales en español en barridos; verificación estricta de `sha256` y longitud en OOS/replay con bloqueo concurrente; compatibilidad `spot`/`forex` también en estrategias locales; y progreso continuo IS+OOS.
+- **Backend Rust** (`src-tauri/src/lab.rs`): `import_dir_with_experiments` prioriza `experiments/` y `lab/experiments/`; `is_expected_forex_gap` acota días en fines de semana, rollover y festivos; `write_atomic` con temporales únicos y `REGISTRY_LOCK`; detección de `retCode != 0` en Bybit, fallback `data-api.binance.vision`, propagación de errores en páginas 2..N y rechazo claro de `1mo`; comandos pesados `async` con `spawn_blocking`, parseo NDJSON directo a columnas, cliente HTTP compartido y límites de tamaño.
+- **UI y experiencia visual del Laboratorio** (`src/components/lab/*`): `EquityMiniChart` iterativo con *downsampling* (evita *stack overflow* en 374k velas); saltos `> 60` velas con `setData()`, auto-seguimiento (**Seguir vela**), líneas horizontales de **Entrada** y **Stop** en vivo y marcadores de salida corta corregidos; botón **Cancelar** en overlays, bloqueo `inert` del fondo, persistencia de configuración, eventos clickeables y cabecera de reglas colapsable en `DecisionConsole`, botón **Operación anterior** (`Mayús + ←/→`), **modo comparativa lado a lado (2–3 experimentos)** en el Historial, corrección del falso aviso en Forex `0.3.0`, y creador de estrategias con cabecera/pie fijos sin destellos de `NaN`.
+
+### Verificado (2026-12-26)
+
+- `npm run lab:test`: **119/119**; `npm run indicators:test`: **11/11**; `tests/live/opentick-ideas.test.ts`: **6/6**; `cargo test`: **90/90** (0 warnings); `npx tsc -b`: 0 errores; `oxlint`: 0 errores; `npm run build`: correcto.
+
 ## [0.4.2] — 2026-12-24
 
 ### Añadido — Creador de estrategias local en el Laboratorio (2026-12-24)

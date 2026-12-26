@@ -4,7 +4,7 @@
 // respuestas, taxonomía de símbolos y catálogo popular. La red y la caché viven
 // en `market.rs`.
 
-use crate::models::{Candle, OpenInterestPoint, Quote, SearchResult};
+use crate::models::{Candle, OpenInterestPoint, OrderBookLevel, Quote, SearchResult};
 use crate::upstream::encode_component;
 use serde_json::Value;
 
@@ -65,9 +65,88 @@ pub const EXCHANGES: &[ExchangeMeta] = &[
 ];
 
 const BINANCE_BASE: &str = "https://api.binance.com";
+const BINANCE_VISION_BASE: &str = "https://data-api.binance.vision";
 const BINANCE_FUTURES_BASE: &str = "https://fapi.binance.com";
 const COINBASE_BASE: &str = "https://api.exchange.coinbase.com";
 const BYBIT_BASE: &str = "https://api.bybit.com";
+
+/// Respaldo oficial de solo lectura de Binance Spot si `api.binance.com` falla o bloquea.
+pub fn binance_vision_fallback_url(url: &str) -> Option<String> {
+    url.strip_prefix(BINANCE_BASE)
+        .map(|rest| format!("{BINANCE_VISION_BASE}{rest}"))
+}
+
+/// URL pública del libro de órdenes L2 según el exchange.
+pub fn order_book_url(exchange: Exchange, raw: &str, levels: u32) -> Result<String, String> {
+    let want = levels.clamp(1, 50);
+    let sym = encode_component(raw);
+    match exchange {
+        Exchange::Binance => {
+            let limit = [5, 10, 20, 50]
+                .into_iter()
+                .find(|x| *x >= want)
+                .unwrap_or(50);
+            Ok(format!("{BINANCE_BASE}/api/v3/depth?symbol={sym}&limit={limit}"))
+        }
+        Exchange::BinanceFutures => {
+            let limit = [5, 10, 20, 50]
+                .into_iter()
+                .find(|x| *x >= want)
+                .unwrap_or(50);
+            Ok(format!("{BINANCE_FUTURES_BASE}/fapi/v1/depth?symbol={sym}&limit={limit}"))
+        }
+        Exchange::Coinbase => Ok(format!("{COINBASE_BASE}/products/{sym}/book?level=2")),
+        Exchange::Bybit => Ok(format!(
+            "{BYBIT_BASE}/v5/market/orderbook?category=spot&symbol={sym}&limit={want}"
+        )),
+        Exchange::BybitFutures => Ok(format!(
+            "{BYBIT_BASE}/v5/market/orderbook?category=linear&symbol={sym}&limit={want}"
+        )),
+        Exchange::Yahoo => Err("El libro de órdenes L2 solo está disponible para exchanges cripto.".to_string()),
+    }
+}
+
+fn parse_book_levels(arr: Option<&Vec<Value>>, limit: usize) -> Vec<OrderBookLevel> {
+    let Some(rows) = arr else {
+        return Vec::new();
+    };
+    rows.iter()
+        .filter_map(|row| {
+            let pair = row.as_array()?;
+            let price = pair.first()?.as_str()?.parse::<f64>().ok()?;
+            let size = pair.get(1)?.as_str()?.parse::<f64>().ok()?;
+            if price.is_finite() && price > 0.0 && size.is_finite() && size >= 0.0 {
+                Some(OrderBookLevel { price, size })
+            } else {
+                None
+            }
+        })
+        .take(limit)
+        .collect()
+}
+
+/// Parsea el libro L2 devuelto por Binance, Coinbase o Bybit.
+pub fn parse_order_book(
+    exchange: Exchange,
+    body: &Value,
+    levels: u32,
+) -> (Vec<OrderBookLevel>, Vec<OrderBookLevel>) {
+    let limit = levels.clamp(1, 50) as usize;
+    match exchange {
+        Exchange::Binance | Exchange::BinanceFutures | Exchange::Coinbase => (
+            parse_book_levels(body.get("bids").and_then(Value::as_array), limit),
+            parse_book_levels(body.get("asks").and_then(Value::as_array), limit),
+        ),
+        Exchange::Bybit | Exchange::BybitFutures => {
+            let result = body.get("result").unwrap_or(body);
+            (
+                parse_book_levels(result.get("b").and_then(Value::as_array), limit),
+                parse_book_levels(result.get("a").and_then(Value::as_array), limit),
+            )
+        }
+        Exchange::Yahoo => (Vec::new(), Vec::new()),
+    }
+}
 
 const QUOTE_SUFFIXES: &[&str] = &[
     "FDUSD", "USDT", "USDC", "BUSD", "USD", "BTC", "ETH", "EUR", "TRY",
@@ -1608,5 +1687,45 @@ mod tests {
         // Sin sumOpenInterestValue cae a sumOpenInterest.
         assert_eq!(points[2].value, 2.0);
         assert!(parse_binance_open_interest(&json!({"msg": "error"})).is_empty());
+    }
+
+    #[test]
+    fn builds_vision_fallback_and_parses_order_books() {
+        assert_eq!(
+            binance_vision_fallback_url("https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=10").as_deref(),
+            Some("https://data-api.binance.vision/api/v3/depth?symbol=BTCUSDT&limit=10")
+        );
+        assert_eq!(binance_vision_fallback_url("https://fapi.binance.com/fapi/v1/depth"), None);
+
+        assert!(order_book_url(Exchange::Yahoo, "AAPL", 10).is_err());
+        assert_eq!(
+            order_book_url(Exchange::Binance, "BTCUSDT", 14).unwrap(),
+            "https://api.binance.com/api/v3/depth?symbol=BTCUSDT&limit=20"
+        );
+        assert!(order_book_url(Exchange::Coinbase, "BTC-USD", 10)
+            .unwrap()
+            .contains("/products/BTC-USD/book?level=2"));
+        assert!(order_book_url(Exchange::BybitFutures, "BTCUSDT", 15)
+            .unwrap()
+            .contains("category=linear&symbol=BTCUSDT&limit=15"));
+
+        let binance_body = json!({
+            "bids": [["95000.1", "1.5"], ["95000.0", "2.0"], ["0", "1.0"]],
+            "asks": [["95000.2", "0.8"], ["95000.3", "1.2"]]
+        });
+        let (bids, asks) = parse_order_book(Exchange::Binance, &binance_body, 10);
+        assert_eq!(bids.len(), 2);
+        assert_eq!(bids[0].price, 95000.1);
+        assert_eq!(asks[0].size, 0.8);
+
+        let bybit_body = json!({
+            "result": {
+                "b": [["3000.5", "4.0"]],
+                "a": [["3000.6", "3.5"]]
+            }
+        });
+        let (bb, ba) = parse_order_book(Exchange::Bybit, &bybit_body, 5);
+        assert_eq!(bb.len(), 1);
+        assert_eq!(ba[0].price, 3000.6);
     }
 }

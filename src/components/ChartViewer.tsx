@@ -43,6 +43,7 @@ import {
   Plus,
   Redo2,
   RefreshCw,
+  RotateCcw,
   Rows3,
   Search,
   SeparatorVertical,
@@ -67,7 +68,22 @@ import { WindowControls } from "@/components/TitleBar";
 import { ResizeHandle } from "@/components/ResizeHandle";
 import { IndicatorParamInput } from "@/components/IndicatorParamInput";
 import { IndicatorSettingsWindow } from "@/components/IndicatorSettingsWindow";
-import { MAX_ALERTS } from "@/lib/alerts";
+import { MAX_ALERTS, createAlertRule } from "@/lib/alerts";
+import type { StreamStatus } from "@/lib/binanceStream";
+import {
+  initialChartReplay,
+  reanchorChartReplay,
+  seekChartReplay,
+  setChartReplaySpeed,
+  sliceBarsForReplay,
+  startChartReplay,
+  stepChartReplay,
+  stopChartReplay,
+  togglePlayChartReplay,
+  type ChartReplayState,
+} from "@/lib/chartReplay";
+import { ChartReplayBar } from "@/components/ChartReplayBar";
+import { OrderBookPanel } from "@/components/OrderBookPanel";
 import { DataExplorer } from "@/components/DataExplorer";
 import { PositionSizeDialog } from "@/components/PositionSizeDialog";
 import {
@@ -727,6 +743,8 @@ export interface ChartViewerProps {
   onChangeAlertChannels?: (next: AlertChannelSettings) => void;
   onClearAlertLog?: () => void;
   pushToast?: (tone: ToastTone, title: string, description?: string) => void;
+  /** Estado del stream WebSocket en vivo (Binance Spot). */
+  streamStatus?: StreamStatus;
 }
 
 export function ChartViewer({
@@ -760,6 +778,7 @@ export function ChartViewer({
   onChangeAlertChannels,
   onClearAlertLog,
   pushToast,
+  streamStatus = "off",
 }: ChartViewerProps) {
   const [tool, setTool] = React.useState<DrawingTool>("cursor");
   const [openGroup, setOpenGroup] = React.useState<{
@@ -818,6 +837,69 @@ export function ChartViewer({
     top: 6,
   });
   const [clearArmed, setClearArmed] = React.useState(false);
+  const [domOpen, setDomOpen] = React.useState(false);
+  const [replay, setReplay] = React.useState<ChartReplayState>(() => initialChartReplay());
+
+  // Reinicia el replay al cambiar de símbolo o temporalidad.
+  React.useEffect(() => {
+    setReplay(initialChartReplay());
+  }, [symbol, interval]);
+
+  // Re-ancla el replay por timestamp si llegan velas nuevas o se recorta el histórico.
+  React.useEffect(() => {
+    if (!data?.candles.length) return;
+    setReplay((prev) => (prev.status === "off" ? prev : reanchorChartReplay(prev, data.candles)));
+  }, [data?.candles]);
+
+  // Avance automático cuando el replay está reproduciendo.
+  React.useEffect(() => {
+    if (replay.status !== "playing" || !data?.candles.length) return;
+    const candles = data.candles;
+    const timer = window.setInterval(() => {
+      setReplay((prev) => stepChartReplay(prev, candles));
+    }, 650);
+    return () => window.clearInterval(timer);
+  }, [replay.status, data?.candles]);
+
+  // Datos recortados antes de pasar a PriceChart, leyenda, métricas y scripts:
+  // evita cualquier fuga de datos futuros (velas, adjClose, eventos y openInterest) en Replay.
+  const chartData = React.useMemo(() => {
+    if (!data || replay.status === "off") return data;
+    const sliced = sliceBarsForReplay(data.candles, replay);
+    const cutoff = sliced.length > 0 ? sliced[sliced.length - 1].time : 0;
+    return {
+      ...data,
+      candles: [...sliced],
+      ...(data.adjClose ? { adjClose: data.adjClose.slice(0, sliced.length) } : {}),
+      ...(data.events ? { events: data.events.filter((ev) => ev.time <= cutoff) } : {}),
+      ...(data.openInterest
+        ? { openInterest: data.openInterest.filter((pt) => pt.time <= cutoff) }
+        : {}),
+    };
+  }, [data, replay]);
+  const effectiveLive = replay.status === "off" ? live : null;
+
+  const replayBarLabel = React.useMemo(() => {
+    if (!data || replay.status === "off") return null;
+    const bar = data.candles[Math.min(replay.cursor, data.candles.length - 1)];
+    if (!bar) return null;
+    const d = new Date(bar.time * 1000);
+    return Number.isNaN(d.getTime())
+      ? null
+      : d.toLocaleString("es-ES", {
+          day: "2-digit",
+          month: "short",
+          hour: "2-digit",
+          minute: "2-digit",
+        });
+  }, [data, replay.status, replay.cursor]);
+
+  const toggleReplay = React.useCallback(() => {
+    if (!data?.candles.length) return;
+    setReplay((prev) =>
+      prev.status === "off" ? startChartReplay(data.candles) : stopChartReplay(),
+    );
+  }, [data?.candles]);
   const [templateName, setTemplateName] = React.useState("");
   const [templateNotice, setTemplateNotice] = React.useState<string | null>(null);
   const [hover, setHover] = React.useState<ChartHoverInfo | null>(null);
@@ -965,8 +1047,8 @@ export function ChartViewer({
   const intraday = INTERVAL_SECONDS[interval] < 86_400;
 
   const bars = React.useMemo<ChartBar[]>(
-    () => (data ? prepareBars(data.candles, intraday, data.openInterest) : []),
-    [data, intraday],
+    () => (chartData ? prepareBars(chartData.candles, intraday, chartData.openInterest) : []),
+    [chartData, intraday],
   );
   const candleBars = React.useMemo<Candle[]>(
     () =>
@@ -986,7 +1068,7 @@ export function ChartViewer({
   const legendLiveBar = React.useMemo<ChartBar | null>(() => {
     const last = bars[bars.length - 1];
     if (!last) return null;
-    if (!live) return last;
+    if (!effectiveLive) return last;
     const update = applyLiveTick(
       {
         time: last.time as number | string,
@@ -997,7 +1079,11 @@ export function ChartViewer({
         close: last.close,
         volume: last.volume,
       },
-      { price: live.price, at: live.at, volumeDelta: 0 },
+      {
+        price: effectiveLive.price,
+        at: effectiveLive.at,
+        volumeDelta: effectiveLive.volumeDelta ?? 0,
+      },
       interval,
     );
     if (!update) return last;
@@ -1186,8 +1272,29 @@ export function ChartViewer({
     [drawingsKey, onUpdateSettings],
   );
 
+  const unlinkAlerts = React.useCallback(
+    (alertIds: string[], drawingIds?: string[]) => {
+      if (!onChangeAlerts || !alerts) return;
+      const dropIds = new Set(alertIds);
+      const dropDrawings = new Set(drawingIds ?? []);
+      if (dropIds.size === 0 && dropDrawings.size === 0) return;
+      const next = alerts.filter(
+        (rule) =>
+          !dropIds.has(rule.id) &&
+          !(
+            rule.condition.type === "drawing_cross" &&
+            rule.condition.drawingId != null &&
+            dropDrawings.has(rule.condition.drawingId)
+          ),
+      );
+      if (next.length !== alerts.length) onChangeAlerts(next);
+    },
+    [alerts, onChangeAlerts],
+  );
+
   const handleEraseDrawing = React.useCallback(
     (id: string) => {
+      const target = drawingsRef.current.find((drawing) => drawing.id === id);
       setUndoStack((stack) => pushSnapshot(stack, drawingsRef.current));
       setRedoStack([]);
       onUpdateSettings((current) => {
@@ -1198,8 +1305,9 @@ export function ChartViewer({
         else delete chartDrawings[drawingsKey];
         return { chartDrawings };
       });
+      unlinkAlerts(target?.alertId ? [target.alertId] : [], [id]);
     },
-    [drawingsKey, onUpdateSettings],
+    [drawingsKey, onUpdateSettings, unlinkAlerts],
   );
 
   const handleUndo = React.useCallback(() => {
@@ -1220,10 +1328,15 @@ export function ChartViewer({
 
   const handleClearDrawings = React.useCallback(() => {
     if (drawingsRef.current.length === 0) return;
+    const linked = drawingsRef.current
+      .map((drawing) => drawing.alertId)
+      .filter((id): id is string => typeof id === "string" && id.length > 0);
+    const ids = drawingsRef.current.map((drawing) => drawing.id);
     setUndoStack((stack) => pushSnapshot(stack, drawingsRef.current));
     setRedoStack([]);
     applyDrawings([]);
-  }, [applyDrawings]);
+    unlinkAlerts(linked, ids);
+  }, [applyDrawings, unlinkAlerts]);
 
   const handleToggleDrawingHidden = React.useCallback(
     (id: string) => {
@@ -1249,8 +1362,9 @@ export function ChartViewer({
 
   const handleDuplicateDrawing = React.useCallback(
     (drawing: Drawing) => {
+      const { alertId: _discardAlert, ...rest } = drawing;
       const clone: Drawing = {
-        ...drawing,
+        ...rest,
         id: uid("drw"),
         points: drawing.points.map((point) => ({
           time: typeof point.time === "object" ? { ...point.time } : point.time,
@@ -1266,9 +1380,76 @@ export function ChartViewer({
 
   const handleRemoveDrawing = React.useCallback(
     (id: string) => {
+      const target = drawingsRef.current.find((drawing) => drawing.id === id);
       commitDrawings((list) => list.filter((drawing) => drawing.id !== id));
+      unlinkAlerts(target?.alertId ? [target.alertId] : [], [id]);
     },
-    [commitDrawings],
+    [commitDrawings, unlinkAlerts],
+  );
+
+  const ALERTABLE_DRAWINGS = React.useMemo(
+    () => new Set<Drawing["kind"]>(["horizontal", "horizontal_ray", "trend", "ray", "extended"]),
+    [],
+  );
+
+  const linkedAlertFor = React.useCallback(
+    (drawing: Drawing): AlertRule | undefined =>
+      alerts?.find(
+        (rule) =>
+          (drawing.alertId != null && rule.id === drawing.alertId) ||
+          (rule.condition.type === "drawing_cross" &&
+            rule.condition.drawingId === drawing.id),
+      ),
+    [alerts],
+  );
+
+  const handleToggleDrawingAlert = React.useCallback(
+    (drawing: Drawing) => {
+      if (!onChangeAlerts || !alerts) return;
+      const existing = linkedAlertFor(drawing);
+      if (existing) {
+        unlinkAlerts([existing.id], [drawing.id]);
+        commitDrawings((list) =>
+          list.map((item) =>
+            item.id === drawing.id ? { ...item, alertId: undefined } : item,
+          ),
+        );
+        pushToast?.("info", "Alerta desvinculada");
+        return;
+      }
+      if (alerts.length >= MAX_ALERTS) {
+        pushToast?.("warning", "Límite de alertas alcanzado", `Máximo ${MAX_ALERTS} reglas.`);
+        return;
+      }
+      const kind =
+        drawing.kind === "horizontal" ||
+        drawing.kind === "horizontal_ray" ||
+        drawing.kind === "trend" ||
+        drawing.kind === "ray" ||
+        drawing.kind === "extended"
+          ? drawing.kind
+          : null;
+      if (!kind || drawing.points.length === 0) return;
+      const rule = createAlertRule({
+        symbol,
+        condition: {
+          type: "drawing_cross",
+          drawingId: drawing.id,
+          direction: "either",
+        },
+        recurrence: "always",
+        cooldownSec: 30,
+        channels: ["toast", "sound"],
+      });
+      onChangeAlerts([rule, ...alerts]);
+      commitDrawings((list) =>
+        list.map((item) =>
+          item.id === drawing.id ? { ...item, alertId: rule.id } : item,
+        ),
+      );
+      pushToast?.("success", "Alerta creada sobre la línea", `${prettySymbol(symbol)} · cooldown 30 s`);
+    },
+    [alerts, commitDrawings, linkedAlertFor, onChangeAlerts, pushToast, symbol, unlinkAlerts],
   );
 
   const stayInModeRef = React.useRef(settings.drawingTools.stayInMode);
@@ -1322,6 +1503,7 @@ export function ChartViewer({
         setOpenGroup(null);
         setObjectsOpen(false);
         setClearArmed(false);
+        setDomOpen(false);
         setTool("cursor");
         return;
       }
@@ -2440,6 +2622,64 @@ export function ChartViewer({
             <Database className="h-3.5 w-3.5" />
             Datos
           </Button>
+          <Button
+            variant={replay.status === "off" ? "outline" : "default"}
+            size="sm"
+            onClick={toggleReplay}
+            disabled={!data?.candles.length}
+            title="Bar Replay: ocultar velas futuras y avanzar paso a paso (solo gráfico)"
+            className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
+          >
+            <RotateCcw className="h-3.5 w-3.5" />
+            Replay
+          </Button>
+          <Button
+            variant={domOpen ? "default" : "outline"}
+            size="sm"
+            onClick={() => setDomOpen((open) => !open)}
+            title="Libro de órdenes L2 (solo lectura para cripto)"
+            className="max-lg:h-8 max-lg:px-2.5 max-lg:text-[12px]"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            DOM
+          </Button>
+          {streamStatus === "live" ||
+          streamStatus === "reconnecting" ||
+          streamStatus === "connecting" ? (
+            <span
+              className={cn(
+                "inline-flex h-7 items-center gap-1.5 rounded-[8px] border px-2 text-[10px] font-semibold uppercase tracking-[0.06em]",
+                streamStatus === "live"
+                  ? "border-up/35 bg-up/10 text-up"
+                  : streamStatus === "connecting"
+                    ? "border-brand/35 bg-brand/10 text-brand"
+                    : "border-[#F59E0B]/35 bg-[#F59E0B]/10 text-[#FBBF24]",
+              )}
+              title={
+                streamStatus === "live"
+                  ? "WebSocket en tiempo real de Binance activo"
+                  : streamStatus === "connecting"
+                    ? "Conectando al WebSocket de Binance…"
+                    : "Stream en silencio: reconectando y pausando ticks en vivo"
+              }
+            >
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 rounded-full",
+                  streamStatus === "live"
+                    ? "bg-up animate-pulse"
+                    : streamStatus === "connecting"
+                      ? "bg-brand animate-pulse"
+                      : "bg-[#FBBF24]",
+                )}
+              />
+              {streamStatus === "live"
+                ? "LIVE"
+                : streamStatus === "connecting"
+                  ? "WS…"
+                  : "RECONECTANDO"}
+            </span>
+          ) : null}
           <span className="hidden max-lg:contents">
             <Button
               variant="outline"
@@ -2866,6 +3106,35 @@ export function ChartViewer({
                             <LockOpen className="h-3.5 w-3.5" />
                           )}
                         </button>
+                        {ALERTABLE_DRAWINGS.has(drawing.kind) && onChangeAlerts ? (() => {
+                          const hasAlert = Boolean(linkedAlertFor(drawing));
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => handleToggleDrawingAlert(drawing)}
+                              title={
+                                hasAlert
+                                  ? "Quitar alerta de cruce"
+                                  : "Crear alerta de cruce en 1 clic"
+                              }
+                              aria-label={
+                                hasAlert
+                                  ? "Quitar alerta de cruce"
+                                  : "Crear alerta de cruce en 1 clic"
+                              }
+                              className={cn(
+                                ICON_BUTTON,
+                                hasAlert && "text-brand",
+                              )}
+                            >
+                              {hasAlert ? (
+                                <BellRing className="h-3.5 w-3.5" />
+                              ) : (
+                                <Bell className="h-3.5 w-3.5" />
+                              )}
+                            </button>
+                          );
+                        })() : null}
                         <button
                           type="button"
                           onClick={() => handleDuplicateDrawing(drawing)}
@@ -2909,13 +3178,13 @@ export function ChartViewer({
                   Reintentar
                 </Button>
               </div>
-            ) : data ? (
+            ) : chartData ? (
               <PriceChart
-                data={data}
+                data={chartData}
                 interval={interval}
                 loading={loading}
-                live={live}
-                viewKey={`${symbol}|${dataRange}|${interval}`}
+                live={effectiveLive}
+                viewKey={`${symbol}|${dataRange}|${interval}|${replay.status === "off" ? "live" : "replay"}`}
                 workspace={workspace}
                 display={display}
                 appearanceKey={appearanceKey}
@@ -2931,6 +3200,37 @@ export function ChartViewer({
                 Cargando {prettySymbol(symbol)} · {rangeKey}…
               </div>
             )}
+
+            {domOpen ? (
+              <div className="absolute right-[76px] top-3 z-30 max-lg:right-2">
+                <OrderBookPanel
+                  key={symbol}
+                  symbol={symbol}
+                  onClose={() => setDomOpen(false)}
+                />
+              </div>
+            ) : null}
+
+            {replay.status !== "off" && data ? (
+              <div className="pointer-events-auto absolute bottom-9 left-1/2 z-30 -translate-x-1/2">
+                <ChartReplayBar
+                  state={replay}
+                  totalBars={data.candles.length}
+                  currentLabel={replayBarLabel}
+                  onTogglePlay={() => setReplay((prev) => togglePlayChartReplay(prev))}
+                  onStep={(delta) =>
+                    setReplay((prev) => stepChartReplay(prev, data.candles, delta))
+                  }
+                  onSpeed={(speed) =>
+                    setReplay((prev) => setChartReplaySpeed(prev, speed))
+                  }
+                  onSeek={(index) =>
+                    setReplay((prev) => seekChartReplay(prev, data.candles, index))
+                  }
+                  onExit={() => setReplay(stopChartReplay())}
+                />
+              </div>
+            ) : null}
 
             {data && !error ? (
               <div className="pointer-events-none absolute left-3 top-2.5 z-10 max-w-[calc(100%-150px)] max-lg:left-2 max-lg:top-2 max-lg:max-w-[calc(100%-74px)]">
@@ -3090,7 +3390,12 @@ export function ChartViewer({
             ) : null}
 
             {tool !== "cursor" && data && !error ? (
-              <div className="pointer-events-none absolute bottom-9 left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-panel/90 px-3 py-1 text-[10.5px] text-muted shadow-[var(--shadow-panel)] max-lg:bottom-8 max-lg:left-2 max-lg:right-2 max-lg:translate-x-0 max-lg:flex-wrap max-lg:justify-center max-lg:whitespace-normal max-lg:rounded-[12px] max-lg:px-2.5 max-lg:py-1.5 max-lg:text-center max-lg:text-[11px] max-lg:leading-snug">
+              <div
+                className={cn(
+                  "pointer-events-none absolute left-1/2 z-10 flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full border border-line bg-panel/90 px-3 py-1 text-[10.5px] text-muted shadow-[var(--shadow-panel)] max-lg:left-2 max-lg:right-2 max-lg:translate-x-0 max-lg:flex-wrap max-lg:justify-center max-lg:whitespace-normal max-lg:rounded-[12px] max-lg:px-2.5 max-lg:py-1.5 max-lg:text-center max-lg:text-[11px] max-lg:leading-snug",
+                  replay.status !== "off" ? "bottom-20 max-lg:bottom-24" : "bottom-9 max-lg:bottom-8",
+                )}
+              >
                 <span>
                   {describeToolHint(
                     tool,

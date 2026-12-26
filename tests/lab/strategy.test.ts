@@ -442,24 +442,215 @@ test("protección: stop de seguridad en la vela de entrada", () => {
   approx(broker.currentEquity(), 9950, 1e-9, "equity final");
 });
 
-test("protección: stop de seguridad en modo ATR y entrada bloqueada si el ATR no es finito", () => {
+test("protección: stop de seguridad en modo ATR sin lookahead y bloqueado si ATR <= 0 o stop <= 0", () => {
   const bars = [flat(0), bar(1, 100, 101, 99, 100), flat(2, 100)];
-  const withAtr = makeBroker(bars, {}, { safetyStop: { mode: "atr", value: 2 }, atr: [NaN, 1.5, 1] });
+  // En la apertura de la vela 1 se usa atr[0] = 1,5 (no atr[1] = 5, que sería lookahead).
+  const withAtr = makeBroker(bars, {}, { safetyStop: { mode: "atr", value: 2 }, atr: [1.5, 5, 1] });
   let stop = NaN;
   run(withAtr, bars, (i) => {
     if (i === 0) enterLong(withAtr, 1, 10);
     if (i === 1) stop = withAtr.positionStop();
   });
-  approx(stop, 97, 1e-9, "stop ATR = 100 − 2 × 1,5");
+  approx(stop, 97, 1e-9, "stop ATR = 100 − 2 × 1,5 (sin lookahead)");
   assert.equal(withAtr.hasPosition(), true);
 
-  const withoutAtr = makeBroker(bars, {}, { safetyStop: { mode: "atr", value: 2 }, atr: [NaN, NaN, 1] });
+  // Aunque atr[1] sea finito, atr[0] es NaN → bloquea entrada en vela 1.
+  const withoutAtr = makeBroker(bars, {}, { safetyStop: { mode: "atr", value: 2 }, atr: [NaN, 1.5, 1] });
   run(withoutAtr, bars, (i) => {
     if (i === 0) enterLong(withoutAtr, 1, 10);
   });
   assert.equal(withoutAtr.hasPosition(), false);
   assert.equal(withoutAtr.currentFills(), 0);
   assert.equal(withoutAtr.finish().openPosition, null);
+
+  // ATR == 0 debe bloquearse para que stop === price nunca esquive el tamaño por riesgo.
+  const zeroAtr = makeBroker(bars, {}, { riskPct: 1, safetyStop: { mode: "atr", value: 2 }, atr: [0, 1.5, 1] });
+  run(zeroAtr, bars, (i) => {
+    if (i === 0) enterLong(zeroAtr, 1, 10);
+  });
+  assert.equal(zeroAtr.hasPosition(), false);
+
+  // ATR enorme que produciría stop <= 0 en largo debe bloquearse.
+  const hugeAtr = makeBroker(bars, {}, { riskPct: 1, safetyStop: { mode: "atr", value: 2 }, atr: [60, 1.5, 1] });
+  run(hugeAtr, bars, (i) => {
+    if (i === 0) enterLong(hugeAtr, 1, 10);
+  });
+  assert.equal(hugeAtr.hasPosition(), false);
+});
+
+test("closePositionAtMarket tras afterBar actualiza equity final y nunca usa lastEquity como precio", () => {
+  const bars = [flat(0, 100), bar(1, 100, 102, 99, 101)];
+  const broker = makeBroker(bars, { initialCapital: 10_000, commissionPercent: 1, slippageBps: 10 });
+  run(broker, bars, (i) => {
+    if (i === 0) enterLong(broker, 1, 10);
+  });
+  broker.closePositionAtMarket("fin");
+  const result = broker.finish();
+  const trade = only(result);
+  approx(result.stats.finalEquity, 10_000 + trade.pnl, 1e-6, "finalEquity incluye costes de cierre");
+  approx(Number(result.equity[result.equity.length - 1]), 10_000 + trade.pnl, 1e-6, "última equity actualizada");
+
+  // Con cierre NaN, no cae a lastEquity (10 000) sino al último precio válido / avgPrice.
+  const nanBars = [flat(0, 100), bar(1, 100, 101, 99, NaN)];
+  const nanBroker = makeBroker(nanBars, { initialCapital: 10_000 });
+  run(nanBroker, nanBars, (i) => {
+    if (i === 0) enterLong(nanBroker, 1, 10);
+  });
+  nanBroker.closePositionAtMarket("fin");
+  const nanTrade = only(nanBroker.finish());
+  approx(nanTrade.exitPrice, 100, 1e-9, "fallback al último precio válido, nunca lastEquity");
+});
+
+test("inversión con mismo orderId descarta stop/limit fijos y trailExtreme previo, y respeta limitBound", () => {
+  const bars = [
+    flat(0, 100),
+    bar(1, 100, 110, 99, 108),
+    bar(2, 108, 109, 106, 107),
+    bar(3, 107, 108, 106, 107),
+  ];
+  const broker = makeBroker(bars, { slippageBps: 10 });
+  run(broker, bars, (i) => {
+    if (i === 0) {
+      enterLong(broker, 50, 10);
+      // Stop fijo (95) y trailing (5) para el largo id 50.
+      exitOrder(broker, 1, 50, NaN, 95, NaN, NaN, 5);
+    } else if (i === 1) {
+      // Inversión limitada a short con el MISMO id 50 en 108: si arrastrase stop=95
+      // cerraría de inmediato en la vela 2 (high=109 >= 95).
+      broker.command(1, -1, 50, 10, 108, NaN, NaN, NaN, NaN);
+    }
+  });
+  const result = broker.finish();
+  assert.equal(result.trades.length, 1, "el short invertido no cierra falsamente por el stop fijo del largo");
+  const flip = only(result, 0);
+  assert.equal(flip.exitReason, "inversión");
+  // Al ser inversión limitada, el cierre por inversión también respeta limitBound (sin deslizamiento).
+  approx(flip.exitPrice, 108, 1e-9, "cierre de inversión limitada sin deslizamiento");
+  assert.ok(result.openPosition && result.openPosition.qty < 0);
+});
+
+test("inversión con tamaño inválido (units <= 0) no destruye la posición existente", () => {
+  const bars = [flat(0, 100), flat(1, 100), flat(2, 100)];
+  const broker = makeBroker(bars);
+  run(broker, bars, (i) => {
+    if (i === 0) enterLong(broker, 10, 10);
+    if (i === 1) enterShort(broker, 20, 0); // qtyMode = 0 → 0 unidades
+  });
+  const result = broker.finish();
+  assert.equal(result.trades.length, 0);
+  assert.equal(result.openPosition?.qty, 10);
+});
+
+test("margen: stop de estrategia más cercano gana a liquidación y liquidación 100 % no deja saldo negativo", () => {
+  // 1. Stop de estrategia en 97 (3 %) con liquidación en 90 (10x) y safetyStop en 85 (15 %).
+  const bars1 = [flat(0, 100), bar(1, 100, 101, 88, 92)];
+  const b1 = makeBroker(
+    bars1,
+    { initialCapital: 100 },
+    { margin: { capitalPct: 10, leverage: 10 }, safetyStop: { mode: "pct", value: 15 } },
+  );
+  run(b1, bars1, (i) => {
+    if (i === 0) {
+      enterLong(b1, 1);
+      exitOrder(b1, 2, 1, NaN, 97);
+    }
+  });
+  const t1 = only(b1.finish());
+  assert.equal(t1.exitReason, "stop", "el stop de estrategia en 97 dispara antes que la liquidación en 90");
+  approx(t1.exitPrice, 97, 1e-9);
+
+  // 2. Gap bajista extremo con capitalPct = 100 % y 10x: el saldo nunca queda negativo.
+  const bars2 = [flat(0, 100), flat(1, 100), bar(2, 50, 50, 45, 48)];
+  const b2 = makeBroker(
+    bars2,
+    { initialCapital: 100, commissionPercent: 0.05, slippageBps: 2 },
+    { margin: { capitalPct: 100, leverage: 10 }, safetyStop: { mode: "pct", value: 15 }, halfSpreadBps: 1 },
+  );
+  run(b2, bars2, (i) => {
+    if (i === 0) enterLong(b2, 1);
+  });
+  const r2 = b2.finish();
+  const t2 = only(r2);
+  assert.equal(t2.exitReason, "liquidación");
+  assert.ok(r2.stats.finalEquity >= 0, `equity no negativa: ${r2.stats.finalEquity}`);
+  approx(r2.stats.finalEquity, 100 + t2.pnl, 1e-6, "identidad contable preservada");
+});
+
+test("etiqueta 'stop' vs 'trail', stop-limit en queueEntry, close(id), closeAll+entry y position(7)", () => {
+  // 1. Stop fijo más cercano que el trailing (o con trailExtreme NaN) se etiqueta 'stop', no 'trail'.
+  const bars1 = [flat(0, 100), bar(1, 100, 101, 94, 96)];
+  const b1 = makeBroker(bars1);
+  run(b1, bars1, (i) => {
+    if (i === 0) {
+      enterLong(b1, 1, 10);
+      exitOrder(b1, 2, 1, NaN, 95, NaN, NaN, 3); // trailExtreme aún es NaN en la vela 1
+    }
+  });
+  assert.equal(only(b1.finish()).exitReason, "stop");
+
+  // 2. Stop-limit en queueEntry no se descarta: dispara stop 105 y llena en limit 106.
+  const bars2 = [flat(0, 100), bar(1, 100, 107, 100, 106), flat(2, 106)];
+  const b2 = makeBroker(bars2);
+  run(b2, bars2, (i) => {
+    if (i === 0) b2.command(1, 1, 1, 10, 106, 105, NaN, NaN, NaN);
+  });
+  assert.equal(b2.hasPosition(), true);
+  approx(b2.position(1), 105, 1e-9, "stop-limit llena al cruzar stop 105 dentro del límite 106");
+
+  // 3. close(id) respeta entryOrderId y closeAll() + entry en el mismo sentido reabre.
+  const bars3 = [flat(0, 100), flat(1, 105), flat(2, 110), flat(3, 115)];
+  const b3 = makeBroker(bars3);
+  run(b3, bars3, (i) => {
+    if (i === 0) enterLong(b3, 10, 10);
+    if (i === 1) {
+      // Cierre con id distinto (99) no debe cerrar la posición 10.
+      b3.command(3, 99, 0, 0, 0, 0, 0, 0, 0);
+    }
+    if (i === 2) {
+      // closeAll + nueva entrada larga en la misma vela.
+      b3.command(5, 0, 0, 0, 0, 0, 0, 0, 0);
+      enterLong(b3, 20, 10);
+    }
+  });
+  const r3 = b3.finish();
+  assert.equal(r3.trades.length, 1);
+  assert.equal(only(r3).exitIndex, 3, "close(99) fue ignorado; closeAll cerró en la vela 3");
+  assert.equal(b3.hasPosition(), true, "la nueva entrada larga se abrió tras closeAll");
+  assert.equal(b3.position(7), 1, "winningTrades O(1) refleja 1 operación ganadora");
+});
+
+test("forex JPY: basis usa avgPrice de entrada y objetivo limitado no aplica deslizamiento", () => {
+  const bars = [flat(0, 150), bar(1, 150, 155, 149.5, 154)];
+  const broker = makeBroker(
+    bars,
+    { initialCapital: 1000, slippageBps: 10 },
+    {
+      riskPct: 1,
+      leverage: 100,
+      pipSize: 0.01,
+      halfSpreadPips: 1,
+      safetyStop: { mode: "price", value: 1 },
+      forex: {
+        quoteCurrency: "JPY",
+        contractSize: 100_000,
+        minLot: 0.01,
+        lotStep: 0.01,
+        maxLot: 1,
+        maxMarginPercent: 50,
+      },
+    },
+  );
+  run(broker, bars, (i) => {
+    if (i === 0) {
+      enterLong(broker, 1);
+      exitOrder(broker, 2, 1, NaN, NaN, NaN, 153);
+    }
+  });
+  const trade = only(broker.finish());
+  assert.equal(trade.exitReason, "objetivo");
+  approx(trade.exitPrice, 153, 1e-9, "objetivo limitado sin deslizamiento adverso");
+  // En USDJPY, el basis en USD = units * avgPrice / avgPrice = units.
+  approx(trade.pnlPercent, (trade.pnl / trade.qty) * 100, 1e-9, "pnlPercent usa avgPrice para basis JPY");
 });
 
 test("closePositionAtMarket cierra la posición al cierre de la vela actual", () => {

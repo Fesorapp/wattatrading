@@ -9,7 +9,9 @@ import {
   ArrowLeft,
   ArrowUpRight,
   BarChart3,
+  Check,
   Clock3,
+  Columns3,
   Download,
   Flame,
   Lock,
@@ -37,6 +39,7 @@ import {
   formatLabInteger,
   formatLabNumber,
   formatLabPercent,
+  formatLabR,
   formatLabSignedPercent,
   formatLabTime,
 } from "@/lib/lab/replay";
@@ -62,7 +65,7 @@ export interface LabHistoryProps {
   busyId?: string | null;
   failureNote?: string | null;
   onOpen: (record: LabExperimentRecord) => void;
-  onDelete: (record: LabExperimentRecord) => void;
+  onDelete: (record: LabExperimentRecord) => Promise<boolean> | Promise<void> | void;
   onRefresh: () => void;
   onImport?: (dir: string) => Promise<LabImportSummary>;
   onBackToSetup?: () => void;
@@ -86,9 +89,47 @@ const WARNING_FLAGS: LabFlag[] = [
   "position_open_at_end",
 ];
 
-function isLegacyForexRecord(record: LabExperimentRecord): boolean {
-  return record.dataset.kind === "forex" && record.engineVersion !== LAB_ENGINE_VERSION;
+function isEngineVersionBefore(
+  version: string,
+  targetMajor: number,
+  targetMinor: number,
+  targetPatch: number,
+): boolean {
+  const parts = version.split(".").map((segment) => {
+    const parsed = Number.parseInt(segment, 10);
+    return Number.isFinite(parsed) ? parsed : 0;
+  });
+  const [major = 0, minor = 0, patch = 0] = parts;
+  if (major !== targetMajor) return major < targetMajor;
+  if (minor !== targetMinor) return minor < targetMinor;
+  return patch < targetPatch;
 }
+
+function isLegacyForexRecord(record: LabExperimentRecord): boolean {
+  return record.dataset.kind === "forex" && isEngineVersionBefore(record.engineVersion, 0, 3, 0);
+}
+
+function formatProfitFactor(pf: number | null | undefined, flags: ReadonlyArray<LabFlag>): string {
+  if (pf == null) return flags.includes("pf_infinite") ? "∞" : "—";
+  return formatLabNumber(pf);
+}
+
+function formatLeaderSortValue(record: LabExperimentRecord, metric: LabRankMetric): string | null {
+  switch (metric) {
+    case "sharpe":
+      return `Sharpe ${formatLabNumber(record.is.metrics.sharpe, 2)}`;
+    case "expectancyR":
+      return `Esp. ${formatLabR(record.is.metrics.expectancyR)}`;
+    case "profitFactor":
+      return `PF ${formatProfitFactor(record.is.metrics.profitFactor, record.is.flags)}`;
+    case "winRatePct":
+      return `Acierto ${formatLabPercent(record.is.metrics.winRatePct, 1)}`;
+    default:
+      return null;
+  }
+}
+
+const MAX_COMPARE = 3;
 
 function FlagBadges({ flags }: { flags: LabFlag[] }) {
   const visible = WARNING_FLAGS.filter((flag) => flags.includes(flag));
@@ -186,12 +227,18 @@ export function LabHistory({
   const [templateFilter, setTemplateFilter] = React.useState<string>("all");
   const [metric, setMetric] = React.useState<LabRankMetric>("returnPct");
   const [selectedId, setSelectedId] = React.useState<string | null>(null);
+  const [compareIds, setCompareIds] = React.useState<string[]>([]);
   const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(null);
   const [importOpen, setImportOpen] = React.useState(false);
   const [importDir, setImportDir] = React.useState("");
   const [importBusy, setImportBusy] = React.useState(false);
   const [importError, setImportError] = React.useState<string | null>(null);
   const [importResult, setImportResult] = React.useState<LabImportSummary | null>(null);
+
+  const detailRef = React.useRef<HTMLDivElement | null>(null);
+  const compareRef = React.useRef<HTMLDivElement | null>(null);
+
+  const anyBusy = busyId !== null;
 
   const scoped = React.useMemo(
     () => (sweepGroupId ? records.filter((record) => record.sweep?.groupId === sweepGroupId) : records),
@@ -212,10 +259,12 @@ export function LabHistory({
     for (const record of scoped) {
       const key = record.templateId ?? "__custom__";
       if (!map.has(key)) {
-        const template = record.templateId
-          ? LAB_TEMPLATES.find((item) => item.id === record.templateId)?.name
-          : null;
-        map.set(key, template ?? "Personalizada (wrun-ts)");
+        if (record.templateId) {
+          const template = LAB_TEMPLATES.find((item) => item.id === record.templateId)?.name;
+          map.set(key, template ?? `${record.strategy.name} (${record.templateId})`);
+        } else {
+          map.set(key, "Personalizada (wrun-ts)");
+        }
       }
     }
     return [...map.entries()];
@@ -257,6 +306,29 @@ export function LabHistory({
     [ranked, selectedId],
   );
 
+  const compareRecords = React.useMemo(
+    () =>
+      compareIds
+        .map((id) => scoped.find((record) => record.id === id))
+        .filter((record): record is LabExperimentRecord => Boolean(record)),
+    [compareIds, scoped],
+  );
+
+  React.useEffect(() => {
+    if (!selectedId) return;
+    detailRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, [selectedId]);
+
+  function toggleCompare(id: string) {
+    setCompareIds((prev) => {
+      if (prev.includes(id)) return prev.filter((item) => item !== id);
+      if (prev.length >= MAX_COMPARE) return prev;
+      return [...prev, id];
+    });
+  }
+
+  const showExtraSortCol = metric === "sharpe" || metric === "expectancyR";
+
   const summary = React.useMemo(() => {
     const revealed = scoped.filter(isExperimentOosRevealed).length;
     const best = ranked[0] ?? null;
@@ -269,6 +341,7 @@ export function LabHistory({
 
   const filtersActive = activeDatasetFilter !== "all" || activeTemplateFilter !== "all";
   const rankLabel = LAB_RANK_METRICS.find((item) => item.value === metric)?.label ?? "Retorno neto";
+  const leaderMetricExtra = summary.best ? formatLeaderSortValue(summary.best, metric) : null;
 
   function clearFilters() {
     setDatasetFilter("all");
@@ -455,8 +528,11 @@ export function LabHistory({
                 <div className="mt-1 truncate text-[13px] font-semibold text-fg">
                   {summary.best.strategy.name}
                 </div>
-                <div className="mt-0.5 flex items-center gap-2 text-[10.5px] text-muted">
+                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[10.5px] text-muted">
                   <ReturnText value={summary.best.is.metrics.returnPct} small />
+                  {leaderMetricExtra ? (
+                    <span className="num font-medium text-[#8BE9FD]">{leaderMetricExtra}</span>
+                  ) : null}
                   <span className="num">
                     DD {formatLabPercent(summary.best.is.metrics.maxDrawdownPct)}
                   </span>
@@ -483,10 +559,19 @@ export function LabHistory({
 
         <section className="rounded-[12px] border border-line bg-panel p-3">
           <div className="mb-2.5 flex flex-wrap items-end gap-2">
-            <label className="flex min-w-[190px] flex-1 flex-col gap-1">
-              <span className="text-[10px] uppercase tracking-[0.1em] text-dim">Dataset</span>
+            <div className="flex min-w-[190px] flex-1 flex-col gap-1">
+              <label
+                htmlFor="lab-history-filter-dataset"
+                className="text-[10px] uppercase tracking-[0.1em] text-dim"
+              >
+                Dataset
+              </label>
               <Select value={activeDatasetFilter} onValueChange={setDatasetFilter}>
-                <SelectTrigger className="h-8 w-full" aria-label="Filtrar por dataset">
+                <SelectTrigger
+                  id="lab-history-filter-dataset"
+                  className="h-8 w-full"
+                  aria-label="Filtrar por dataset"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -498,11 +583,20 @@ export function LabHistory({
                   ))}
                 </SelectContent>
               </Select>
-            </label>
-            <label className="flex min-w-[170px] flex-1 flex-col gap-1">
-              <span className="text-[10px] uppercase tracking-[0.1em] text-dim">Estrategia</span>
+            </div>
+            <div className="flex min-w-[170px] flex-1 flex-col gap-1">
+              <label
+                htmlFor="lab-history-filter-template"
+                className="text-[10px] uppercase tracking-[0.1em] text-dim"
+              >
+                Estrategia
+              </label>
               <Select value={activeTemplateFilter} onValueChange={setTemplateFilter}>
-                <SelectTrigger className="h-8 w-full" aria-label="Filtrar por estrategia">
+                <SelectTrigger
+                  id="lab-history-filter-template"
+                  className="h-8 w-full"
+                  aria-label="Filtrar por estrategia"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -514,13 +608,20 @@ export function LabHistory({
                   ))}
                 </SelectContent>
               </Select>
-            </label>
-            <label className="flex min-w-[170px] flex-1 flex-col gap-1">
-              <span className="text-[10px] uppercase tracking-[0.1em] text-dim">
+            </div>
+            <div className="flex min-w-[170px] flex-1 flex-col gap-1">
+              <label
+                htmlFor="lab-history-sort-metric"
+                className="text-[10px] uppercase tracking-[0.1em] text-dim"
+              >
                 Ordenar por (IS)
-              </span>
+              </label>
               <Select value={metric} onValueChange={(value) => setMetric(value as LabRankMetric)}>
-                <SelectTrigger className="h-8 w-full" aria-label="Métrica de ranking">
+                <SelectTrigger
+                  id="lab-history-sort-metric"
+                  className="h-8 w-full"
+                  aria-label="Métrica de ranking"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -531,14 +632,55 @@ export function LabHistory({
                   ))}
                 </SelectContent>
               </Select>
-            </label>
+            </div>
             {filtersActive ? (
-              <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
-                <X className="h-3.5 w-3.5" />
-                Limpiar filtros
-              </Button>
+              <div className="flex items-center gap-2">
+                <span className="num text-[11px] text-muted">
+                  Mostrando {formatLabInteger(ranked.length)} de {formatLabInteger(scoped.length)}
+                </span>
+                <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>
+                  <X className="h-3.5 w-3.5" />
+                  Limpiar filtros
+                </Button>
+              </div>
             ) : null}
           </div>
+
+          {compareRecords.length > 0 ? (
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-[#22D3EE]/30 bg-[#22D3EE]/[0.06] px-2.5 py-1.5 text-[11px]">
+              <span className="flex items-center gap-1.5 text-fg/90">
+                <Columns3 className="h-3.5 w-3.5 text-[#8BE9FD]" />
+                {compareRecords.length < 2
+                  ? `1 experimento seleccionado · elige ${2 - compareRecords.length} más (hasta ${MAX_COMPARE}) para comparar lado a lado`
+                  : `Comparando ${compareRecords.length} de ${MAX_COMPARE} experimentos`}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {compareRecords.length >= 2 ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 px-2 text-[11px]"
+                    onClick={() =>
+                      compareRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+                    }
+                  >
+                    Ver comparativa
+                  </Button>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 px-2 text-[11px]"
+                  onClick={() => setCompareIds([])}
+                >
+                  <X className="h-3 w-3" />
+                  Limpiar selección
+                </Button>
+              </div>
+            </div>
+          ) : null}
 
           {loading && records.length === 0 ? (
             <div className="flex items-center gap-2 rounded-[9px] border border-line bg-white/[0.02] px-3 py-4 text-[11.5px] text-muted">
@@ -572,17 +714,60 @@ export function LabHistory({
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[980px] border-separate border-spacing-0 text-left">
+              <table className="w-full min-w-[1040px] border-separate border-spacing-0 text-left">
                 <thead>
                   <tr className="text-[10px] uppercase tracking-[0.09em] text-dim">
                     <th className="sticky left-0 z-[1] bg-panel px-2 py-2 font-medium">#</th>
+                    <th className="w-8 px-1.5 py-2 text-center font-medium" title="Seleccionar hasta 3 para comparar">
+                      <Columns3 className="mx-auto h-3 w-3" aria-label="Comparar" />
+                    </th>
                     <th className="px-2 py-2 font-medium">Estrategia</th>
                     <th className="px-2 py-2 font-medium">Dataset</th>
-                    <th className="px-2 py-2 text-right font-medium">Retorno IS</th>
-                    <th className="px-2 py-2 text-right font-medium">DD máx.</th>
-                    <th className="px-2 py-2 text-right font-medium">PF</th>
-                    <th className="px-2 py-2 text-right font-medium">Acierto</th>
-                    <th className="px-2 py-2 text-right font-medium">Ops</th>
+                    <th
+                      className={cn(
+                        "px-2 py-2 text-right font-medium",
+                        metric === "returnPct" && "text-[#8BE9FD]",
+                      )}
+                    >
+                      Retorno IS
+                    </th>
+                    {showExtraSortCol ? (
+                      <th className="px-2 py-2 text-right font-medium text-[#8BE9FD]">
+                        {metric === "sharpe" ? "Sharpe" : "Esperanza R"}
+                      </th>
+                    ) : null}
+                    <th
+                      className={cn(
+                        "px-2 py-2 text-right font-medium",
+                        metric === "maxDrawdownPct" && "text-[#8BE9FD]",
+                      )}
+                    >
+                      DD máx.
+                    </th>
+                    <th
+                      className={cn(
+                        "px-2 py-2 text-right font-medium",
+                        metric === "profitFactor" && "text-[#8BE9FD]",
+                      )}
+                    >
+                      PF
+                    </th>
+                    <th
+                      className={cn(
+                        "px-2 py-2 text-right font-medium",
+                        metric === "winRatePct" && "text-[#8BE9FD]",
+                      )}
+                    >
+                      Acierto
+                    </th>
+                    <th
+                      className={cn(
+                        "px-2 py-2 text-right font-medium",
+                        metric === "trades" && "text-[#8BE9FD]",
+                      )}
+                    >
+                      Ops
+                    </th>
                     <th className="px-2 py-2 font-medium">OOS</th>
                     <th className="px-2 py-2 text-right font-medium">Acciones</th>
                   </tr>
@@ -593,15 +778,24 @@ export function LabHistory({
                     const revealed = isExperimentOosRevealed(record);
                     const isSelected = selectedId === record.id;
                     const isBusy = busyId === record.id;
+                    const isCompared = compareIds.includes(record.id);
+                    const compareFull = !isCompared && compareIds.length >= MAX_COMPARE;
                     return (
                       <tr
                         key={record.id}
                         className={cn(
-                          "border-t border-line/60 align-middle transition-colors duration-150",
+                          "group border-t border-line/60 align-middle transition-colors duration-150",
                           isSelected ? "bg-[#22D3EE]/[0.06]" : "hover:bg-white/[0.025]",
                         )}
                       >
-                        <td className="sticky left-0 z-[1] border-t border-line/60 bg-panel px-2 py-2">
+                        <td
+                          className={cn(
+                            "sticky left-0 z-[1] border-t border-line/60 bg-panel px-2 py-2 transition-colors duration-150",
+                            isSelected
+                              ? "bg-[linear-gradient(rgba(34,211,238,0.06),rgba(34,211,238,0.06))]"
+                              : "group-hover:bg-[linear-gradient(rgba(255,255,255,0.025),rgba(255,255,255,0.025))]",
+                          )}
+                        >
                           <span
                             className={cn(
                               "num inline-flex h-6 min-w-6 items-center justify-center rounded-full border px-1 text-[10.5px] font-semibold",
@@ -613,14 +807,40 @@ export function LabHistory({
                             {rank}
                           </span>
                         </td>
+                        <td className="border-t border-line/60 px-1.5 py-2 text-center">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={isCompared}
+                            aria-label={`Comparar ${record.strategy.name}`}
+                            disabled={anyBusy || compareFull}
+                            onClick={() => toggleCompare(record.id)}
+                            title={
+                              compareFull
+                                ? `Máximo ${MAX_COMPARE} experimentos para comparar`
+                                : isCompared
+                                  ? "Quitar de la comparativa"
+                                  : "Añadir a la comparativa"
+                            }
+                            className={cn(
+                              "mx-auto inline-flex h-4 w-4 items-center justify-center rounded-[4px] border transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/25 disabled:cursor-not-allowed disabled:opacity-35",
+                              isCompared
+                                ? "border-[#22D3EE]/60 bg-[#22D3EE]/20 text-[#8BE9FD]"
+                                : "border-line-strong bg-white/[0.03] text-transparent hover:border-white/30",
+                            )}
+                          >
+                            <Check className="h-3 w-3" />
+                          </button>
+                        </td>
                         <td className="max-w-[250px] border-t border-line/60 px-2 py-2">
                           <button
                             type="button"
+                            disabled={anyBusy}
                             onClick={() => {
                               setSelectedId(isSelected ? null : record.id);
                               setConfirmDeleteId(null);
                             }}
-                            className="flex max-w-full flex-col items-start gap-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20"
+                            className="flex max-w-full flex-col items-start gap-0.5 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/20 disabled:opacity-60"
                             title="Ver ficha y comparativa IS/OOS"
                           >
                             <span className="flex max-w-full flex-wrap items-center gap-1.5">
@@ -650,7 +870,7 @@ export function LabHistory({
                                 <Badge
                                   variant="warn"
                                   className="border-[#F59E0B]/25 text-[9px] text-[#FBBF24]"
-                                  title="El motor 0.2.0 contaba el P&L de USDJPY en yenes como dólares; el neto % y los importes USD no son válidos. Repite el experimento con el motor actual."
+                                  title="El motor anterior a 0.3.0 contaba el P&L de USDJPY en yenes como dólares; el neto % y los importes USD no son válidos. Repite el experimento con el motor actual."
                                 >
                                   Motor {record.engineVersion} · USD no válido
                                 </Badge>
@@ -678,15 +898,18 @@ export function LabHistory({
                         <td className="border-t border-line/60 px-2 py-2 text-right">
                           <ReturnText value={record.is.metrics.returnPct} />
                         </td>
+                        {showExtraSortCol ? (
+                          <td className="num border-t border-line/60 px-2 py-2 text-right text-[11.5px] font-medium text-[#8BE9FD]">
+                            {metric === "sharpe"
+                              ? formatLabNumber(record.is.metrics.sharpe, 2)
+                              : formatLabR(record.is.metrics.expectancyR)}
+                          </td>
+                        ) : null}
                         <td className="num border-t border-line/60 px-2 py-2 text-right text-[11.5px] text-fg/85">
                           {formatLabPercent(record.is.metrics.maxDrawdownPct)}
                         </td>
                         <td className="num border-t border-line/60 px-2 py-2 text-right text-[11.5px] text-fg/85">
-                          {record.is.metrics.profitFactor == null
-                            ? record.is.flags.includes("pf_infinite")
-                              ? "∞"
-                              : "—"
-                            : formatLabNumber(record.is.metrics.profitFactor)}
+                          {formatProfitFactor(record.is.metrics.profitFactor, record.is.flags)}
                         </td>
                         <td className="num border-t border-line/60 px-2 py-2 text-right text-[11.5px] text-fg/85">
                           {formatLabPercent(record.is.metrics.winRatePct, 1)}
@@ -716,6 +939,7 @@ export function LabHistory({
                               type="button"
                               variant="ghost"
                               size="sm"
+                              disabled={anyBusy}
                               onClick={() => {
                                 setSelectedId(isSelected ? null : record.id);
                                 setConfirmDeleteId(null);
@@ -727,7 +951,7 @@ export function LabHistory({
                               type="button"
                               variant="default"
                               size="sm"
-                              disabled={isBusy}
+                              disabled={anyBusy}
                               onClick={() => onOpen(record)}
                               title="Abrir el reproductor de este experimento"
                             >
@@ -748,8 +972,193 @@ export function LabHistory({
             </div>
           )}
 
+          {compareRecords.length >= 2 ? (
+            <div
+              ref={compareRef}
+              className="mt-3 rounded-[11px] border border-[#22D3EE]/35 bg-white/[0.025] p-3"
+            >
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5">
+                  <Columns3 className="h-4 w-4 text-[#8BE9FD]" />
+                  <h3 className="text-[13px] font-semibold text-fg">
+                    Comparativa lado a lado ({compareRecords.length})
+                  </h3>
+                </div>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setCompareIds([])}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cerrar comparativa
+                </Button>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[640px] border-collapse text-left text-[11.5px]">
+                  <thead>
+                    <tr className="border-b border-line">
+                      <th className="w-[160px] py-2 pr-3 text-[10px] uppercase tracking-[0.08em] text-dim">
+                        Métrica
+                      </th>
+                      {compareRecords.map((record) => (
+                        <th key={record.id} className="px-2.5 py-2 align-top">
+                          <div className="flex items-start justify-between gap-1.5">
+                            <div className="min-w-0">
+                              <div className="truncate text-[12px] font-semibold text-fg">
+                                {record.strategy.name}
+                              </div>
+                              <div className="truncate text-[10px] font-normal text-muted">
+                                {formatExperimentParams(record)}
+                              </div>
+                              <div className="num text-[10px] font-normal text-dim">
+                                {record.dataset.symbol} · {record.dataset.interval} ·{" "}
+                                {shortExperimentId(record.id)}
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => toggleCompare(record.id)}
+                              title="Quitar de la comparativa"
+                              aria-label={`Quitar ${record.strategy.name}`}
+                              className="rounded p-0.5 text-dim hover:bg-white/[0.06] hover:text-fg"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line/60">
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Retorno neto (IS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="px-2.5 py-1.5">
+                          <ReturnText value={record.is.metrics.returnPct} />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Caída máxima (IS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="num px-2.5 py-1.5 text-fg/85">
+                          {formatLabPercent(record.is.metrics.maxDrawdownPct)}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Profit factor (IS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="num px-2.5 py-1.5 text-fg/85">
+                          {formatProfitFactor(record.is.metrics.profitFactor, record.is.flags)}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Sharpe (IS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="num px-2.5 py-1.5 text-fg/85">
+                          {formatLabNumber(record.is.metrics.sharpe, 2)}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Esperanza en R (IS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="num px-2.5 py-1.5 text-fg/85">
+                          {formatLabR(record.is.metrics.expectancyR)}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Acierto · Ops (IS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="num px-2.5 py-1.5 text-fg/85">
+                          {formatLabPercent(record.is.metrics.winRatePct, 1)} ·{" "}
+                          {formatLabInteger(record.is.metrics.trades)}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Avisos (IS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="px-2.5 py-1.5">
+                          <FlagBadges flags={record.is.flags} />
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Retorno neto (OOS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="px-2.5 py-1.5">
+                          {isExperimentOosRevealed(record) ? (
+                            <ReturnText value={record.oos.metrics?.returnPct} small />
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10.5px] text-dim">
+                              <Lock className="h-3 w-3" />
+                              Sin revelar
+                            </span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">DD · PF · Ops (OOS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="num px-2.5 py-1.5 text-fg/85">
+                          {isExperimentOosRevealed(record) ? (
+                            <>
+                              {formatLabPercent(record.oos.metrics?.maxDrawdownPct)} ·{" "}
+                              {formatProfitFactor(record.oos.metrics?.profitFactor, record.oos.flags)} ·{" "}
+                              {formatLabInteger(record.oos.metrics?.trades)}
+                            </>
+                          ) : (
+                            <span className="text-dim">—</span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-1.5 pr-3 text-muted">Avisos (OOS)</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="px-2.5 py-1.5">
+                          {isExperimentOosRevealed(record) ? (
+                            <FlagBadges flags={record.oos.flags} />
+                          ) : (
+                            <span className="text-dim">—</span>
+                          )}
+                        </td>
+                      ))}
+                    </tr>
+                    <tr>
+                      <td className="py-2 pr-3 text-muted">Reproductor</td>
+                      {compareRecords.map((record) => (
+                        <td key={record.id} className="px-2.5 py-2">
+                          <Button
+                            type="button"
+                            variant="default"
+                            size="sm"
+                            disabled={anyBusy}
+                            onClick={() => onOpen(record)}
+                          >
+                            <ArrowUpRight className="h-3 w-3" />
+                            Abrir
+                          </Button>
+                        </td>
+                      ))}
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : null}
+
           {selected ? (
-            <div className="mt-3 rounded-[11px] border border-line-strong/70 bg-white/[0.025] p-3">
+            <div
+              ref={detailRef}
+              className="mt-3 rounded-[11px] border border-line-strong/70 bg-white/[0.025] p-3"
+            >
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -793,7 +1202,7 @@ export function LabHistory({
                     type="button"
                     variant="primary"
                     size="sm"
-                    disabled={busyId === selected.id}
+                    disabled={anyBusy}
                     onClick={() => onOpen(selected)}
                   >
                     <ArrowUpRight className="h-3.5 w-3.5" />
@@ -849,20 +1258,11 @@ export function LabHistory({
                 />
                 <MetricCell
                   label="Profit factor"
-                  isValue={
-                    selected.is.metrics.profitFactor == null
-                      ? selected.is.flags.includes("pf_infinite")
-                        ? "∞"
-                        : "—"
-                      : formatLabNumber(selected.is.metrics.profitFactor)
-                  }
-                  oosValue={
-                    selected.oos.metrics?.profitFactor == null
-                      ? selected.oos.flags.includes("pf_infinite")
-                        ? "∞"
-                        : "—"
-                      : formatLabNumber(selected.oos.metrics?.profitFactor)
-                  }
+                  isValue={formatProfitFactor(selected.is.metrics.profitFactor, selected.is.flags)}
+                  oosValue={formatProfitFactor(
+                    selected.oos.metrics?.profitFactor,
+                    selected.oos.flags,
+                  )}
                   revealed={Boolean(selected.oos.revealedAt)}
                 />
                 <MetricCell
@@ -873,9 +1273,26 @@ export function LabHistory({
                 />
               </div>
 
+              <div className="mt-2.5 grid gap-2 sm:grid-cols-2">
+                <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-line/70 bg-white/[0.015] px-2.5 py-1.5">
+                  <span className="text-[10px] uppercase tracking-[0.08em] text-dim">
+                    Avisos IS:
+                  </span>
+                  <FlagBadges flags={selected.is.flags} />
+                </div>
+                {selected.oos.revealedAt ? (
+                  <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-line/70 bg-white/[0.015] px-2.5 py-1.5">
+                    <span className="text-[10px] uppercase tracking-[0.08em] text-[#FBBF24]">
+                      Avisos OOS:
+                    </span>
+                    <FlagBadges flags={selected.oos.flags} />
+                  </div>
+                ) : null}
+              </div>
+
               {selected.oos.warnings.length > 0 && selected.oos.revealedAt ? (
                 <p className="mt-2 text-[10.5px] leading-snug text-[#FBBF24]">
-                  Avisos OOS: {selected.oos.warnings.join(" · ")}
+                  Notas OOS: {selected.oos.warnings.join(" · ")}
                 </p>
               ) : null}
 
@@ -891,11 +1308,14 @@ export function LabHistory({
                       variant="primary"
                       size="sm"
                       className="border-down/40 bg-down/15 text-down hover:bg-down/20"
-                      disabled={busyId === selected.id}
-                      onClick={() => {
-                        setConfirmDeleteId(null);
-                        setSelectedId(null);
-                        onDelete(selected);
+                      disabled={anyBusy}
+                      onClick={async () => {
+                        const result = await onDelete(selected);
+                        if (result !== false) {
+                          setConfirmDeleteId(null);
+                          setSelectedId(null);
+                          setCompareIds((prev) => prev.filter((id) => id !== selected.id));
+                        }
                       }}
                     >
                       Sí, borrar
@@ -904,6 +1324,7 @@ export function LabHistory({
                       type="button"
                       variant="ghost"
                       size="sm"
+                      disabled={anyBusy}
                       onClick={() => setConfirmDeleteId(null)}
                     >
                       Cancelar
@@ -914,6 +1335,7 @@ export function LabHistory({
                     type="button"
                     variant="ghost"
                     size="sm"
+                    disabled={anyBusy}
                     className="text-muted hover:text-down"
                     onClick={() => setConfirmDeleteId(selected.id)}
                   >

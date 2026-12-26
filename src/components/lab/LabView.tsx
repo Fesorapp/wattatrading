@@ -15,9 +15,12 @@ import {
   Loader2,
   RotateCcw,
   ShieldAlert,
+  X,
 } from "lucide-react";
-import { disposeLabWorker } from "@/lib/lab/engine";
+import { disposeLabWorker, runLabInWorker } from "@/lib/lab/engine";
 import type { LabRun } from "@/lib/lab/engine/types";
+import { localStrategyRules } from "@/lib/lab/builder";
+import { getLocalStrategy } from "@/lib/lab/localStrategies";
 import {
   labExperimentDelete,
   labExperimentsImportFromDir,
@@ -26,12 +29,14 @@ import {
 } from "@/lib/lab/history";
 import type { LabExperimentRecord } from "@/lib/lab/experiments";
 import { DEMO_DATASET_ID, DEMO_DATASET_LABEL } from "@/lib/lab/demoBars";
-import { datasetLabel } from "@/lib/lab/harness";
+import { buildOosInput, datasetLabel } from "@/lib/lab/harness";
 import type { LabTemplate } from "@/lib/lab/templates";
 import {
   clampCursor,
   formatLabInteger,
+  LAB_RELEVANT_EVENT_KINDS,
   nextRelevantBar,
+  openTradeAt,
   replayIntervalMs,
   type LabReplaySpeed,
 } from "@/lib/lab/replay";
@@ -44,6 +49,7 @@ import {
 import { WindowControls } from "@/components/TitleBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { LabSetupDialog, type LabSetupPayload } from "./LabSetupDialog";
 import { LabChart } from "./LabChart";
 import { ReplayBar } from "./ReplayBar";
@@ -79,6 +85,33 @@ function isDemoMeta(meta: { exchange: string; id: string }): boolean {
   return meta.exchange === "demo" || meta.id === DEMO_DATASET_ID;
 }
 
+function prevRelevantBar(run: Pick<LabRun, "events">, bar: number): number | null {
+  let best: number | null = null;
+  for (const event of run.events) {
+    if (!LAB_RELEVANT_EVENT_KINDS.includes(event.kind)) continue;
+    if (event.bar >= bar || event.bar < 0) continue;
+    if (best === null || event.bar > best) best = event.bar;
+  }
+  return best;
+}
+
+function resolveTemplateWithLocalRules(
+  template: LabTemplate,
+  record: LabExperimentRecord,
+  fallbackRules?: LabTemplate["rules"],
+): LabTemplate {
+  if (fallbackRules) {
+    return { ...template, rules: fallbackRules };
+  }
+  if (record.templateId === null) {
+    const local = getLocalStrategy(record.strategy.id);
+    if (local) {
+      return { ...template, rules: localStrategyRules(local.config) };
+    }
+  }
+  return template;
+}
+
 export function LabView({ onClose, desktop = false }: { onClose: () => void; desktop?: boolean }) {
   const [phase, setPhase] = React.useState<LabPhase>("config");
   const [panel, setPanel] = React.useState<LabPanel>("setup");
@@ -108,6 +141,16 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
 
   const cancelledRef = React.useRef(false);
   const runTokenRef = React.useRef(0);
+  const phaseRef = React.useRef<LabPhase>(phase);
+  const oosLoadingRef = React.useRef(oosLoading);
+
+  React.useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
+
+  React.useEffect(() => {
+    oosLoadingRef.current = oosLoading;
+  }, [oosLoading]);
 
   const refreshHistory = React.useCallback(async () => {
     try {
@@ -125,26 +168,50 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
   // Al desmontar (cerrar la vista) se destruye el worker del laboratorio.
   React.useEffect(() => {
     cancelledRef.current = false;
-    void refreshHistory();
+    void labExperimentsList()
+      .then((list) => {
+        if (cancelledRef.current) return;
+        setRecords(list);
+        setHistoryError(null);
+      })
+      .catch((error) => {
+        if (!cancelledRef.current) setHistoryError(messageOf(error));
+      })
+      .finally(() => {
+        if (!cancelledRef.current) setHistoryLoading(false);
+      });
     return () => {
       cancelledRef.current = true;
       runTokenRef.current += 1;
       disposeLabWorker();
     };
-  }, [refreshHistory]);
+  }, []);
 
   const resetReplayState = React.useCallback(() => {
     setCursor(1);
     setPlaying(false);
     setSpeed(1);
     setOosRun(null);
+    oosLoadingRef.current = false;
     setOosLoading(false);
     setOosProgress(0);
     setOosError(null);
   }, []);
 
+  const handleCancelRun = React.useCallback(() => {
+    runTokenRef.current += 1;
+    disposeLabWorker();
+    setRunningInfo(null);
+    setBusyRecordId(null);
+    setProgress(0);
+    phaseRef.current = "config";
+    setPhase("config");
+  }, []);
+
   const handleStart = React.useCallback(
     async (payload: LabSetupPayload) => {
+      if (phaseRef.current === "running") return;
+      phaseRef.current = "running";
       setStartError(null);
       setConfigNotice(null);
       setHistoryActionError(null);
@@ -206,6 +273,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
           );
           setPanel("history");
           setRunningInfo(null);
+          phaseRef.current = "config";
           setPhase("config");
           return;
         }
@@ -242,29 +310,44 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
         );
         if (cancelledRef.current || runTokenRef.current !== token) return;
 
-        let hydrated = null;
+        let existingOosRun: LabRun | null = null;
         if (result.record.oos.revealedAt) {
-          hydrated = await loadExperimentForReplay(result.record);
+          const oosInput = buildOosInput(result.strategy, result.bars, result.split);
+          const recomputed = await runLabInWorker(oosInput);
           if (cancelledRef.current || runTokenRef.current !== token) return;
+          if (
+            !result.record.oos.inputHash ||
+            recomputed.inputHash === result.record.oos.inputHash
+          ) {
+            existingOosRun = recomputed;
+          }
         }
-        const record = hydrated?.record ?? result.record;
+        const resolvedTemplate = resolveTemplateWithLocalRules(
+          result.template,
+          result.record,
+          isLocalStrategy ? payload.template.rules : undefined,
+        );
         setExperiment({
-          record,
-          template: hydrated?.template ?? result.template,
-          bars: hydrated?.bars ?? result.bars,
-          split: hydrated?.split ?? result.split,
-          run: hydrated?.run ?? result.run,
-          oosRevealedAt: record.oos.revealedAt,
+          record: result.record,
+          template: resolvedTemplate,
+          bars: result.bars,
+          split: result.split,
+          run: result.run,
+          oosRevealedAt: result.record.oos.revealedAt,
         });
         resetReplayState();
-        setOosRun(hydrated?.oosRun ?? null);
+        setOosRun(existingOosRun);
         await refreshHistory();
+        if (cancelledRef.current || runTokenRef.current !== token) return;
+        setRunningInfo(null);
+        phaseRef.current = "replay";
         setPhase("replay");
       } catch (error) {
         if (cancelledRef.current || runTokenRef.current !== token) return;
         setStartError(messageOf(error));
         setRunningInfo(null);
         setPanel("setup");
+        phaseRef.current = "config";
         setPhase("config");
       }
     },
@@ -273,7 +356,8 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
 
   const handleOpenRecord = React.useCallback(
     async (record: LabExperimentRecord) => {
-      if (busyRecordId) return;
+      if (busyRecordId || phaseRef.current === "running") return;
+      phaseRef.current = "running";
       setHistoryActionError(null);
       setStartError(null);
       setConfigNotice(null);
@@ -296,9 +380,13 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
           setProgress((prev) => Math.max(prev, clean));
         });
         if (cancelledRef.current || runTokenRef.current !== token) return;
+        const resolvedTemplate = resolveTemplateWithLocalRules(
+          hydrated.template,
+          hydrated.record,
+        );
         setExperiment({
           record: hydrated.record,
-          template: hydrated.template,
+          template: resolvedTemplate,
           bars: hydrated.bars,
           split: hydrated.split,
           run: hydrated.run,
@@ -307,11 +395,13 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
         resetReplayState();
         setOosRun(hydrated.oosRun ?? null);
         setRunningInfo(null);
+        phaseRef.current = "replay";
         setPhase("replay");
       } catch (error) {
         if (cancelledRef.current || runTokenRef.current !== token) return;
         setHistoryActionError(messageOf(error));
         setRunningInfo(null);
+        phaseRef.current = "config";
         setPhase("config");
         setPanel("history");
       } finally {
@@ -324,16 +414,18 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
   );
 
   const handleDeleteRecord = React.useCallback(
-    async (record: LabExperimentRecord) => {
-      if (busyRecordId) return;
+    async (record: LabExperimentRecord): Promise<boolean> => {
+      if (busyRecordId) return false;
       setBusyRecordId(record.id);
       setHistoryActionError(null);
       try {
         await labExperimentDelete(record.id);
-        if (cancelledRef.current) return;
+        if (cancelledRef.current) return false;
         await refreshHistory();
+        return true;
       } catch (error) {
         if (!cancelledRef.current) setHistoryActionError(messageOf(error));
+        return false;
       } finally {
         if (!cancelledRef.current) setBusyRecordId(null);
       }
@@ -409,10 +501,26 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
     setCursor(1);
   }, [experiment]);
 
+  const prevBar = React.useMemo(() => {
+    if (!experiment) return null;
+    return prevRelevantBar(experiment.run, cursorSafe - 1);
+  }, [experiment, cursorSafe]);
+
   const nextBar = React.useMemo(() => {
     if (!experiment) return null;
     return nextRelevantBar(experiment.run, cursorSafe - 1, experiment.split);
   }, [experiment, cursorSafe]);
+
+  const openTrade = React.useMemo(() => {
+    if (!experiment) return null;
+    return openTradeAt(experiment.run, cursorSafe - 1);
+  }, [experiment, cursorSafe]);
+
+  const handlePrevOperation = React.useCallback(() => {
+    if (!experiment || prevBar === null) return;
+    setPlaying(false);
+    setCursor(clampCursor(prevBar + 1, experiment.split));
+  }, [experiment, prevBar]);
 
   const handleNextOperation = React.useCallback(() => {
     if (!experiment || nextBar === null) return;
@@ -424,7 +532,25 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
     setSpeed(next);
   }, []);
 
-  // Atajos: espacio = play/pausa; ←/→ = ±1 vela (solo en reproducción y sin foco en campos).
+  // Escape cierra el Laboratorio solo si no hay ningún diálogo o menú interno abierto.
+  React.useEffect(() => {
+    const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (
+        document.querySelector(
+          "[data-slot='dialog-content'], [role='listbox'], [role='menu'], [data-radix-popper-content-wrapper]",
+        )
+      ) {
+        return;
+      }
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener("keydown", onEscape);
+    return () => window.removeEventListener("keydown", onEscape);
+  }, [onClose]);
+
+  // Atajos: espacio = play/pausa; ←/→ = ±1 vela; Mayús+←/→ = operación anterior/siguiente.
   React.useEffect(() => {
     if (phase !== "replay" || !experiment) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -449,27 +575,55 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
         }
       }
       if (event.key === " " || event.code === "Space") {
+        if (event.repeat) return;
+        if (
+          target &&
+          (target.tagName === "BUTTON" ||
+            target.closest("button, a, [role='button'], [role='switch'], [role='checkbox']"))
+        ) {
+          return;
+        }
         event.preventDefault();
         handleTogglePlay();
         return;
       }
       if (event.key === "ArrowLeft") {
+        if (event.shiftKey) {
+          if (event.repeat) return;
+          event.preventDefault();
+          handlePrevOperation();
+          return;
+        }
         event.preventDefault();
         handleStep(-1);
         return;
       }
       if (event.key === "ArrowRight") {
+        if (event.shiftKey) {
+          if (event.repeat) return;
+          event.preventDefault();
+          handleNextOperation();
+          return;
+        }
         event.preventDefault();
         handleStep(1);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase, experiment, handleTogglePlay, handleStep]);
+  }, [
+    phase,
+    experiment,
+    handleTogglePlay,
+    handleStep,
+    handlePrevOperation,
+    handleNextOperation,
+  ]);
 
   const handleRevealOos = React.useCallback(async () => {
     if (!experiment || oosLoading || experiment.oosRevealedAt) return;
     setPlaying(false);
+    oosLoadingRef.current = true;
     setOosLoading(true);
     setOosError(null);
     setOosProgress(0);
@@ -493,6 +647,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
       void refreshHistory();
     } finally {
       if (!cancelledRef.current && runTokenRef.current === token) {
+        oosLoadingRef.current = false;
         setOosLoading(false);
       }
     }
@@ -501,6 +656,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
   const handleNewExperiment = React.useCallback(() => {
     if (phase !== "replay") return;
     runTokenRef.current += 1;
+    if (oosLoadingRef.current) disposeLabWorker();
     const hadRevealed = Boolean(experiment?.oosRevealedAt);
     setConfigNotice(
       hadRevealed
@@ -520,6 +676,7 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
 
   const handleGoHistory = React.useCallback(() => {
     runTokenRef.current += 1;
+    if (oosLoadingRef.current) disposeLabWorker();
     setExperiment(null);
     resetReplayState();
     setRunningInfo(null);
@@ -668,22 +825,25 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
 
       {phase === "replay" && experiment ? (
         <div className="flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto p-3 min-[1100px]:flex-row min-[1100px]:overflow-hidden">
-          <div className="flex h-[70vh] min-h-[430px] min-w-0 flex-col gap-2.5 min-[1100px]:h-auto min-[1100px]:min-h-0 min-[1100px]:flex-1">
+          <div className="flex h-[70vh] min-h-[430px] shrink-0 min-w-0 flex-col gap-2.5 min-[1100px]:h-auto min-[1100px]:min-h-0 min-[1100px]:shrink min-[1100px]:flex-1">
             <LabChart
               bars={experiment.bars}
               visibleCount={cursorSafe}
               isBars={split}
               events={experiment.run.events}
               side={experiment.template.execution.allowedSide}
+              openTrade={openTrade}
             />
             <ReplayBar
               cursor={cursorSafe}
               isBars={split}
               playing={playing}
               speed={speed}
+              hasPrev={prevBar !== null}
               hasNext={nextBar !== null}
               onTogglePlay={handleTogglePlay}
               onStep={handleStep}
+              onPrevOperation={handlePrevOperation}
               onNextOperation={handleNextOperation}
               onRewind={handleRewind}
               onSpeedChange={handleSpeedChange}
@@ -713,76 +873,114 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
                 cursor={cursorSafe}
                 rules={experiment.template.rules}
                 execution={experiment.template.execution}
+                onSeekEvent={(barIndex) => handleSeek(barIndex + 1)}
               />
             </div>
           </div>
         </div>
-      ) : panel === "history" ? (
-        <LabHistory
-          records={records}
-          loading={historyLoading}
-          error={historyError ?? historyActionError}
-          sweepGroupId={summaryGroupId}
-          busyId={busyRecordId}
-          failureNote={sweepFailureNote}
-          onOpen={(record) => void handleOpenRecord(record)}
-          onDelete={(record) => void handleDeleteRecord(record)}
-          onRefresh={() => void refreshHistory()}
-          onImport={async (dir) => {
-            const summary = await labExperimentsImportFromDir(dir);
-            await refreshHistory();
-            return summary;
-          }}
-          onBackToSetup={handleGoSetup}
-        />
-      ) : (
-        <div className="relative flex min-h-0 flex-1 flex-col">
+      ) : null}
+
+      {phase !== "replay" && panel === "history" ? (
+        <div
+          inert={phase === "running"}
+          aria-hidden={phase === "running"}
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            phase === "running" && "pointer-events-none",
+          )}
+        >
+          <LabHistory
+            records={records}
+            loading={historyLoading}
+            error={historyError ?? historyActionError}
+            sweepGroupId={summaryGroupId}
+            busyId={busyRecordId}
+            failureNote={sweepFailureNote}
+            onOpen={(record) => void handleOpenRecord(record)}
+            onDelete={handleDeleteRecord}
+            onRefresh={() => void refreshHistory()}
+            onImport={async (dir) => {
+              const summary = await labExperimentsImportFromDir(dir);
+              await refreshHistory();
+              return summary;
+            }}
+            onBackToSetup={handleGoSetup}
+          />
+        </div>
+      ) : null}
+
+      {/* Mantenemos LabSetupDialog montado para preservar la selección entre Configurar ↔ Historial ↔ Replay */}
+      <div
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col",
+          !(phase !== "replay" && panel === "setup") && "hidden",
+        )}
+      >
+        <div
+          inert={phase !== "config" || panel !== "setup"}
+          aria-hidden={phase !== "config" || panel !== "setup"}
+          className={cn(
+            "flex min-h-0 flex-1 flex-col",
+            phase === "running" && "pointer-events-none",
+          )}
+        >
           <LabSetupDialog
             onStart={(payload) => void handleStart(payload)}
             startError={phase === "config" ? startError : null}
             notice={phase === "config" ? configNotice : null}
           />
-          {phase === "running" ? (
-            <div className="absolute inset-0 z-10 flex items-center justify-center overflow-y-auto bg-[#0A0B0F]/95 p-4">
-              <div className="panel w-full max-w-[480px] rounded-[14px] p-5 text-center">
-                <span className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#22D3EE]/30 bg-[#22D3EE]/10 text-[#8BE9FD]">
-                  <Loader2 className="h-5 w-5 animate-spin" />
-                </span>
-                <h2 className="num mt-3 text-[14px] font-semibold text-fg">
-                  {runningInfo?.isSweep ? "Simulando barrido…" : "Simulando…"}{" "}
-                  {runStage === "loading" ? 0 : progress} %
-                </h2>
-                {runningInfo ? (
-                  <p className="mt-1 text-[11.5px] text-muted">
-                    {runningInfo.templateName} · {runningInfo.datasetLabel}
-                  </p>
-                ) : null}
-                {runningInfo?.sweepLabel ? (
-                  <p className="num mt-1 text-[11px] text-[#8BE9FD]">{runningInfo.sweepLabel}</p>
-                ) : null}
-                <p className="mt-1.5 text-[11px] leading-snug text-muted">
-                  {runStage === "loading"
-                    ? "Cargando las velas del dataset…"
-                    : runningInfo?.isSweep
-                      ? "Compilando la estrategia, recorriendo cada variante en muestra (70 %) y guardando su registro."
-                      : "Compilando la estrategia, recorriendo el tramo en muestra (70 %) y guardando el experimento."}
+        </div>
+        {phase === "running" && panel === "setup" ? (
+          <div className="absolute inset-0 z-10 flex items-center justify-center overflow-y-auto bg-[#0A0B0F]/95 p-4">
+            <div className="panel w-full max-w-[480px] rounded-[14px] p-5 text-center">
+              <span className="mx-auto inline-flex h-10 w-10 items-center justify-center rounded-[12px] border border-[#22D3EE]/30 bg-[#22D3EE]/10 text-[#8BE9FD]">
+                <Loader2 className="h-5 w-5 animate-spin" />
+              </span>
+              <h2 className="num mt-3 text-[14px] font-semibold text-fg">
+                {runningInfo?.isSweep ? "Simulando barrido…" : "Simulando…"}{" "}
+                {runStage === "loading" ? 0 : progress} %
+              </h2>
+              {runningInfo ? (
+                <p className="mt-1 text-[11.5px] text-muted">
+                  {runningInfo.templateName} · {runningInfo.datasetLabel}
                 </p>
-                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
-                  <div
-                    className="h-full rounded-full bg-[#22C55E]/80 transition-[width] duration-150"
-                    style={{
-                      width: `${runStage === "loading" ? 4 : Math.max(3, progress)}%`,
-                    }}
-                  />
-                </div>
-                <p className="mt-2.5 text-[10.5px] text-dim">
-                  Sin órdenes reales · la simulación se ejecuta en tu equipo
+              ) : null}
+              {runningInfo?.sweepLabel ? (
+                <p className="num mt-1 text-[11px] text-[#8BE9FD]">{runningInfo.sweepLabel}</p>
+              ) : null}
+              <p className="mt-1.5 text-[11px] leading-snug text-muted">
+                {runStage === "loading"
+                  ? "Cargando las velas del dataset…"
+                  : runningInfo?.isSweep
+                    ? "Compilando la estrategia, recorriendo cada variante en muestra (70 %) y guardando su registro."
+                    : "Compilando la estrategia, recorriendo el tramo en muestra (70 %) y guardando el experimento."}
+              </p>
+              <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                <div
+                  className="h-full rounded-full bg-[#22C55E]/80 transition-[width] duration-150"
+                  style={{
+                    width: `${runStage === "loading" ? 4 : Math.max(3, progress)}%`,
+                  }}
+                />
+              </div>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <p className="text-[10.5px] text-dim">
+                  Sin órdenes reales · se ejecuta en tu equipo
                 </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleCancelRun}
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Cancelar
+                </Button>
               </div>
             </div>
-          ) : null}
-        </div>
-      )}
+          </div>
+        ) : null}
+      </div>
 
       {phase === "running" && panel === "history" ? (
         <div className="absolute inset-0 z-40 flex items-center justify-center overflow-y-auto bg-[#0A0B0F]/95 p-4">
@@ -809,19 +1007,21 @@ export function LabView({ onClose, desktop = false }: { onClose: () => void; des
                 style={{ width: `${runStage === "loading" ? 4 : Math.max(3, progress)}%` }}
               />
             </div>
-            <p className="mt-2.5 text-[10.5px] text-dim">
-              Un experimento guardado se reproduce de forma determinista
-            </p>
+            <div className="mt-3 flex items-center justify-between gap-2">
+              <p className="text-[10.5px] text-dim">
+                Reproducción determinista del experimento
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleCancelRun}
+              >
+                <X className="h-3.5 w-3.5" />
+                Cancelar
+              </Button>
+            </div>
           </div>
-        </div>
-      ) : null}
-
-      {phase === "running" && panel === "history" && historyActionError ? (
-        <div
-          role="alert"
-          className="pointer-events-none absolute bottom-4 left-1/2 z-20 max-w-[80vw] -translate-x-1/2 rounded-[10px] border border-down/30 bg-[#1A0D0D]/95 px-3 py-2 text-[11.5px] text-down"
-        >
-          {historyActionError}
         </div>
       ) : null}
     </div>

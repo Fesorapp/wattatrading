@@ -82,6 +82,18 @@ async fn fetch_fred(
 }
 
 #[tauri::command]
+async fn fetch_order_book(
+    state: tauri::State<'_, Arc<Backend>>,
+    symbol: String,
+    levels: Option<u32>,
+) -> Result<models::OrderBookResponse, String> {
+    state
+        .market
+        .order_book(&symbol, levels.unwrap_or(14))
+        .await
+}
+
+#[tauri::command]
 fn load_state(
     state: tauri::State<'_, Arc<Backend>>,
 ) -> Result<Option<serde_json::Value>, String> {
@@ -200,6 +212,7 @@ pub fn run() {
             fetch_sparks,
             search_symbols,
             fetch_fred,
+            fetch_order_book,
             load_state,
             save_state,
             app_info,

@@ -49,6 +49,7 @@ function summarizeDataset(meta: LabDatasetMeta) {
     exchange: meta.exchange,
     symbol: meta.symbol,
     interval: meta.interval,
+    kind: meta.kind,
     bars: meta.bars,
     first: meta.first,
     last: meta.last,
@@ -186,14 +187,16 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
     const rawTradeLimit = asNumber(params.tradeLimit);
     const tradeLimit =
       rawTradeLimit === null ? 10 : Math.max(1, Math.min(50, Math.floor(rawTradeLimit)));
+    const next = result.record.oos.revealedAt
+      ? `El OOS de este experimento ya se reveló el ${result.record.oos.revealedAt}; consulta su resultado en experiment.oos o con wata_lab_results.`
+      : "El OOS sigue congelado. Cuando termines de estudiar IS, llama a wata_lab_reveal_oos con experimentId; solo se puede revelar una vez.";
     return {
       experiment: summarizeExperiment(result.record, false),
       existed: result.existed,
       split: result.split,
-      trades: result.run.trades.slice(0, tradeLimit),
+      trades: result.run.trades.slice(-tradeLimit),
       tradesTotal: result.run.trades.length,
-      next:
-        "El OOS sigue congelado. Cuando termines de estudiar IS, llama a wata_lab_reveal_oos con experimentId; solo se puede revelar una vez.",
+      next,
     };
   }
 
@@ -228,9 +231,16 @@ export function createLabToolHandlers(ctx: LabToolContext): LabToolHandlers {
     };
   }
 
+  const MIN_EXPERIMENT_PREFIX_LENGTH = 8;
+
   async function findExperimentById(idOrPrefix: string): Promise<LabExperimentRecord> {
     const direct = await ctx.getExperiment(idOrPrefix);
     if (direct) return direct;
+    if (idOrPrefix.length < MIN_EXPERIMENT_PREFIX_LENGTH) {
+      throw new Error(
+        `El prefijo "${idOrPrefix}" es demasiado corto; usa el id completo o al menos ${MIN_EXPERIMENT_PREFIX_LENGTH} caracteres antes de revelar el OOS.`,
+      );
+    }
     const records = await ctx.listExperiments();
     const matches = records.filter((record) => record.id.startsWith(idOrPrefix));
     if (matches.length === 1) return matches[0];

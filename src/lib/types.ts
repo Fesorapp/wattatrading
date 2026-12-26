@@ -407,6 +407,8 @@ export interface Drawing {
   width?: number;
   locked?: boolean;
   hidden?: boolean;
+  /** ID de la alerta de cruce vinculada (se elimina automáticamente al borrar el dibujo). */
+  alertId?: string;
 }
 
 export interface Settings {

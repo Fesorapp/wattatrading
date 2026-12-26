@@ -4,7 +4,8 @@
  * respaldo de navegador). El runner headless usa el mismo núcleo con otro
  * entorno (ver `scripts/lab-mcp.mjs`).
  */
-import { runLabInWorker } from "./engine/client.ts";
+import { disposeLabWorker, runLabInWorker } from "./engine/client.ts";
+import type { LabRun, LabRunInput } from "./engine/types.ts";
 import {
   labAvailableDatasets,
   labDatasetBars,
@@ -31,8 +32,37 @@ export type {
   SweepResult,
 };
 
+let activeRuns = 0;
+
+async function trackedRunInput(
+  input: LabRunInput,
+  onProgress?: (pct: number) => void,
+): Promise<LabRun> {
+  activeRuns += 1;
+  try {
+    return await runLabInWorker(input, onProgress);
+  } finally {
+    activeRuns = Math.max(0, activeRuns - 1);
+  }
+}
+
+/** Número de ejecuciones activas actualmente sobre el worker compartido del Laboratorio. */
+export function activeLabRunsCount(): number {
+  return activeRuns;
+}
+
+/**
+ * Cierra el worker del Laboratorio solo si no hay ejecuciones activas
+ * (p. ej. una llamada MCP desde el bridge mientras se desmonta la vista).
+ */
+export function disposeLabWorkerIfIdle(): boolean {
+  if (activeRuns > 0) return false;
+  disposeLabWorker();
+  return true;
+}
+
 const appRuntime: LabServiceRuntime = {
-  runInput: runLabInWorker,
+  runInput: trackedRunInput,
   getRecord: labExperimentGet,
   saveRecord: labExperimentSave,
   listDatasets: labAvailableDatasets,
