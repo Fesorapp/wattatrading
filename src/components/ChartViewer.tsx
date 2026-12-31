@@ -23,6 +23,7 @@ import {
   Eraser,
   Eye,
   EyeOff,
+  GitCompareArrows,
   ImageDown,
   Info,
   Layers,
@@ -38,6 +39,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
+  PenLine,
   Pencil,
   Pin,
   Plus,
@@ -370,6 +372,8 @@ const TOOL_GROUPS: ToolGroup[] = [
     icon: toolIcon(TrendingUp),
     items: [
       { id: "trend", label: "Línea de tendencia", icon: toolIcon(TrendingUp) },
+      { id: "linear_pencil", label: "Lápiz lineal", icon: toolIcon(PenLine) },
+      { id: "divergence", label: "Línea de divergencia", icon: toolIcon(GitCompareArrows) },
       { id: "ray", label: "Rayo", icon: toolIcon(TrendingUp) },
       { id: "extended", label: "Línea extendida", icon: toolIcon(TrendingUp) },
       { id: "arrow", label: "Flecha", icon: toolIcon(ArrowUpRight) },
@@ -521,10 +525,20 @@ function describeToolHint(tool: DrawingTool, touch = false): string {
       ? `${name}: toca para añadir puntos y toca dos veces (o Terminar) para cerrar · ${cancel}`
       : `${name}: haz clic para añadir puntos y doble clic para terminar · Esc para cancelar`;
   }
+  if (tool === "linear_pencil") {
+    return touch
+      ? `Lápiz lineal: arrastra o toca dos puntos en el gráfico o en un panel inferior · ${cancel}`
+      : `Lápiz lineal: arrastra o haz clic en dos puntos (gráfico o paneles inferiores) · ${cancel}`;
+  }
+  if (tool === "divergence") {
+    return touch
+      ? `Línea de divergencia: arrastra o toca dos extremos (se empareja con el panel indicador) · ${cancel}`
+      : `Línea de divergencia: arrastra o haz clic en dos extremos (se empareja automáticamente con el indicador) · ${cancel}`;
+  }
   if (count === 1) {
     return isAnnotationKind(tool)
       ? `${name}: ${click} en el gráfico para colocarlo y escribe el texto en el campo`
-      : `${name}: ${click} en el gráfico para colocarlo · ${back}`;
+      : `${name}: ${click} en el gráfico o en un panel inferior · ${back}`;
   }
   return `${name}: ${click} en ${count === 2 ? "los dos puntos" : `los ${count} puntos`} en orden · ${cancel}`;
 }
@@ -1272,6 +1286,24 @@ export function ChartViewer({
     [drawingsKey, onUpdateSettings],
   );
 
+  const handleCreateDrawings = React.useCallback(
+    (batch: Drawing[]) => {
+      if (batch.length === 0) return;
+      setUndoStack((stack) => pushSnapshot(stack, drawingsRef.current));
+      setRedoStack([]);
+      onUpdateSettings((current) => {
+        const existing = current.chartDrawings[drawingsKey] ?? [];
+        return {
+          chartDrawings: {
+            ...current.chartDrawings,
+            [drawingsKey]: [...existing, ...batch],
+          },
+        };
+      });
+    },
+    [drawingsKey, onUpdateSettings],
+  );
+
   const unlinkAlerts = React.useCallback(
     (alertIds: string[], drawingIds?: string[]) => {
       if (!onChangeAlerts || !alerts) return;
@@ -1295,17 +1327,26 @@ export function ChartViewer({
   const handleEraseDrawing = React.useCallback(
     (id: string) => {
       const target = drawingsRef.current.find((drawing) => drawing.id === id);
+      const dropPairId = target?.pairId;
+      const dropped = drawingsRef.current.filter(
+        (drawing) => drawing.id === id || (dropPairId != null && drawing.pairId === dropPairId),
+      );
+      const droppedIds = dropped.map((drawing) => drawing.id);
+      const droppedAlerts = dropped
+        .map((drawing) => drawing.alertId)
+        .filter((alertId): alertId is string => typeof alertId === "string" && alertId.length > 0);
+      const dropSet = new Set(droppedIds);
       setUndoStack((stack) => pushSnapshot(stack, drawingsRef.current));
       setRedoStack([]);
       onUpdateSettings((current) => {
         const existing = current.chartDrawings[drawingsKey] ?? [];
-        const next = existing.filter((drawing) => drawing.id !== id);
+        const next = existing.filter((drawing) => !dropSet.has(drawing.id));
         const chartDrawings = { ...current.chartDrawings };
         if (next.length > 0) chartDrawings[drawingsKey] = next;
         else delete chartDrawings[drawingsKey];
         return { chartDrawings };
       });
-      unlinkAlerts(target?.alertId ? [target.alertId] : [], [id]);
+      unlinkAlerts(droppedAlerts, droppedIds);
     },
     [drawingsKey, onUpdateSettings, unlinkAlerts],
   );
@@ -1340,29 +1381,39 @@ export function ChartViewer({
 
   const handleToggleDrawingHidden = React.useCallback(
     (id: string) => {
-      commitDrawings((list) =>
-        list.map((drawing) =>
-          drawing.id === id ? { ...drawing, hidden: !drawing.hidden } : drawing,
-        ),
-      );
+      commitDrawings((list) => {
+        const target = list.find((drawing) => drawing.id === id);
+        if (!target) return list;
+        const nextHidden = !target.hidden;
+        return list.map((drawing) =>
+          drawing.id === id || (target.pairId != null && drawing.pairId === target.pairId)
+            ? { ...drawing, hidden: nextHidden }
+            : drawing,
+        );
+      });
     },
     [commitDrawings],
   );
 
   const handleToggleDrawingLocked = React.useCallback(
     (id: string) => {
-      commitDrawings((list) =>
-        list.map((drawing) =>
-          drawing.id === id ? { ...drawing, locked: !drawing.locked } : drawing,
-        ),
-      );
+      commitDrawings((list) => {
+        const target = list.find((drawing) => drawing.id === id);
+        if (!target) return list;
+        const nextLocked = !target.locked;
+        return list.map((drawing) =>
+          drawing.id === id || (target.pairId != null && drawing.pairId === target.pairId)
+            ? { ...drawing, locked: nextLocked }
+            : drawing,
+        );
+      });
     },
     [commitDrawings],
   );
 
   const handleDuplicateDrawing = React.useCallback(
     (drawing: Drawing) => {
-      const { alertId: _discardAlert, ...rest } = drawing;
+      const { alertId: _discardAlert, pairId: _discardPair, ...rest } = drawing;
       const clone: Drawing = {
         ...rest,
         id: uid("drw"),
@@ -1381,14 +1432,31 @@ export function ChartViewer({
   const handleRemoveDrawing = React.useCallback(
     (id: string) => {
       const target = drawingsRef.current.find((drawing) => drawing.id === id);
-      commitDrawings((list) => list.filter((drawing) => drawing.id !== id));
-      unlinkAlerts(target?.alertId ? [target.alertId] : [], [id]);
+      const dropPairId = target?.pairId;
+      const dropped = drawingsRef.current.filter(
+        (drawing) => drawing.id === id || (dropPairId != null && drawing.pairId === dropPairId),
+      );
+      const droppedIds = dropped.map((drawing) => drawing.id);
+      const droppedAlerts = dropped
+        .map((drawing) => drawing.alertId)
+        .filter((alertId): alertId is string => typeof alertId === "string" && alertId.length > 0);
+      const dropSet = new Set(droppedIds);
+      commitDrawings((list) => list.filter((drawing) => !dropSet.has(drawing.id)));
+      unlinkAlerts(droppedAlerts, droppedIds);
     },
     [commitDrawings, unlinkAlerts],
   );
 
   const ALERTABLE_DRAWINGS = React.useMemo(
-    () => new Set<Drawing["kind"]>(["horizontal", "horizontal_ray", "trend", "ray", "extended"]),
+    () =>
+      new Set<Drawing["kind"]>([
+        "horizontal",
+        "horizontal_ray",
+        "trend",
+        "linear_pencil",
+        "ray",
+        "extended",
+      ]),
     [],
   );
 
@@ -1425,6 +1493,7 @@ export function ChartViewer({
         drawing.kind === "horizontal" ||
         drawing.kind === "horizontal_ray" ||
         drawing.kind === "trend" ||
+        drawing.kind === "linear_pencil" ||
         drawing.kind === "ray" ||
         drawing.kind === "extended"
           ? drawing.kind
@@ -1920,6 +1989,7 @@ export function ChartViewer({
       formatPrice: priceText,
       drawingLabel,
       onCreateDrawing: handleCreateDrawing,
+      onCreateDrawings: handleCreateDrawings,
       onEraseDrawing: handleEraseDrawing,
       onHover: setHover,
     };
@@ -1933,6 +2003,7 @@ export function ChartViewer({
     priceText,
     drawingLabel,
     handleCreateDrawing,
+    handleCreateDrawings,
     handleEraseDrawing,
   ]);
 
@@ -2299,8 +2370,27 @@ export function ChartViewer({
         {CURSOR_TOOL.icon}
       </ToolButton>
       <div className="my-0.5 h-px w-6 shrink-0 bg-line max-lg:mx-0.5 max-lg:my-0 max-lg:h-5 max-lg:w-px" />
+      <ToolButton
+        active={tool === "linear_pencil"}
+        onClick={() => selectTool("linear_pencil")}
+        label="Lápiz lineal · arrastra o haz clic en dos puntos"
+      >
+        <PenLine className="h-4 w-4" />
+      </ToolButton>
+      <ToolButton
+        active={tool === "divergence"}
+        onClick={() => selectTool("divergence")}
+        label="Línea de divergencia · empareja precio e indicador"
+      >
+        <GitCompareArrows className="h-4 w-4" />
+      </ToolButton>
       {TOOL_GROUPS.map((group) => {
-        const groupActive = group.items.some((item) => item.id === tool);
+        const groupActive = group.items.some(
+          (item) =>
+            item.id === tool &&
+            item.id !== "linear_pencil" &&
+            item.id !== "divergence",
+        );
         return (
           <ToolButton
             key={group.id}
@@ -3066,14 +3156,32 @@ export function ChartViewer({
                           style={{ backgroundColor: drawing.color }}
                         />
                         <div className="min-w-0 flex-1">
-                          <p
-                            className={cn(
-                              "truncate text-[11.5px] font-medium",
-                              drawing.hidden ? "text-muted line-through" : "text-fg",
-                            )}
-                          >
-                            {TOOL_BY_ID[drawing.kind]?.label ?? drawing.kind}
-                          </p>
+                          <div className="flex min-w-0 items-center gap-1">
+                            <p
+                              className={cn(
+                                "truncate text-[11.5px] font-medium",
+                                drawing.hidden ? "text-muted line-through" : "text-fg",
+                              )}
+                            >
+                              {TOOL_BY_ID[drawing.kind]?.label ?? drawing.kind}
+                            </p>
+                            {drawing.pane ? (() => {
+                              const paneLabel = drawing.pane.startsWith("script:")
+                                ? (settings.scripts.find((s) => `script:${s.id}` === drawing.pane)?.name ?? "Script")
+                                : (() => {
+                                    const ind = settings.indicators.find((i) => i.id === drawing.pane);
+                                    return ind ? indicatorTitle(ind).split(" ")[0] : "Panel";
+                                  })();
+                              return (
+                                <span
+                                  className="shrink-0 rounded bg-white/[0.08] px-1 py-px text-[9px] font-medium uppercase tracking-[0.04em] text-muted"
+                                  title={`Panel inferior: ${paneLabel}`}
+                                >
+                                  {paneLabel}
+                                </span>
+                              );
+                            })() : null}
+                          </div>
                           {drawing.text ? (
                             <p className="truncate text-[10.5px] text-dim" title={drawing.text}>
                               {drawing.text}
@@ -3106,7 +3214,7 @@ export function ChartViewer({
                             <LockOpen className="h-3.5 w-3.5" />
                           )}
                         </button>
-                        {ALERTABLE_DRAWINGS.has(drawing.kind) && onChangeAlerts ? (() => {
+                        {!drawing.pane && ALERTABLE_DRAWINGS.has(drawing.kind) && onChangeAlerts ? (() => {
                           const hasAlert = Boolean(linkedAlertFor(drawing));
                           return (
                             <button
@@ -5150,7 +5258,7 @@ export function ChartViewer({
         symbol={symbol}
         name={name}
         price={price}
-        drawings={drawings}
+        drawings={drawings.filter((drawing) => !drawing.pane)}
         channels={settings.alertChannels}
         initialLevel={price}
         onSave={(rule) => {

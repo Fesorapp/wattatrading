@@ -29,6 +29,8 @@ const ONE_POINT: DrawingKind[] = [
 
 const TWO_POINT: DrawingKind[] = [
   "trend",
+  "linear_pencil",
+  "divergence",
   "ray",
   "extended",
   "arrow",
@@ -87,6 +89,10 @@ const FREEHAND: DrawingKind[] = ["brush", "highlighter"];
 
 export const ONE_POINT_KINDS: ReadonlySet<DrawingKind> = new Set(ONE_POINT);
 export const TWO_POINT_KINDS: ReadonlySet<DrawingKind> = new Set(TWO_POINT);
+const DRAG_OR_CLICK_LINE_KINDS: ReadonlySet<DrawingKind> = new Set<DrawingKind>([
+  "linear_pencil",
+  "divergence",
+]);
 export const ANNOTATION_KINDS: ReadonlySet<DrawingKind> = new Set<DrawingKind>([
   "text",
   "note",
@@ -133,6 +139,54 @@ export function isManyPointKind(kind: DrawingKind): boolean {
 
 export function isAnnotationKind(kind: DrawingKind): boolean {
   return ANNOTATION_KINDS.has(kind);
+}
+
+/** Herramientas de 2 puntos que aceptan tanto arrastre continuo como dos clics. */
+export function isDragOrClickLineKind(kind: DrawingKind): boolean {
+  return DRAG_OR_CLICK_LINE_KINDS.has(kind);
+}
+
+export type DivergenceKind =
+  | "bullish"
+  | "bearish"
+  | "hidden_bullish"
+  | "hidden_bearish"
+  | "convergence";
+
+export interface DivergenceClassification {
+  kind: DivergenceKind;
+  label: string;
+  color: string;
+  dashed: boolean;
+}
+
+/**
+ * Clasifica la relación entre un segmento de precio y uno del oscilador entre dos velas
+ * (ya ordenadas cronológicamente: 1 = anterior, 2 = posterior).
+ */
+export function classifyDivergence(args: {
+  price1: number;
+  price2: number;
+  osc1: number;
+  osc2: number;
+  /** true cuando los anclas del precio se apoyan en mínimos; false en máximos. */
+  lowSide: boolean;
+}): DivergenceClassification {
+  const dp = args.price2 - args.price1;
+  const doVal = args.osc2 - args.osc1;
+  if (dp < 0 && doVal > 0) {
+    if (args.lowSide) {
+      return { kind: "bullish", label: "Div. Alcista", color: "#22C55E", dashed: false };
+    }
+    return { kind: "hidden_bearish", label: "Div. Oculta ↓", color: "#F97316", dashed: true };
+  }
+  if (dp > 0 && doVal < 0) {
+    if (!args.lowSide) {
+      return { kind: "bearish", label: "Div. Bajista", color: "#EF4444", dashed: false };
+    }
+    return { kind: "hidden_bullish", label: "Div. Oculta ↑", color: "#10B981", dashed: true };
+  }
+  return { kind: "convergence", label: "Confirmación", color: "#A78BFA", dashed: true };
 }
 
 export function isDrawingKind(value: unknown): value is DrawingKind {
@@ -200,6 +254,14 @@ export function sanitizeDrawings(value: unknown): Drawing[] {
       typeof item.width === "number" && Number.isFinite(item.width)
         ? Math.min(4, Math.max(1, item.width))
         : undefined;
+    const pane =
+      typeof item.pane === "string" && item.pane.trim() && item.pane.trim() !== "main"
+        ? item.pane.trim().slice(0, 80)
+        : undefined;
+    const pairId =
+      typeof item.pairId === "string" && item.pairId.trim()
+        ? item.pairId.trim().slice(0, 80)
+        : undefined;
     out.push({
       id: typeof item.id === "string" && item.id ? item.id : `drw_${index}`,
       kind: item.kind,
@@ -210,6 +272,8 @@ export function sanitizeDrawings(value: unknown): Drawing[] {
       ...(item.locked === true ? { locked: true } : {}),
       ...(item.hidden === true ? { hidden: true } : {}),
       ...(typeof item.alertId === "string" && item.alertId ? { alertId: item.alertId } : {}),
+      ...(pane ? { pane } : {}),
+      ...(pairId ? { pairId } : {}),
     });
   });
   return out;

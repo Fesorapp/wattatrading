@@ -1,7 +1,7 @@
 # WATATRADING
 
 [![Licencia: AGPL-3.0](https://img.shields.io/badge/licencia-AGPL--3.0-blue.svg)](LICENSE.txt)
-![Versión](https://img.shields.io/badge/versi%C3%B3n-0.4.3-informational)
+![Versión](https://img.shields.io/badge/versi%C3%B3n-0.4.4-informational)
 ![Plataforma](https://img.shields.io/badge/plataforma-Windows%2010%2F11%20%C2%B7%20Android%20arm64-3DDC84)
 [![CI](https://github.com/Fesorapp/wattatrading/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Fesorapp/wattatrading/actions/workflows/ci.yml)
 

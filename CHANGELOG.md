@@ -4,6 +4,18 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.4.4] — 2026-12-31
+
+### Añadido — Dibujo en paneles inferiores, lápiz lineal y línea de divergencia (2026-12-31)
+
+- **Dibujo multipanel sobre indicadores y scripts** (`src/lib/types.ts`, `src/lib/drawings.ts`, `src/lib/drawingsPrimitive.ts`, `src/components/PriceChart.tsx`, `ChartViewer.tsx`): cada panel inferior (p. ej. `LPWN`, `RSI`, `MACD` o scripts propios) cuenta ahora con su propio `DrawingsPrimitive`, hit-testing por rectángulo real del panel (`localY`), decimales adaptados al rango del oscilador (`6` decimales si `|valor| < 1`), y exclusión automática del imán OHLC y de las alertas de cruce por precio (`alerts.ts`, `AlertsPanel.tsx`). Los objetos en subpaneles muestran una etiqueta del indicador en **Objetos del gráfico** y `regression` / `anchored_vwap` / `fixed_range_vp` tienen respaldo limpio en subpaneles.
+- **Lápiz lineal (`linear_pencil`)** (`drawings.ts`, `drawingsPrimitive.ts`, `ChartViewer.tsx`, `alerts.ts`): acceso directo de 1 clic en la barra izquierda y dentro del grupo **Líneas**. Permite trazar líneas rectas tanto arrastrando en un solo gesto (`>= 6 px`) como con dos clics, en el gráfico principal o en paneles inferiores. Compatible con alertas de cruce en el panel principal y con `drawing.width`.
+- **Línea de divergencia (`divergence`)** (`drawings.ts`, `drawingsPrimitive.ts`, `ChartViewer.tsx`): acceso directo de 1 clic en la barra izquierda y dentro de **Líneas**. Empareja automáticamente dos líneas sincronizadas (`pairId`) entre el gráfico principal y el panel indicador visible en las mismas dos velas (un solo paso de deshacer), y clasifica automáticamente `Div. Alcista`, `Div. Bajista`, `Div. Oculta ↑`, `Div. Oculta ↓` o `Confirmación` sin importar si se traza de izquierda a derecha o al revés. Al borrar, ocultar o bloquear cualquiera de las dos líneas se actualiza el par completo; al duplicar se desvincula la copia.
+
+### Verificado (2026-12-31)
+
+- `tests/live/drawings-multipane.test.ts` + `tests/live/opentick-ideas.test.ts`: **11/11**; `npx tsc -b`: 0 errores; `oxlint`: 0 errores; `npm run build`: correcto. Probado visualmente en la app de escritorio (`tauri dev`).
+
 ## [0.4.3] — 2026-12-26
 
 ### Añadido — Tiempo real cripto, Bar Replay y DOM L2 en el Visor (2026-12-26)

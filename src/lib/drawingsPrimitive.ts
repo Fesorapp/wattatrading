@@ -25,6 +25,8 @@ export interface DraftState {
   points: DrawingPoint[];
   cursor: DrawingPoint | null;
   text?: string;
+  /** Panel donde se está dibujando (undefined = panel principal). */
+  pane?: string;
 }
 
 export interface DrawingPrimitiveState {
@@ -33,20 +35,27 @@ export interface DrawingPrimitiveState {
   formatPrice: (price: number) => string;
   /** Velas visibles: las usan regresión, VWAP anclado y perfil de volumen. */
   bars?: () => ChartBar[];
+  /** Identificador del panel (undefined = gráfico principal). */
+  paneOwner?: string;
+  /** Índice del panel en lightweight-charts (0 = principal). */
+  paneIndex?: number;
+  /** true cuando el primitive vive en un panel de indicador/script inferior. */
+  isSubPane?: boolean;
 }
 
 export function draftDrawing(draft: DraftState | null): Drawing | null {
   if (!draft) return null;
   const points = [...draft.points];
   const count = drawingPointCount(draft.kind);
+  const pane = draft.pane ? { pane: draft.pane } : {};
   if (count === "free" || count === "many") {
     if (points.length === 0) return null;
     if (draft.cursor) points.push(draft.cursor);
-    return { id: "draft", kind: draft.kind, points, color: draft.color, text: draft.text };
+    return { id: "draft", kind: draft.kind, points, color: draft.color, text: draft.text, ...pane };
   }
   if (points.length === 0) return null;
   if (points.length < count && draft.cursor) points.push(draft.cursor);
-  return { id: "draft", kind: draft.kind, points, color: draft.color, text: draft.text };
+  return { id: "draft", kind: draft.kind, points, color: draft.color, text: draft.text, ...pane };
 }
 
 interface XY {
@@ -341,6 +350,11 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     this.requestUpdateFn?.();
   }
 
+  private matchesPane(pane: string | undefined): boolean {
+    const owner = this.state.paneOwner;
+    return owner ? pane === owner : !pane;
+  }
+
   /** Devuelve el id del dibujo más cercano al punto (en píxeles del panel) o null. */
   hitTestDrawing(x: number, y: number, tolerance = 10): string | null {
     const chart = this.chart;
@@ -350,6 +364,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     let bestDistance = tolerance;
     for (const drawing of this.state.drawings()) {
       if (drawing.hidden || drawing.locked) continue;
+      if (!this.matchesPane(drawing.pane)) continue;
       const distance = this.distanceToDrawing(chart, series, drawing, x, y);
       if (distance != null && distance <= bestDistance) {
         bestDistance = distance;
@@ -426,7 +441,8 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     const c = P[2];
     const d = P[3];
     const width = chart.timeScale().width();
-    const height = chart.paneSize(0).height;
+    const rawPaneHeight = chart.paneSize(this.state.paneIndex ?? 0).height;
+    const height = rawPaneHeight > 0 ? rawPaneHeight : chart.paneSize(0).height;
     const line = (from: XY, to: XY, extendA = false, extendB = false) =>
       segmentDistance(px, py, ...lineBounds(from, to, extendA, extendB, width, height));
     const circleDistance = (center: XY, radius: number) => Math.abs(Math.hypot(px - center.x, py - center.y) - radius);
@@ -676,6 +692,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       }
       case "anchored_vwap": {
         if (!b) return null;
+        if (this.state.isSubPane) return segmentDistance(px, py, a, b);
         const path = this.anchoredVwapPath(chart, series, drawing);
         return path.length >= 2 ? polylineDistance(px, py, path) : segmentDistance(px, py, a, b);
       }
@@ -737,8 +754,9 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     const chart = this.chart;
     const series = this.series;
     if (!chart || !series) return;
-    const draft = draftDrawing(this.state.draft());
-    const stored = this.state.drawings();
+    const rawDraft = this.state.draft();
+    const draft = rawDraft && this.matchesPane(rawDraft.pane) ? draftDrawing(rawDraft) : null;
+    const stored = this.state.drawings().filter((drawing) => !drawing.hidden && this.matchesPane(drawing.pane));
     if (stored.length === 0 && !draft) return;
     target.useMediaCoordinateSpace(({ context, mediaSize }) => {
       context.save();
@@ -750,7 +768,6 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       const width = timeWidth > 0 ? Math.min(mediaSize.width, timeWidth) : mediaSize.width;
       const height = mediaSize.height;
       for (const drawing of stored) {
-        if (drawing.hidden) continue;
         this.drawOne(context, chart, series, drawing, width, height, false);
       }
       if (draft) {
@@ -828,7 +845,7 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
     context.globalAlpha = baseAlpha;
     context.strokeStyle = drawing.color;
     context.fillStyle = drawing.color;
-    context.lineWidth = 1.4;
+    context.lineWidth = drawing.width ?? 1.4;
     if (isDraft) context.setLineDash([5, 4]);
 
     const P: XY[] = [];
@@ -880,6 +897,43 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
         if (!b) break;
         this.line(context, a, b);
         this.dots(context, [a, b]);
+        break;
+      }
+      case "linear_pencil": {
+        if (!b) break;
+        context.lineWidth = drawing.width ?? 1.8;
+        this.line(context, a, b);
+        this.dots(context, [a, b], 2.2);
+        break;
+      }
+      case "divergence": {
+        if (!b) break;
+        const label = drawing.text?.trim() || "Divergencia";
+        const isDashed =
+          isDraft ||
+          label.includes("Oculta") ||
+          label.includes("Confirmación");
+        context.lineWidth = drawing.width ?? (isDashed ? 1.8 : 2.1);
+        context.setLineDash(isDraft ? [5, 4] : isDashed ? [6, 3] : []);
+        this.line(context, a, b);
+        context.setLineDash([]);
+        // Puntos de ancla con halo sutil para distinguirlas de una línea de tendencia.
+        for (const pt of [a, b]) {
+          context.beginPath();
+          context.arc(pt.x, pt.y, 4.2, 0, TAU);
+          context.fillStyle = "rgba(10,11,15,0.88)";
+          context.fill();
+          context.beginPath();
+          context.arc(pt.x, pt.y, 2.8, 0, TAU);
+          context.fillStyle = drawing.color;
+          context.fill();
+        }
+        const midX = (a.x + b.x) / 2;
+        const midY = (a.y + b.y) / 2;
+        const below = label.includes("Alcista") || label.includes("Oculta ↑");
+        const rawY = below ? midY + 15 : midY - 8;
+        const clampedY = Math.max(13, Math.min(height - 6, rawY));
+        this.labelAt(context, label, midX, clampedY, drawing.color, width, "left");
         break;
       }
       case "ray":
@@ -1416,6 +1470,11 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       }
       case "regression": {
         if (!b) break;
+        if (this.state.isSubPane) {
+          this.line(context, a, b);
+          this.dots(context, [a, b]);
+          break;
+        }
         const subset = barsInRange(bars, drawing.points[0].time, drawing.points[1].time);
         if (subset.length < 3) {
           this.line(context, a, b);
@@ -1474,6 +1533,11 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       }
       case "anchored_vwap": {
         if (!b) break;
+        if (this.state.isSubPane) {
+          this.line(context, a, b);
+          this.dots(context, [a, b]);
+          break;
+        }
         const path = this.anchoredVwapPath(chart, series, drawing);
         if (path.length >= 2) {
           context.beginPath();
@@ -1489,6 +1553,14 @@ export class DrawingsPrimitive implements ISeriesPrimitive<Time> {
       }
       case "fixed_range_vp": {
         if (!b) break;
+        if (this.state.isSubPane) {
+          const left = Math.min(a.x, b.x);
+          const top = Math.min(a.y, b.y);
+          context.fillStyle = hexToRgba(drawing.color, 0.08);
+          context.fillRect(left, top, Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+          context.strokeRect(left, top, Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+          break;
+        }
         const left = Math.min(a.x, b.x);
         const right = Math.max(a.x, b.x);
         const high = Math.max(drawing.points[0].price, drawing.points[1].price);

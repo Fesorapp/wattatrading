@@ -317,6 +317,8 @@ export interface ScriptConfig {
 
 export type DrawingKind =
   | "trend"
+  | "linear_pencil"
+  | "divergence"
   | "horizontal"
   | "vertical"
   | "rect"
@@ -409,6 +411,10 @@ export interface Drawing {
   hidden?: boolean;
   /** ID de la alerta de cruce vinculada (se elimina automáticamente al borrar el dibujo). */
   alertId?: string;
+  /** Panel donde vive el dibujo: omitido = gráfico principal; si no, ID del indicador o "script:<id>". */
+  pane?: string;
+  /** ID compartido entre dos líneas de divergencia emparejadas (precio + oscilador). */
+  pairId?: string;
 }
 
 export interface Settings {

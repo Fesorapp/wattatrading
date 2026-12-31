@@ -43,8 +43,10 @@ import {
   type TimeFormatConfig,
 } from "@/lib/chartView";
 import {
+  classifyDivergence,
   drawingPointCount,
   isAnnotationKind,
+  isDragOrClickLineKind,
   isFreehandKind,
   nextDrawingColor,
 } from "@/lib/drawings";
@@ -187,6 +189,8 @@ export interface ChartWorkspace {
   /** Texto que se asigna a las anotaciones nuevas (texto, nota, llamada…). */
   drawingLabel?: string;
   onCreateDrawing: (drawing: Drawing) => void;
+  /** Inserta varios dibujos en un solo paso de historial (p. ej. divergencia emparejada). */
+  onCreateDrawings?: (drawings: Drawing[]) => void;
   onEraseDrawing: (id: string) => void;
   onHover?: (info: ChartHoverInfo | null) => void;
 }
@@ -219,6 +223,15 @@ export interface PriceChartProps {
 };
 
 type IndicatorSeries = ISeriesApi<"Line"> | ISeriesApi<"Histogram"> | ISeriesApi<"Area">;
+
+type PaneDrawingTarget = {
+  paneIndex: number;
+  ownerId: string | undefined;
+  series: ISeriesApi<SeriesType>;
+  primitive: DrawingsPrimitive;
+  values: SeriesValues | null;
+  isSubPane: boolean;
+};
 
 type MarkerSlot = {
   series: ISeriesApi<SeriesType>;
@@ -335,6 +348,8 @@ export function PriceChart({
   const markersRef = React.useRef<MarkerSlot | null>(null);
   const eventsPluginRef = React.useRef<MarkerSlot | null>(null);
   const primitiveRef = React.useRef<DrawingsPrimitive | null>(null);
+  const subPrimitivesRef = React.useRef<Array<{ series: ISeriesApi<SeriesType>; primitive: DrawingsPrimitive }>>([]);
+  const paneTargetsRef = React.useRef<PaneDrawingTarget[]>([]);
   const draftRef = React.useRef<DraftState | null>(null);
   const finishDraftRef = React.useRef<(() => void) | null>(null);
   const themeRef = React.useRef<ChartTheme>(DEFAULT_CHART_THEME);
@@ -370,6 +385,8 @@ export function PriceChart({
   drawingsRef.current = workspace?.drawings ?? [];
   const onCreateRef = React.useRef<(drawing: Drawing) => void>(() => {});
   onCreateRef.current = workspace?.onCreateDrawing ?? (() => {});
+  const onCreateBatchRef = React.useRef<((drawings: Drawing[]) => void) | undefined>(undefined);
+  onCreateBatchRef.current = workspace?.onCreateDrawings;
   const onEraseRef = React.useRef<(id: string) => void>(() => {});
   onEraseRef.current = workspace?.onEraseDrawing ?? (() => {});
   const onHoverRef = React.useRef<ChartWorkspace["onHover"]>(undefined);
@@ -532,13 +549,43 @@ export function PriceChart({
     }
   };
 
-  const createDrawingsPrimitive = (): DrawingsPrimitive =>
+  const requestAllDrawingsUpdate = (): void => {
+    primitiveRef.current?.requestUpdate();
+    for (const item of subPrimitivesRef.current) {
+      item.primitive.requestUpdate();
+    }
+  };
+
+  const createDrawingsPrimitive = (
+    opts?: { paneOwner?: string; paneIndex?: number; isSubPane?: boolean; formatPrice?: (price: number) => string },
+  ): DrawingsPrimitive =>
     new DrawingsPrimitive({
       drawings: () => drawingsRef.current,
       draft: () => draftRef.current,
-      formatPrice: (price) => formatPriceRef.current(price),
+      formatPrice: opts?.formatPrice ?? ((price) => formatPriceRef.current(price)),
       bars: () => barsRef.current,
+      paneOwner: opts?.paneOwner,
+      paneIndex: opts?.paneIndex ?? 0,
+      isSubPane: opts?.isSubPane ?? false,
     });
+
+  const syncMainPaneTarget = (
+    series: ISeriesApi<SeriesType>,
+    primitive: DrawingsPrimitive,
+  ): void => {
+    const others = paneTargetsRef.current.filter((target) => target.isSubPane);
+    paneTargetsRef.current = [
+      {
+        paneIndex: 0,
+        ownerId: undefined,
+        series,
+        primitive,
+        values: null,
+        isSubPane: false,
+      },
+      ...others,
+    ];
+  };
 
   const syncMarkers = (): void => {
     const series = mainSeriesRef.current;
@@ -647,6 +694,7 @@ export function PriceChart({
     const primitive = createDrawingsPrimitive();
     next.attachPrimitive(primitive);
     primitiveRef.current = primitive;
+    syncMainPaneTarget(next, primitive);
     if (previous && previous !== next) {
       try {
         chart.removeSeries(previous);
@@ -830,6 +878,7 @@ export function PriceChart({
     const primitive = createDrawingsPrimitive();
     mainSeries.attachPrimitive(primitive);
     primitiveRef.current = primitive;
+    syncMainPaneTarget(mainSeries, primitive);
 
     const onUserPointer = (): void => {
       lastExternalKeyRef.current = null;
@@ -983,6 +1032,8 @@ export function PriceChart({
       markersRef.current = null;
       eventsPluginRef.current = null;
       primitiveRef.current = null;
+      subPrimitivesRef.current = [];
+      paneTargetsRef.current = [];
       draftRef.current = null;
       lastRangeKeyRef.current = "";
       paneObserver?.disconnect();
@@ -1163,6 +1214,15 @@ export function PriceChart({
   React.useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
+    for (const item of subPrimitivesRef.current) {
+      try {
+        item.series.detachPrimitive(item.primitive);
+      } catch {
+        // la serie pudo eliminarse
+      }
+    }
+    subPrimitivesRef.current = [];
+    paneTargetsRef.current = paneTargetsRef.current.filter((target) => !target.isSubPane);
     for (const series of indicatorSeriesRef.current) {
       try {
         chart.removeSeries(series);
@@ -1213,7 +1273,7 @@ export function PriceChart({
 
     const indicatorMarkers: SeriesMarker<Time>[] = [];
 
-    const addSeriesSpec = (spec: LineSpec, paneIndex: number, owner: string): void => {
+    const addSeriesSpec = (spec: LineSpec, paneIndex: number, owner: string): IndicatorSeries | null => {
       // Marcas sobre las velas y fondo por vela que pide el propio spec (overlay LPWN).
       if (spec.markers) {
         for (const marker of spec.markers) {
@@ -1267,7 +1327,7 @@ export function PriceChart({
         );
         topSeries.setData(bars.map((bar) => ({ time: bar.time, value: highPrice })));
         indicatorSeriesRef.current.push(topSeries);
-        return;
+        return null;
       }
       if (spec.tints && spec.tints.length > 0 && bars[0]) {
         // Serie invisible en el panel: solo sostiene el primitive del fondo de color.
@@ -1334,8 +1394,9 @@ export function PriceChart({
           }),
         );
         indicatorSeriesRef.current.push(bandSeries);
-        return;
+        return null;
       }
+      let createdSeries: IndicatorSeries;
       if (spec.kind === "histogram") {
         const series = chart.addSeries(
           HistogramSeries,
@@ -1382,6 +1443,7 @@ export function PriceChart({
           });
         }
         indicatorSeriesRef.current.push(series);
+        createdSeries = series;
       } else if (spec.kind === "area") {
         const lineWidth = Math.min(4, Math.max(1, spec.width ?? 1)) as 1 | 2 | 3 | 4;
         const fillTop = spec.fillTop ?? 0.22;
@@ -1424,6 +1486,7 @@ export function PriceChart({
           });
         }
         indicatorSeriesRef.current.push(series);
+        createdSeries = series;
       } else {
         const dots = Boolean(spec.dots);
         const series = chart.addSeries(
@@ -1465,6 +1528,7 @@ export function PriceChart({
           });
         }
         indicatorSeriesRef.current.push(series);
+        createdSeries = series;
       }
       if (!spec.aux) {
         hoverEntries.push({
@@ -1477,6 +1541,41 @@ export function PriceChart({
           key: spec.key,
         });
       }
+      return createdSeries;
+    };
+
+    const registerSubPanePrimitive = (
+      ownerId: string,
+      paneIndex: number,
+      series: ISeriesApi<SeriesType>,
+      values: SeriesValues | null,
+    ): void => {
+      let maxAbs = 0;
+      if (values) {
+        for (const value of values) {
+          if (value != null && Number.isFinite(value)) maxAbs = Math.max(maxAbs, Math.abs(value));
+        }
+      }
+      const digits = maxAbs > 0 && maxAbs < 1 ? 6 : 2;
+      const subPrimitive = createDrawingsPrimitive({
+        paneOwner: ownerId,
+        paneIndex,
+        isSubPane: true,
+        formatPrice: (price) => {
+          if (!Number.isFinite(price)) return "—";
+          return price.toFixed(Math.abs(price) >= 1 ? 2 : digits);
+        },
+      });
+      series.attachPrimitive(subPrimitive);
+      subPrimitivesRef.current.push({ series, primitive: subPrimitive });
+      paneTargetsRef.current.push({
+        paneIndex,
+        ownerId,
+        series,
+        primitive: subPrimitive,
+        values,
+        isSubPane: true,
+      });
     };
 
     let nextPane = 1;
@@ -1490,14 +1589,45 @@ export function PriceChart({
         paneOwnersRef.current[paneIndex] = config.id;
         nextPane += 1;
       }
-      for (const line of lines) addSeriesSpec(line, paneIndex, config.id);
-      if (paneIndex > 0) chart.panes()[paneIndex]?.setHeight(118);
+      let anchorSeries: IndicatorSeries | null = null;
+      let anchorValues: SeriesValues | null = null;
+      let fallbackSeries: IndicatorSeries | null = null;
+      let fallbackValues: SeriesValues | null = null;
+      for (const line of lines) {
+        const created = addSeriesSpec(line, paneIndex, config.id);
+        if (paneIndex > 0 && created) {
+          const hasFinite = line.values.some((v) => v != null && Number.isFinite(v));
+          if (!fallbackSeries) {
+            fallbackSeries = created;
+            fallbackValues = line.values;
+          }
+          if (!anchorSeries && !line.aux && hasFinite) {
+            anchorSeries = created;
+            anchorValues = line.values;
+          }
+        }
+      }
+      if (paneIndex > 0) {
+        chart.panes()[paneIndex]?.setHeight(118);
+        const chosenSeries = anchorSeries ?? fallbackSeries;
+        if (chosenSeries) {
+          registerSubPanePrimitive(
+            config.id,
+            paneIndex,
+            chosenSeries,
+            anchorValues ?? fallbackValues,
+          );
+        }
+      }
     }
 
     for (const view of activeScriptResults ?? []) {
       const script = view.script;
       if (!script.enabled) continue;
       let scriptPane = -1;
+      const scriptOwnerId = `script:${script.id}`;
+      let anchorSeries: IndicatorSeries | null = null;
+      let anchorValues: SeriesValues | null = null;
       view.plots.forEach((plot, plotIndex) => {
         if (!plot.visible) return;
         let paneIndex = 0;
@@ -1505,11 +1635,12 @@ export function PriceChart({
           if (scriptPane < 0) {
             while (chart.panes().length <= nextPane) chart.addPane();
             scriptPane = nextPane;
+            paneOwnersRef.current[scriptPane] = scriptOwnerId;
             nextPane += 1;
           }
           paneIndex = scriptPane;
         }
-        addSeriesSpec(
+        const created = addSeriesSpec(
           {
             key: `${script.id}-${plotIndex}`,
             title: plot.title,
@@ -1523,7 +1654,14 @@ export function PriceChart({
           paneIndex,
           script.id,
         );
+        if (paneIndex > 0 && created && !anchorSeries) {
+          anchorSeries = created;
+          anchorValues = plot.values;
+        }
       });
+      if (scriptPane > 0 && anchorSeries) {
+        registerSubPanePrimitive(scriptOwnerId, scriptPane, anchorSeries, anchorValues);
+      }
     }
 
     // Marcadores de compra/venta de las estrategias sobre las velas. Los
@@ -1593,10 +1731,10 @@ export function PriceChart({
   ]);
 
   React.useEffect(() => {
-    primitiveRef.current?.requestUpdate();
+    requestAllDrawingsUpdate();
   }, [workspace?.drawings]);
 
-  // Herramientas de dibujo: convierten clics en puntos anclados a tiempo y precio.
+  // Herramientas de dibujo: convierten clics (o arrastres) en puntos anclados en el panel principal o inferior.
   React.useEffect(() => {
     const container = containerRef.current;
     const chart = chartRef.current;
@@ -1612,48 +1750,275 @@ export function PriceChart({
     container.classList.toggle("chart-tool-erase", activeTool === "eraser");
     draftRef.current = null;
     finishDraftRef.current = null;
-    primitiveRef.current?.requestUpdate();
+    requestAllDrawingsUpdate();
     if (activeTool === "cursor") {
       return () => {
         container.classList.remove("chart-tool-draw", "chart-tool-erase");
       };
     }
 
+    type ResolvedHit = {
+      point: DrawingPoint;
+      index: number;
+      x: number;
+      y: number;
+      localY: number;
+      target: PaneDrawingTarget;
+    };
+
+    const targetForPaneOwner = (paneOwner: string | undefined): PaneDrawingTarget | null => {
+      const targets = paneTargetsRef.current;
+      return (
+        targets.find((item) =>
+          paneOwner ? item.ownerId === paneOwner : !item.isSubPane,
+        ) ?? null
+      );
+    };
+
+    const buildPointFromTarget = (
+      target: PaneDrawingTarget,
+      clientX: number,
+      clientY: number,
+      snap: boolean,
+      clamp: boolean,
+    ): ResolvedHit | null => {
+      const panes = chart.panes();
+      const paneEl = panes[target.paneIndex]?.getHTMLElement();
+      const containerRect = container.getBoundingClientRect();
+      if (!paneEl) return null;
+      const paneRect = paneEl.getBoundingClientRect();
+      const paneWidth = chart.timeScale().width();
+      const paneHeight = paneRect.height;
+      if (paneWidth <= 0 || paneHeight <= 0) return null;
+      let x = clientX - containerRect.left;
+      let localY = clientY - paneRect.top;
+      if (clamp) {
+        x = Math.max(0, Math.min(paneWidth, x));
+        localY = Math.max(0, Math.min(paneHeight, localY));
+      } else if (x < 0 || x > paneWidth || localY < 0 || localY > paneHeight) {
+        return null;
+      }
+      const bars = barsRef.current;
+      if (bars.length === 0) return null;
+      const logical = chart.timeScale().coordinateToLogical(x);
+      const price = target.series.coordinateToPrice(localY);
+      if (logical == null || price == null || !Number.isFinite(price)) return null;
+      const index = Math.max(0, Math.min(bars.length - 1, Math.round(logical)));
+      const snapTarget =
+        snap && !target.isSubPane && magnetRef.current
+          ? snapPriceToBar(price, bars[index])
+          : price;
+      return {
+        point: { time: bars[index].time, price: snapTarget },
+        index,
+        x,
+        y: clientY - containerRect.top,
+        localY,
+        target,
+      };
+    };
+
     const toPanePoint = (
       clientX: number,
       clientY: number,
       snap = false,
-    ): { point: DrawingPoint; x: number; y: number } | null => {
-      const rect = container.getBoundingClientRect();
-      const x = clientX - rect.left;
-      const y = clientY - rect.top;
+      forcedPaneOwner?: string | null,
+      clamp = false,
+    ): ResolvedHit | null => {
+      if (forcedPaneOwner !== undefined) {
+        const target = targetForPaneOwner(forcedPaneOwner ?? undefined);
+        return target ? buildPointFromTarget(target, clientX, clientY, snap, clamp) : null;
+      }
+      const containerRect = container.getBoundingClientRect();
+      const x = clientX - containerRect.left;
       const paneWidth = chart.timeScale().width();
-      const paneHeight = chart.paneSize(0).height;
-      if (x < 0 || y < 0 || x > paneWidth || y > paneHeight) return null;
+      if (x < 0 || x > paneWidth) return null;
+      const panes = chart.panes();
+      for (const target of paneTargetsRef.current) {
+        const paneEl = panes[target.paneIndex]?.getHTMLElement();
+        if (!paneEl) continue;
+        const paneRect = paneEl.getBoundingClientRect();
+        if (clientY >= paneRect.top && clientY <= paneRect.bottom) {
+          return buildPointFromTarget(target, clientX, clientY, snap, false);
+        }
+      }
+      return null;
+    };
+
+    const commitBatch = (list: Drawing[]) => {
+      if (list.length === 0) return;
+      if (list.length === 1) {
+        onCreateRef.current(list[0]);
+      } else if (onCreateBatchRef.current) {
+        onCreateBatchRef.current(list);
+      } else {
+        for (const item of list) onCreateRef.current(item);
+      }
+      onDrawingCompleteRef.current?.();
+    };
+
+    const buildDivergenceDrawings = (
+      target: PaneDrawingTarget,
+      points: DrawingPoint[],
+      color: string,
+    ): Drawing[] => {
       const bars = barsRef.current;
-      if (bars.length === 0) return null;
-      const logical = chart.timeScale().coordinateToLogical(x);
-      const price = mainSeriesRef.current?.coordinateToPrice(y) ?? null;
-      if (logical == null || price == null || !Number.isFinite(price)) return null;
-      const index = Math.max(0, Math.min(bars.length - 1, Math.round(logical)));
-      const snapTarget = snap && magnetRef.current ? snapPriceToBar(price, bars[index]) : price;
-      return { point: { time: bars[index].time, price: snapTarget }, x, y };
+      const idx1 = barIndexRef.current.get(timeKey(points[0].time as Time));
+      const idx2 = barIndexRef.current.get(timeKey(points[1].time as Time));
+      if (idx1 == null || idx2 == null || !bars[idx1] || !bars[idx2]) {
+        return [
+          {
+            id: uid("drw"),
+            kind: "divergence",
+            points,
+            color,
+            text: "Divergencia",
+            ...(target.ownerId ? { pane: target.ownerId } : {}),
+          },
+        ];
+      }
+      // Ordenar cronológicamente para clasificar igual aunque se trace de derecha a izquierda.
+      const swap = idx1 > idx2;
+      const iA = swap ? idx2 : idx1;
+      const iB = swap ? idx1 : idx2;
+      const pA = swap ? points[1] : points[0];
+      const pB = swap ? points[0] : points[1];
+      const orderedPoints: DrawingPoint[] = [pA, pB];
+      const barA = bars[iA];
+      const barB = bars[iB];
+
+      if (target.isSubPane && target.ownerId) {
+        // Usuario trazó en el panel indicador: emparejar automáticamente en el gráfico principal.
+        let minOsc = Infinity;
+        let maxOsc = -Infinity;
+        if (target.values) {
+          for (const val of target.values) {
+            if (val != null && Number.isFinite(val)) {
+              if (val < minOsc) minOsc = val;
+              if (val > maxOsc) maxOsc = val;
+            }
+          }
+        }
+        const midOsc =
+          Number.isFinite(minOsc) && Number.isFinite(maxOsc)
+            ? (minOsc + maxOsc) / 2
+            : (pA.price + pB.price) / 2;
+        const lowSide = (pA.price + pB.price) / 2 <= midOsc;
+        const priceA = lowSide ? barA.low : barA.high;
+        const priceB = lowSide ? barB.low : barB.high;
+        const cls = classifyDivergence({
+          price1: priceA,
+          price2: priceB,
+          osc1: pA.price,
+          osc2: pB.price,
+          lowSide,
+        });
+        const pairId = uid("div");
+        return [
+          {
+            id: uid("drw"),
+            kind: "divergence",
+            points: [
+              { time: barA.time, price: priceA },
+              { time: barB.time, price: priceB },
+            ],
+            color: cls.color,
+            text: cls.label,
+            pairId,
+          },
+          {
+            id: uid("drw"),
+            kind: "divergence",
+            points: orderedPoints,
+            color: cls.color,
+            text: cls.label,
+            pane: target.ownerId,
+            pairId,
+          },
+        ];
+      }
+
+      // Usuario trazó en el gráfico principal: buscar primer panel indicador con datos en ambas velas.
+      const subTarget = [...paneTargetsRef.current]
+        .filter((item) => item.isSubPane && item.ownerId && item.values)
+        .sort((a, b) => a.paneIndex - b.paneIndex)
+        .find((item) => {
+          const vA = item.values?.[iA];
+          const vB = item.values?.[iB];
+          return vA != null && Number.isFinite(vA) && vB != null && Number.isFinite(vB);
+        });
+      if (!subTarget || !subTarget.ownerId || !subTarget.values) {
+        return [
+          {
+            id: uid("drw"),
+            kind: "divergence",
+            points: orderedPoints,
+            color,
+            text: "Divergencia",
+          },
+        ];
+      }
+      const oscA = subTarget.values[iA]!;
+      const oscB = subTarget.values[iB]!;
+      const distLow = Math.abs(pA.price - barA.low) + Math.abs(pB.price - barB.low);
+      const distHigh = Math.abs(pA.price - barA.high) + Math.abs(pB.price - barB.high);
+      const lowSide = distLow <= distHigh;
+      const cls = classifyDivergence({
+        price1: pA.price,
+        price2: pB.price,
+        osc1: oscA,
+        osc2: oscB,
+        lowSide,
+      });
+      const pairId = uid("div");
+      return [
+        {
+          id: uid("drw"),
+          kind: "divergence",
+          points: orderedPoints,
+          color: cls.color,
+          text: cls.label,
+          pairId,
+        },
+        {
+          id: uid("drw"),
+          kind: "divergence",
+          points: [
+            { time: barA.time, price: oscA },
+            { time: barB.time, price: oscB },
+          ],
+          color: cls.color,
+          text: cls.label,
+          pane: subTarget.ownerId,
+          pairId,
+        },
+      ];
     };
 
     const finishDraft = (
       kind: DrawingKind,
       points: DrawingPoint[],
       color: string,
+      paneOwner?: string,
     ) => {
+      if (kind === "divergence" && points.length >= 2) {
+        const target = targetForPaneOwner(paneOwner);
+        if (target) {
+          commitBatch(buildDivergenceDrawings(target, points.slice(0, 2), color));
+          return;
+        }
+      }
       const label = drawingLabelRef.current.trim();
-      onCreateRef.current({
-        id: uid("drw"),
-        kind,
-        points,
-        color,
-        ...(label && isAnnotationKind(kind) ? { text: label.slice(0, 120) } : {}),
-      });
-      onDrawingCompleteRef.current?.();
+      commitBatch([
+        {
+          id: uid("drw"),
+          kind,
+          points,
+          color,
+          ...(label && isAnnotationKind(kind) ? { text: label.slice(0, 120) } : {}),
+          ...(paneOwner ? { pane: paneOwner } : {}),
+        },
+      ]);
     };
 
     const samePoint = (x: DrawingPoint, y: DrawingPoint) =>
@@ -1670,14 +2035,15 @@ export function PriceChart({
       while (points.length > 1 && samePoint(points[points.length - 1], points[points.length - 2])) {
         points.pop();
       }
-      if (points.length >= 2) finishDraft(draft.kind, points, draft.color);
+      if (points.length >= 2) finishDraft(draft.kind, points, draft.color, draft.pane);
       draftRef.current = null;
-      primitiveRef.current?.requestUpdate();
+      requestAllDrawingsUpdate();
     };
     finishDraftRef.current = finishActiveDraft;
 
     let lastFree: { x: number; y: number } | null = null;
     let lastTap: { at: number; x: number; y: number } | null = null;
+    let dragStart: { x: number; y: number; paneOwner: string | undefined } | null = null;
 
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0) return;
@@ -1686,24 +2052,31 @@ export function PriceChart({
       event.preventDefault();
       event.stopPropagation();
       if (activeTool === "eraser") {
-        const id = primitiveRef.current?.hitTestDrawing(hit.x, hit.y);
+        const id = hit.target.primitive.hitTestDrawing(hit.x, hit.localY);
         if (id) onEraseRef.current(id);
         return;
       }
+      const hitPaneOwner = hit.target.ownerId;
       const count = drawingPointCount(activeTool);
       if (count === "free") {
-        lastFree = { x: hit.x, y: hit.y };
+        lastFree = { x: hit.x, y: hit.localY };
         draftRef.current = {
           kind: activeTool,
           color: nextDrawingColor(drawingsRef.current.length),
           points: [hit.point],
           cursor: hit.point,
+          pane: hitPaneOwner,
         };
-        primitiveRef.current?.requestUpdate();
+        requestAllDrawingsUpdate();
         return;
       }
       if (count === 1) {
-        finishDraft(activeTool, [hit.point], nextDrawingColor(drawingsRef.current.length));
+        finishDraft(
+          activeTool,
+          [hit.point],
+          nextDrawingColor(drawingsRef.current.length),
+          hitPaneOwner,
+        );
         return;
       }
       const existing = draftRef.current;
@@ -1713,13 +2086,14 @@ export function PriceChart({
         const isDoubleTap =
           lastTap != null &&
           now - lastTap.at < 350 &&
-          Math.hypot(hit.x - lastTap.x, hit.y - lastTap.y) < 24;
-        lastTap = { at: now, x: hit.x, y: hit.y };
+          Math.hypot(hit.x - lastTap.x, hit.localY - lastTap.y) < 24;
+        lastTap = { at: now, x: hit.x, y: hit.localY };
         if (
           isDoubleTap &&
           count === "many" &&
           existing &&
           existing.kind === activeTool &&
+          existing.pane === hitPaneOwner &&
           existing.points.length >= 2
         ) {
           finishActiveDraft();
@@ -1727,12 +2101,15 @@ export function PriceChart({
         }
       }
       if (existing && existing.kind === activeTool) {
+        // Ignorar clics en otro panel mientras un dibujo multipunto está en curso.
+        if (existing.pane !== hitPaneOwner) return;
         existing.points.push(hit.point);
         existing.cursor = null;
         const limit = typeof count === "number" ? count : Infinity;
         if (existing.points.length >= limit) {
-          finishDraft(activeTool, existing.points, existing.color);
+          finishDraft(activeTool, existing.points, existing.color, existing.pane);
           draftRef.current = null;
+          dragStart = null;
         }
       } else {
         draftRef.current = {
@@ -1740,36 +2117,72 @@ export function PriceChart({
           color: nextDrawingColor(drawingsRef.current.length),
           points: [hit.point],
           cursor: hit.point,
+          pane: hitPaneOwner,
         };
+        if (isDragOrClickLineKind(activeTool)) {
+          dragStart = { x: hit.x, y: hit.localY, paneOwner: hitPaneOwner };
+        }
       }
-      primitiveRef.current?.requestUpdate();
+      requestAllDrawingsUpdate();
     };
 
     const onPointerMove = (event: PointerEvent) => {
       const draft = draftRef.current;
       if (!draft || draft.kind !== activeTool) return;
-      // El trazo libre guarda puntos del dibujo (se ajustan con el imán); la vista previa no.
-      const hit = toPanePoint(event.clientX, event.clientY, isFreehandKind(activeTool));
+      const freehand = isFreehandKind(activeTool);
+      const dragLine = isDragOrClickLineKind(activeTool);
+      // Mantener las coordenadas dentro del panel donde comenzó el trazo.
+      const hit = toPanePoint(
+        event.clientX,
+        event.clientY,
+        freehand,
+        draft.pane ?? null,
+        freehand || (dragLine && dragStart != null),
+      );
       if (!hit) return;
-      if (isFreehandKind(activeTool)) {
+      if (freehand) {
         if (event.pointerType === "mouse" && event.buttons !== 1) return;
-        if (lastFree && Math.hypot(hit.x - lastFree.x, hit.y - lastFree.y) < 3) return;
-        lastFree = { x: hit.x, y: hit.y };
+        if (lastFree && Math.hypot(hit.x - lastFree.x, hit.localY - lastFree.y) < 3) return;
+        lastFree = { x: hit.x, y: hit.localY };
         if (draft.points.length < 400) draft.points.push(hit.point);
-        primitiveRef.current?.requestUpdate();
+        requestAllDrawingsUpdate();
         return;
       }
       draft.cursor = hit.point;
-      primitiveRef.current?.requestUpdate();
+      requestAllDrawingsUpdate();
     };
 
-    const onPointerUp = () => {
+    const onPointerUp = (event: PointerEvent) => {
       const draft = draftRef.current;
-      if (!draft || draft.kind !== activeTool || !isFreehandKind(activeTool)) return;
-      lastFree = null;
-      if (draft.points.length >= 2) finishDraft(activeTool, draft.points, draft.color);
-      draftRef.current = null;
-      primitiveRef.current?.requestUpdate();
+      if (!draft || draft.kind !== activeTool) {
+        dragStart = null;
+        return;
+      }
+      if (isFreehandKind(activeTool)) {
+        lastFree = null;
+        if (draft.points.length >= 2) {
+          finishDraft(activeTool, draft.points, draft.color, draft.pane);
+        }
+        draftRef.current = null;
+        requestAllDrawingsUpdate();
+        return;
+      }
+      if (isDragOrClickLineKind(activeTool) && dragStart) {
+        const start = dragStart;
+        dragStart = null;
+        const hit = toPanePoint(
+          event.clientX,
+          event.clientY,
+          true,
+          start.paneOwner ?? null,
+          true,
+        );
+        if (hit && Math.hypot(hit.x - start.x, hit.localY - start.y) >= 6) {
+          finishDraft(activeTool, [draft.points[0], hit.point], draft.color, draft.pane);
+          draftRef.current = null;
+          requestAllDrawingsUpdate();
+        }
+      }
     };
 
     const onDoubleClick = (event: MouseEvent) => {
@@ -1794,7 +2207,7 @@ export function PriceChart({
       container.classList.remove("chart-tool-draw", "chart-tool-erase");
       draftRef.current = null;
       finishDraftRef.current = null;
-      primitiveRef.current?.requestUpdate();
+      requestAllDrawingsUpdate();
     };
   }, [activeTool, display.chartType]);
 

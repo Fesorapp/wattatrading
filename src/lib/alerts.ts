@@ -238,13 +238,14 @@ const NON_LINE_KINDS: ReadonlySet<DrawingKind> = new Set<DrawingKind>([
   "cyclic_lines",
   "time_cycles",
   "fib_time",
-  "fib_time_zone",
+  "divergence",
 ]);
 
 const DRAWING_KIND_LABELS: Partial<Record<DrawingKind, string>> = {
   horizontal: "línea horizontal",
   horizontal_ray: "rayo horizontal",
   trend: "línea de tendencia",
+  linear_pencil: "lápiz lineal",
   ray: "rayo",
   extended: "línea extendida",
   trend_angle: "línea de ángulo",
@@ -304,7 +305,7 @@ function pointTimeSeconds(time: DrawingPoint["time"] | null | undefined): number
  * Devuelve null si el dibujo no es una línea o no tiene puntos suficientes.
  */
 export function drawingPriceAt(drawing: Drawing | null | undefined, nowMs: number): number | null {
-  if (!drawing || !Array.isArray(drawing.points)) return null;
+  if (!drawing || drawing.pane || !Array.isArray(drawing.points)) return null;
   const kind = drawing.kind;
   if (NON_LINE_KINDS.has(kind)) return null;
   const priced = drawing.points.filter(

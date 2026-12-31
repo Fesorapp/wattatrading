@@ -182,7 +182,9 @@ export function AlertsPanel({
 
   const safeAlerts = Array.isArray(alerts) ? alerts : EMPTY_ALERTS;
   const safeLog = Array.isArray(log) ? log : EMPTY_LOG;
-  const safeDrawings = Array.isArray(drawings) ? drawings : EMPTY_DRAWINGS;
+  const safeDrawings = (Array.isArray(drawings) ? drawings : EMPTY_DRAWINGS).filter(
+    (drawing) => !drawing.pane,
+  );
   const activeCount = safeAlerts.filter((alert) => alert.enabled).length;
   const atLimit = safeAlerts.length >= MAX_ALERTS;
 
