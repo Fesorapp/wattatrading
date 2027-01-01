@@ -4,6 +4,18 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.4.6] — 2027-01-01
+
+### Añadido — Panel de momentum sincronizado en Divergencias Pro (2027-01-01)
+
+- **Sub-panel inferior de momentum (`DivergenceOscPrimitive`)** (`src/lib/divergenceEngine.ts`, `src/lib/divergencePrimitive.ts`, `src/lib/indicators.ts`, `src/components/PriceChart.tsx`): **Divergencias Pro** ahora muestra automáticamente el oscilador de momentum debajo del precio (con líneas de referencia `30/50/70` en RSI, `20/50/80` en Estocástico/MFI y `0` en MACD/CVD) y dibuja las líneas de divergencia sincronizadas directamente sobre la curva del oscilador (`p1OscIndex → p2OscIndex`), resaltándose al unísono con *hover*, selección y ticks en vivo.
+- **Nuevas opciones en *Visualización***: `Panel de momentum` (activado por defecto) y `Oscilador del panel` (`RSI`, `Auto`, `MACD Hist`, `MACD`, `Estocástico`, `OBV`, `CVD aprox.`, `MFI`).
+- **Releases en la nube (GitHub Actions)**: `.github/workflows/release.yml` compila y firma Windows + Android en la nube al publicar un tag `v*` (gratis en repo público y sin usar CPU local).
+
+### Verificado (2027-01-01)
+
+- `npm run indicators:test`: **23/23**; `npm run build`: 0 errores; `oxlint`: 0 errores y 0 warnings en `divergenceEngine.ts`, `divergencePrimitive.ts` e `indicators.ts`. Probado en vivo en la app de escritorio (`tauri dev`).
+
 ## [0.4.5] — 2027-01-01
 
 ### Añadido — Indicador Divergencias Pro (Multi-Osc + SFP) (2027-01-01)
