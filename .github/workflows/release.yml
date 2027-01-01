@@ -150,10 +150,7 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - uses: android-actions/setup-android@v3
-
-      - name: Instalar NDK y target Rust Android
-        uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
 
@@ -162,11 +159,17 @@ jobs:
           workspaces: src-tauri -> target
           key: android-release
 
-      - name: Instalar NDK 28
+      - name: Configurar Android SDK y NDK 28
         shell: bash
         run: |
-          yes | sdkmanager "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-36" "platforms;android-37" || true
-          NDK_PATH=$(ls -d "$ANDROID_HOME"/ndk/* | sort | tail -n 1)
+          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          SDKMANAGER=$(ls "$SDK_ROOT"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -n 1)
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "Using sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          yes | "$SDKMANAGER" "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-36" "platforms;android-37"
+          NDK_PATH=$(ls -d "$SDK_ROOT"/ndk/* | sort -V | tail -n 1)
           echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
           echo "Using NDK: $NDK_PATH"
