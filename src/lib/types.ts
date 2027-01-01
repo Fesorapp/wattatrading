@@ -194,6 +194,7 @@ export type IndicatorKind =
   | "lupown"
   | "lpwn_overlay"
   | "liq_heatmap"
+  | "pro_divergence"
   | "sma"
   | "ema"
   | "boll"

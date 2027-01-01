@@ -602,6 +602,7 @@ interface IndicatorView {
   config: IndicatorConfig;
   title: string;
   lines: LineSpec[];
+  status?: string[];
 }
 
 interface LegendEntry {
@@ -1117,11 +1118,15 @@ export function ChartViewer({
     () =>
       settings.indicators
         .filter((config) => config.enabled)
-        .map((config) => ({
-          config,
-          title: indicatorTitle(config),
-          lines: computeIndicator(config, bars, intraday),
-        })),
+        .map((config) => {
+          const lines = computeIndicator(config, bars, intraday);
+          return {
+            config,
+            title: indicatorTitle(config),
+            lines,
+            status: indicatorStatus(config, bars, lines) ?? undefined,
+          };
+        }),
     [settings.indicators, bars, intraday],
   );
 
@@ -1150,7 +1155,7 @@ export function ChartViewer({
                 format: line.format,
                 digits: line.digits,
               }));
-      const status = indicatorStatus(view.config, bars) ?? undefined;
+      const status = view.status;
       groups.push({
         id: view.config.id,
         kind: "indicator",

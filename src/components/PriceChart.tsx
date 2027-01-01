@@ -51,6 +51,14 @@ import {
   nextDrawingColor,
 } from "@/lib/drawings";
 import { BandFillPrimitive, BarTintPrimitive } from "@/lib/bandFillPrimitive";
+import { DivergencePopup } from "@/components/DivergencePopup";
+import {
+  buildDivergences,
+  type DivergenceConfig,
+  type DivergenceEngineResult,
+  type DivergenceSignal,
+} from "@/lib/divergenceEngine";
+import { DivergencePrimitive } from "@/lib/divergencePrimitive";
 import { HeatmapPrimitive } from "@/lib/heatmapPrimitive";
 import { DrawingsPrimitive, type DraftState } from "@/lib/drawingsPrimitive";
 import { priceDigits } from "@/lib/format";
@@ -300,6 +308,15 @@ function snapPriceToBar(price: number, bar: ChartBar | undefined): number {
   return Number.isFinite(best) ? best : price;
 }
 
+function isDarkBackground(color: string): boolean {
+  const m = color.match(/^#([0-9a-f]{6})$/i);
+  if (!m) return !color.toLowerCase().includes("fff");
+  const r = parseInt(m[1].slice(0, 2), 16);
+  const g = parseInt(m[1].slice(2, 4), 16);
+  const b = parseInt(m[1].slice(4, 6), 16);
+  return 0.299 * r + 0.587 * g + 0.114 * b < 140;
+}
+
 export function PriceChart({
   data,
   interval,
@@ -349,6 +366,39 @@ export function PriceChart({
   const eventsPluginRef = React.useRef<MarkerSlot | null>(null);
   const primitiveRef = React.useRef<DrawingsPrimitive | null>(null);
   const subPrimitivesRef = React.useRef<Array<{ series: ISeriesApi<SeriesType>; primitive: DrawingsPrimitive }>>([]);
+  const divPrimitivesRef = React.useRef<
+    Array<{
+      series: ISeriesApi<SeriesType>;
+      primitive: DivergencePrimitive;
+      config: DivergenceConfig;
+      indicatorId: string;
+    }>
+  >([]);
+  const divHoverRef = React.useRef<{ id: string; indicatorId: string } | null>(null);
+  const divSelectedRef = React.useRef<{ id: string; indicatorId: string } | null>(null);
+  const divLastLiveRef = React.useRef<number>(0);
+  const divLiveSigRef = React.useRef<string>("");
+  const divSeriesBufRef = React.useRef<{
+    times: Time[];
+    highs: number[];
+    lows: number[];
+  }>({ times: [], highs: [], lows: [] });
+  const [divLayers, setDivLayers] = React.useState<
+    Array<{
+      result: DivergenceEngineResult;
+      config: DivergenceConfig;
+      indicatorId: string;
+    }>
+  >([]);
+  const [divSelected, setDivSelected] = React.useState<{
+    id: string;
+    indicatorId: string;
+    anchor: { x: number; y: number } | null;
+  } | null>(null);
+  const [chartSize, setChartSize] = React.useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
   const paneTargetsRef = React.useRef<PaneDrawingTarget[]>([]);
   const draftRef = React.useRef<DraftState | null>(null);
   const finishDraftRef = React.useRef<(() => void) | null>(null);
@@ -966,7 +1016,14 @@ export function PriceChart({
     const paneObserver =
       typeof ResizeObserver === "undefined"
         ? null
-        : new ResizeObserver(() => schedulePaneLayout());
+        : new ResizeObserver(() => {
+            schedulePaneLayout();
+            setChartSize((prev) =>
+              prev.width === container.clientWidth && prev.height === container.clientHeight
+                ? prev
+                : { width: container.clientWidth, height: container.clientHeight },
+            );
+          });
     paneResizeObserverRef.current = paneObserver;
     paneObserver?.observe(container);
 
@@ -1033,6 +1090,15 @@ export function PriceChart({
       eventsPluginRef.current = null;
       primitiveRef.current = null;
       subPrimitivesRef.current = [];
+      for (const item of divPrimitivesRef.current) {
+        try {
+          item.series.detachPrimitive(item.primitive);
+        } catch {
+          // la serie pudo eliminarse
+        }
+      }
+      divPrimitivesRef.current = [];
+      divHoverRef.current = null;
       paneTargetsRef.current = [];
       draftRef.current = null;
       lastRangeKeyRef.current = "";
@@ -1222,6 +1288,15 @@ export function PriceChart({
       }
     }
     subPrimitivesRef.current = [];
+    for (const item of divPrimitivesRef.current) {
+      try {
+        item.series.detachPrimitive(item.primitive);
+      } catch {
+        // la serie pudo eliminarse
+      }
+    }
+    divPrimitivesRef.current = [];
+    divHoverRef.current = null;
     paneTargetsRef.current = paneTargetsRef.current.filter((target) => !target.isSubPane);
     for (const series of indicatorSeriesRef.current) {
       try {
@@ -1240,12 +1315,16 @@ export function PriceChart({
     strategyMarkersRef.current = [];
     syncMarkers();
     if (!activeIndicators && !activeScripts) {
+      setDivLayers([]);
+      setDivSelected(null);
       schedulePaneLayout();
       return;
     }
 
     const bars = barsRef.current;
     if (bars.length === 0) {
+      setDivLayers([]);
+      setDivSelected(null);
       schedulePaneLayout();
       return;
     }
@@ -1271,6 +1350,11 @@ export function PriceChart({
       key: string;
     }> = [];
 
+    const nextDivLayers: Array<{
+      result: DivergenceEngineResult;
+      config: DivergenceConfig;
+      indicatorId: string;
+    }> = [];
     const indicatorMarkers: SeriesMarker<Time>[] = [];
 
     const addSeriesSpec = (spec: LineSpec, paneIndex: number, owner: string): IndicatorSeries | null => {
@@ -1287,6 +1371,39 @@ export function PriceChart({
             text: marker.text,
           });
         }
+      }
+      if (spec.divergences && bars[0] && mainSeriesRef.current) {
+        // Adjuntar directamente a mainSeries para heredar la escala exacta (Log, %, Indexado 100, Invertida).
+        const hostSeries = mainSeriesRef.current;
+        const times = bars.map((bar) => bar.time);
+        const highs = bars.map((bar) => bar.high);
+        const lows = bars.map((bar) => bar.low);
+        divSeriesBufRef.current = { times, highs, lows };
+        const sel = divSelectedRef.current;
+        const hov = divHoverRef.current;
+        const primitive = new DivergencePrimitive({
+          times,
+          highs,
+          lows,
+          result: spec.divergences.result,
+          config: spec.divergences.config,
+          selectedId: sel && sel.indicatorId === owner ? sel.id : null,
+          hoveredId: hov && hov.indicatorId === owner ? hov.id : null,
+          isDark: isDarkBackground(theme.panel),
+        });
+        hostSeries.attachPrimitive(primitive);
+        divPrimitivesRef.current.push({
+          series: hostSeries,
+          primitive,
+          config: spec.divergences.config,
+          indicatorId: owner,
+        });
+        nextDivLayers.push({
+          result: spec.divergences.result,
+          config: spec.divergences.config,
+          indicatorId: owner,
+        });
+        return null;
       }
       if (spec.heatmap && bars[0]) {
         // Serie invisible en el panel que sostiene la primitiva del mapa de calor.
@@ -1718,6 +1835,19 @@ export function PriceChart({
       chart.panes()[index].priceScale("right").applyOptions({ borderColor: theme.line });
     }
     hoverValuesRef.current = hoverEntries;
+    setDivLayers(nextDivLayers);
+    const curSel = divSelectedRef.current;
+    if (
+      nextDivLayers.length === 0 ||
+      (curSel &&
+        !nextDivLayers.some(
+          (l) =>
+            l.indicatorId === curSel.indicatorId &&
+            l.result.signals.some((s) => s.id === curSel.id),
+        ))
+    ) {
+      setDivSelected(null);
+    }
     schedulePaneLayout();
   }, [
     activeIndicators,
@@ -1728,6 +1858,7 @@ export function PriceChart({
     intraday,
     appearanceKey,
     display.chartType,
+    display.totalReturn,
   ]);
 
   React.useEffect(() => {
@@ -1752,7 +1883,84 @@ export function PriceChart({
     finishDraftRef.current = null;
     requestAllDrawingsUpdate();
     if (activeTool === "cursor") {
+      let downPos: { x: number; y: number } | null = null;
+      const getMainPaneHit = (clientX: number, clientY: number) => {
+        const currentChart = chartRef.current;
+        if (!currentChart || divPrimitivesRef.current.length === 0) return null;
+        const paneEl = currentChart.panes()[0]?.getHTMLElement();
+        const rect = (paneEl ?? container).getBoundingClientRect();
+        const x = clientX - rect.left;
+        const y = clientY - rect.top;
+        // Restringir estrictamente al área del panel principal (ignorar subpaneles y eje derecho).
+        if (x < 0 || x > rect.width || y < 0 || y > rect.height) {
+          return { insidePane: false as const, hit: null };
+        }
+        for (let i = divPrimitivesRef.current.length - 1; i >= 0; i -= 1) {
+          const entry = divPrimitivesRef.current[i];
+          const hit = entry.primitive.hitTestDivergence(x, y);
+          if (hit) {
+            return {
+              insidePane: true as const,
+              hit: { ...hit, indicatorId: entry.indicatorId },
+            };
+          }
+        }
+        return { insidePane: true as const, hit: null };
+      };
+      const applyHover = (next: { id: string; indicatorId: string } | null) => {
+        const prev = divHoverRef.current;
+        if (prev?.id === next?.id && prev?.indicatorId === next?.indicatorId) return;
+        divHoverRef.current = next;
+        for (const entry of divPrimitivesRef.current) {
+          entry.primitive.updateState({
+            hoveredId: next && next.indicatorId === entry.indicatorId ? next.id : null,
+          });
+        }
+        container.style.cursor = next ? "pointer" : "";
+      };
+      const onDivMove = (event: PointerEvent) => {
+        if (event.pointerType !== "mouse") return;
+        const res = getMainPaneHit(event.clientX, event.clientY);
+        applyHover(
+          res?.hit ? { id: res.hit.signal.id, indicatorId: res.hit.indicatorId } : null,
+        );
+      };
+      const onDivDown = (event: PointerEvent) => {
+        if (event.button !== 0) return;
+        downPos = { x: event.clientX, y: event.clientY };
+      };
+      const onDivUp = (event: PointerEvent) => {
+        if (!downPos) return;
+        const moved = Math.hypot(event.clientX - downPos.x, event.clientY - downPos.y);
+        downPos = null;
+        if (moved > 6) return;
+        const res = getMainPaneHit(event.clientX, event.clientY);
+        if (!res) return;
+        if (res.hit) {
+          const cRect = container.getBoundingClientRect();
+          setDivSelected({
+            id: res.hit.signal.id,
+            indicatorId: res.hit.indicatorId,
+            anchor: {
+              x: event.clientX - cRect.left,
+              y: event.clientY - cRect.top,
+            },
+          });
+        } else if (res.insidePane && divSelectedRef.current) {
+          setDivSelected(null);
+        }
+      };
+      const onDivLeave = () => applyHover(null);
+      container.addEventListener("pointermove", onDivMove);
+      container.addEventListener("pointerdown", onDivDown);
+      container.addEventListener("pointerup", onDivUp);
+      container.addEventListener("pointerleave", onDivLeave);
       return () => {
+        container.removeEventListener("pointermove", onDivMove);
+        container.removeEventListener("pointerdown", onDivDown);
+        container.removeEventListener("pointerup", onDivUp);
+        container.removeEventListener("pointerleave", onDivLeave);
+        applyHover(null);
         container.classList.remove("chart-tool-draw", "chart-tool-erase");
       };
     }
@@ -2209,7 +2417,7 @@ export function PriceChart({
       finishDraftRef.current = null;
       requestAllDrawingsUpdate();
     };
-  }, [activeTool, display.chartType]);
+  }, [activeTool, display.chartType, intraday]);
 
   // Cotización en vivo: mueve la última vela y abre una nueva al cambiar de periodo.
   React.useEffect(() => {
@@ -2323,7 +2531,131 @@ export function PriceChart({
       barIndexRef.current.set(key, bars.length - 1);
       if (!sharedBars) displayBars.push(displayBar);
     }
+    // Recalcular divergencias EN FORMACIÓN en tiempo real (limitado a ~3 Hz, sin realocar 3 arrays completos).
+    if (divPrimitivesRef.current.length > 0 && bars.length >= 25) {
+      const buf = divSeriesBufRef.current;
+      if (existingIndex != null && existingIndex < buf.times.length) {
+        buf.times[existingIndex] = rawLive.time;
+        buf.highs[existingIndex] = rawLive.high;
+        buf.lows[existingIndex] = rawLive.low;
+      } else if (buf.times.length === bars.length - 1) {
+        buf.times.push(rawLive.time);
+        buf.highs.push(rawLive.high);
+        buf.lows.push(rawLive.low);
+      } else {
+        buf.times = bars.map((b) => b.time);
+        buf.highs = bars.map((b) => b.high);
+        buf.lows = bars.map((b) => b.low);
+      }
+      const now = performance.now();
+      if (now - divLastLiveRef.current >= 320) {
+        divLastLiveRef.current = now;
+        const nextLayers: Array<{
+          result: DivergenceEngineResult;
+          config: DivergenceConfig;
+          indicatorId: string;
+        }> = [];
+        const sigParts: string[] = [];
+        for (const entry of divPrimitivesRef.current) {
+          const freshResult = buildDivergences(bars, entry.config);
+          entry.primitive.updateState({
+            times: buf.times,
+            highs: buf.highs,
+            lows: buf.lows,
+            result: freshResult,
+          });
+          nextLayers.push({
+            result: freshResult,
+            config: entry.config,
+            indicatorId: entry.indicatorId,
+          });
+          sigParts.push(
+            `${entry.indicatorId}:${freshResult.formingCount}:${freshResult.triggeredCount}:${freshResult.signals.map((s) => `${s.id}/${s.state}/${s.score}/${s.p2Index}`).join(",")}`,
+          );
+        }
+        const sigKey = sigParts.join("|");
+        if (sigKey !== divLiveSigRef.current) {
+          divLiveSigRef.current = sigKey;
+          setDivLayers(nextLayers);
+        }
+      }
+    }
   }, [live, interval]);
+
+  // Cerrar popup si cambia de activo / vista.
+  React.useEffect(() => {
+    setDivSelected(null);
+  }, [viewKey]);
+
+  // Sincronizar selección del popup con el resaltado y niveles de la primitiva propietaria.
+  React.useEffect(() => {
+    divSelectedRef.current = divSelected
+      ? { id: divSelected.id, indicatorId: divSelected.indicatorId }
+      : null;
+    for (const entry of divPrimitivesRef.current) {
+      entry.primitive.updateState({
+        selectedId:
+          divSelected && divSelected.indicatorId === entry.indicatorId ? divSelected.id : null,
+      });
+    }
+  }, [divSelected]);
+
+  const divItems = React.useMemo(
+    () =>
+      divLayers.flatMap((layer) =>
+        layer.result.signals.map((signal) => ({
+          signal,
+          config: layer.config,
+          indicatorId: layer.indicatorId,
+        })),
+      ),
+    [divLayers],
+  );
+  const divSelectedIndex = divSelected
+    ? divItems.findIndex(
+        (item) =>
+          item.signal.id === divSelected.id && item.indicatorId === divSelected.indicatorId,
+      )
+    : -1;
+  const divSelectedItem = divSelectedIndex >= 0 ? divItems[divSelectedIndex] : null;
+
+  const divFormingCount = divLayers.reduce((acc, l) => acc + l.result.formingCount, 0);
+  const divTriggeredCount = divLayers.reduce((acc, l) => acc + l.result.triggeredCount, 0);
+  const divShowPill = divLayers.some((l) => l.config.showFormingPill);
+  const divFeaturedItem = React.useMemo(() => {
+    const forming = divItems
+      .filter((it) => it.signal.state === "forming")
+      .sort((a, b) => b.signal.score - a.signal.score)[0];
+    if (forming) return forming;
+    const triggered = divItems
+      .filter((it) => it.signal.state === "triggered")
+      .sort((a, b) => b.signal.p2Index - a.signal.p2Index)[0];
+    if (triggered) return triggered;
+    return divItems[divItems.length - 1] ?? null;
+  }, [divItems]);
+
+  // Centra suavemente el gráfico en una divergencia si está fuera del rango visible actual.
+  const focusDivergenceSignal = React.useCallback((sig: DivergenceSignal) => {
+    const chart = chartRef.current;
+    if (!chart) return;
+    const ts = chart.timeScale();
+    const range = ts.getVisibleLogicalRange();
+    if (!range) return;
+    const pad = Math.max(4, Math.round((range.to - range.from) * 0.1));
+    if (sig.p2Index >= range.from + pad && sig.p2Index <= range.to - pad) return;
+    const span = Math.max(20, range.to - range.from);
+    const center = (sig.p1Index + sig.p2Index) / 2;
+    ts.setVisibleLogicalRange({
+      from: center - span * 0.55,
+      to: center + span * 0.45,
+    });
+  }, []);
+
+  const divFormatPrice = (price: number): string => {
+    if (workspace?.formatPrice) return workspace.formatPrice(price);
+    const digits = priceDigits(data.symbol, price);
+    return Number.isFinite(price) ? price.toFixed(Math.min(6, Math.max(2, digits))) : "—";
+  };
 
   const empty = data.candles.length === 0;
 
@@ -2342,6 +2674,90 @@ export function PriceChart({
       >
         <div ref={containerRef} className="absolute inset-0 touch-none select-none" />
       </div>
+
+      {divShowPill && divItems.length > 0 && !loading ? (
+        <button
+          type="button"
+          onPointerDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => e.stopPropagation()}
+          onClick={() => {
+            const target = divFeaturedItem ?? divItems[divItems.length - 1];
+            if (!target) return;
+            setDivSelected((prev) => {
+              if (
+                prev &&
+                prev.id === target.signal.id &&
+                prev.indicatorId === target.indicatorId
+              ) {
+                return null;
+              }
+              focusDivergenceSignal(target.signal);
+              return { id: target.signal.id, indicatorId: target.indicatorId, anchor: null };
+            });
+          }}
+          title="Abrir explicación detallada de divergencias (¿Por qué? / ¿Cómo?)"
+          className={cn(
+            "pointer-events-auto absolute bottom-9 right-[78px] z-20 inline-flex max-w-[235px] items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-medium shadow-[var(--shadow-panel)] backdrop-blur-md transition-colors max-lg:bottom-9 max-lg:right-2",
+            divFormingCount > 0
+              ? "border-warn/50 bg-panel/92 text-warn hover:border-warn"
+              : divTriggeredCount > 0
+                ? "border-up/45 bg-panel/92 text-up hover:border-up"
+                : "border-line-strong bg-panel/88 text-fg hover:border-brand/60",
+            divSelectedItem ? "ring-1 ring-brand/60" : "",
+          )}
+        >
+          <span
+            className={cn(
+              "h-1.5 w-1.5 shrink-0 rounded-full",
+              divFormingCount > 0
+                ? "animate-pulse bg-warn"
+                : divTriggeredCount > 0
+                  ? "bg-up"
+                  : "bg-brand",
+            )}
+          />
+          <span className="truncate">
+            {divFormingCount > 0 && divFeaturedItem
+              ? `Formando: ${divFeaturedItem.signal.badge}`
+              : divTriggeredCount > 0 && divFeaturedItem?.signal.state === "triggered"
+                ? `Gatillo: ${divFeaturedItem.signal.badge}`
+                : `Div. Pro · ${divItems.length}`}
+          </span>
+        </button>
+      ) : null}
+
+      {divSelectedItem ? (
+        <DivergencePopup
+          signal={divSelectedItem.signal}
+          config={divSelectedItem.config}
+          index={divSelectedIndex}
+          total={divItems.length}
+          anchor={divSelected?.anchor ?? null}
+          containerSize={chartSize}
+          formatPrice={divFormatPrice}
+          onPrev={() => {
+            const nextIdx = (divSelectedIndex - 1 + divItems.length) % divItems.length;
+            const next = divItems[nextIdx];
+            focusDivergenceSignal(next.signal);
+            setDivSelected({
+              id: next.signal.id,
+              indicatorId: next.indicatorId,
+              anchor: null,
+            });
+          }}
+          onNext={() => {
+            const nextIdx = (divSelectedIndex + 1) % divItems.length;
+            const next = divItems[nextIdx];
+            focusDivergenceSignal(next.signal);
+            setDivSelected({
+              id: next.signal.id,
+              indicatorId: next.indicatorId,
+              anchor: null,
+            });
+          }}
+          onClose={() => setDivSelected(null)}
+        />
+      ) : null}
 
       {loading ? (
         <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">

@@ -1,5 +1,13 @@
 import type { ChartBar } from "@/lib/chartTime";
 import type { HeatmapLayerData } from "@/lib/heatmapPrimitive";
+import type { DivergenceLayerData } from "@/lib/divergencePrimitive";
+import {
+  DEFAULT_DIVERGENCE_CONFIG,
+  DIV_SOURCE_OPTIONS,
+  buildDivergences,
+  type DivSourceOption,
+  type DivergenceConfig,
+} from "@/lib/divergenceEngine";
 import {
   DEFAULT_LIQ_HEATMAP,
   LIQ_FALL_OPTIONS,
@@ -65,6 +73,8 @@ export interface LineSpec {
   tints?: Array<{ index: number; color: string }>;
   /** Capa de mapa de calor (celdas precio × tiempo) dibujada detrás de las velas. */
   heatmap?: HeatmapLayerData;
+  /** Capa de divergencias profesionales con líneas, etiquetas, niveles y popups. */
+  divergences?: DivergenceLayerData;
   /** Serie auxiliar: no aparece en la leyenda ni en la lista lateral. */
   aux?: boolean;
 }
@@ -704,6 +714,88 @@ export const INDICATOR_META: IndicatorMeta[] = [
       PM("sweeps", "sweepFactor", "Umbral ×", 1, 10, 0.5, DEFAULT_LIQ_HEATMAP.sweepFactor, false),
     ],
   },
+  {
+    kind: "pro_divergence",
+    category: "Estrategias",
+    name: "Divergencias Pro (Multi-Osc + SFP)",
+    short: "Div. Pro",
+    description:
+      "Motor cuantitativo causal de divergencias regulares, ocultas, exageradas y múltiples (2×/3×+) con detección EN FORMACIÓN en tiempo real. Cruza RSI (Constance Brown), MACD Hist (regla de cruce cero de Elder), MACD línea, Estocástico, OBV, CVD aprox. y MFI; evalúa barridos de liquidez (SFP), CHoCH/MSS, Failure Swings, régimen ADX y riesgo de saturación parabólica. Haz clic en cualquier etiqueta o línea para abrir el popup con el POR QUÉ, el CÓMO, niveles (gatillo/stop/TP) y el checklist de 8 puntos.",
+    pane: false,
+    modules: [
+      {
+        id: "detection",
+        label: "Detección y pivotes",
+        description:
+          "Ventanas causales izquierda/derecha, separación entre pivotes y consistencia de cierres frente a mechas.",
+      },
+      {
+        id: "signals",
+        label: "Tipos de divergencia",
+        description:
+          "Activa divergencias regulares (reversión), ocultas (continuación), exageradas (doble techo/suelo) y alertas en formación.",
+      },
+      {
+        id: "oscillators",
+        label: "Osciladores (confluencia)",
+        description:
+          "Combina momentum, volumen y flujo aproximado. Cuando varios coinciden en el mismo pivote se agrupan en una sola señal de mayor puntuación.",
+      },
+      {
+        id: "filters",
+        label: "Filtros institucionales",
+        description:
+          "Umbrales normalizados para descartar ruido, zonas extremas RSI, regla de Elder en MACD Hist y colchón ATR de stop.",
+      },
+      {
+        id: "visual",
+        label: "Visualización y colores",
+        description:
+          "Etiquetas, niveles tácticos (CHoCH/Stop/TP1), marca SFP, píldora de alerta en formación y paleta.",
+      },
+    ],
+    params: [
+      PM("detection", "leftBars", "Pivote izq.", 1, 10, 1, DEFAULT_DIVERGENCE_CONFIG.leftBars),
+      PM("detection", "rightBars", "Pivote der.", 1, 10, 1, DEFAULT_DIVERGENCE_CONFIG.rightBars),
+      PM("detection", "minBars", "Mín. velas", 3, 25, 1, DEFAULT_DIVERGENCE_CONFIG.minBars),
+      PM("detection", "maxBars", "Máx. velas", 15, 160, 5, DEFAULT_DIVERGENCE_CONFIG.maxBars),
+      Sel("detection", "source", "Trazado", [...DIV_SOURCE_OPTIONS], DEFAULT_DIVERGENCE_CONFIG.source),
+      BM("detection", "strictObstruction", "Sin obstrucción", 1),
+      SM("detection", "minScore", "Score mínimo", 0, 85, 5, DEFAULT_DIVERGENCE_CONFIG.minScore, true),
+      PM("detection", "maxSignals", "Máx. señales", 3, 40, 1, DEFAULT_DIVERGENCE_CONFIG.maxSignals),
+
+      BM("signals", "showRegular", "Regulares (giro)", 1),
+      BM("signals", "showHidden", "Ocultas (tendencia)", 1),
+      BM("signals", "showExaggerated", "Exageradas (plana)", 1),
+      BM("signals", "showForming", "En formación (live)", 1),
+      BM("signals", "showInvalidated", "Ver invalidadas", 0),
+
+      BM("oscillators", "useRsi", "RSI (Brown)", 1),
+      BM("oscillators", "useMacdHist", "MACD Hist (Elder)", 1),
+      BM("oscillators", "useMacdLine", "MACD Línea", 0),
+      BM("oscillators", "useStoch", "Estocástico (rango)", 0),
+      BM("oscillators", "useObv", "OBV (volumen)", 1),
+      BM("oscillators", "useCvd", "CVD aprox.", 0),
+      BM("oscillators", "useMfi", "MFI (flujo)", 0),
+
+      PM("filters", "rsiLen", "Periodo RSI", 2, 50, 1, DEFAULT_DIVERGENCE_CONFIG.rsiLen),
+      PM("filters", "rsiExtremeHigh", "RSI techo", 55, 85, 1, DEFAULT_DIVERGENCE_CONFIG.rsiExtremeHigh),
+      PM("filters", "rsiExtremeLow", "RSI suelo", 15, 45, 1, DEFAULT_DIVERGENCE_CONFIG.rsiExtremeLow),
+      PM("filters", "minRsiDelta", "Δ mín. RSI", 0.5, 15, 0.5, DEFAULT_DIVERGENCE_CONFIG.minRsiDelta, false),
+      BM("filters", "requireElderZeroCross", "Exigir cruce 0 (Elder)", 0),
+      PM("filters", "exagAtrTol", "Tol. plana (ATR)", 0.05, 0.8, 0.05, DEFAULT_DIVERGENCE_CONFIG.exagAtrTol, false),
+      PM("filters", "stopAtrMult", "Colchón Stop (ATR)", 0.1, 1.5, 0.05, DEFAULT_DIVERGENCE_CONFIG.stopAtrMult, false),
+
+      BM("visual", "showLabels", "Etiquetas y score", 1),
+      BM("visual", "showLevels", "Niveles CHoCH/SL/TP", 1),
+      BM("visual", "showSfp", "Marca SFP", 1),
+      BM("visual", "showFormingPill", "Aviso en formación", 1),
+      C("visual", "bullColor", "Reg. alcista", DEFAULT_DIVERGENCE_CONFIG.bullColor),
+      C("visual", "bearColor", "Reg. bajista", DEFAULT_DIVERGENCE_CONFIG.bearColor),
+      C("visual", "hiddenBullColor", "Oculta alcista", DEFAULT_DIVERGENCE_CONFIG.hiddenBullColor),
+      C("visual", "hiddenBearColor", "Oculta bajista", DEFAULT_DIVERGENCE_CONFIG.hiddenBearColor),
+    ],
+  },
 
   // Medias
   { kind: "sma", category: "Medias", name: "Media móvil simple", short: "SMA", description: "Media aritmética del cierre en N velas. Se dibuja sobre el precio.", pane: false, params: [P("length", "Periodo", 2, 400, 1, 20)] },
@@ -867,6 +959,7 @@ const TITLE_OVERRIDES: Partial<Record<IndicatorKind, string>> = {
   lupown: "LPWN",
   lpwn_overlay: "MULTI LPWN",
   liq_heatmap: "Liq. Heatmap",
+  pro_divergence: "Div. Pro",
 };
 
 /** Indicadores cuyo título solo resume ciertos parámetros (el resto se edita en el diálogo). */
@@ -874,6 +967,7 @@ const TITLE_PARAMS: Partial<Record<IndicatorKind, string[]>> = {
   lupown: ["lengthM", "length", "multKC", "scale"],
   lpwn_overlay: ["ma1", "ma2", "ma3", "ma4"],
   liq_heatmap: ["width"],
+  pro_divergence: ["leftBars", "rightBars", "minScore"],
 };
 
 export function indicatorTitle(config: IndicatorConfig): string {
@@ -2946,7 +3040,28 @@ function lpwnOverlayLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec[]
   return lines;
 }
 
-export function indicatorStatus(config: IndicatorConfig, bars: ChartBar[]): string[] | null {
+export function indicatorStatus(
+  config: IndicatorConfig,
+  bars: ChartBar[],
+  precomputedLines?: LineSpec[],
+): string[] | null {
+  if (config.kind === "pro_divergence") {
+    if (bars.length < 25) return null;
+    const res =
+      precomputedLines?.[0]?.divergences?.result ??
+      cachedBuildDivergences(bars, proDivergenceConfig(config));
+    const trendTxt = `Régimen: ${res.regime.trend} · RSI ${res.regime.rsiRegime}${res.regime.adx != null ? ` · ADX ${res.regime.adx.toFixed(0)}` : ""}`;
+    const counts = `Señales: ${res.formingCount} en formación · ${res.triggeredCount} gatillo · ${res.confirmedCount} conf.`;
+    const out = [trendTxt, counts];
+    if (res.regime.saturation) {
+      out.push(
+        res.regime.saturation === "overbought"
+          ? "Alerta: RSI en saturación alcista (precaución con cortos)"
+          : "Alerta: RSI en saturación bajista (precaución con largos)",
+      );
+    }
+    return out;
+  }
   if (config.kind !== "lupown") return null;
   const n = bars.length;
   if (n < 2) return null;
@@ -3120,6 +3235,108 @@ function liqHeatmapLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec[] 
   return [{ ...base, heatmap }];
 }
 
+/** Configuración resuelta del motor de divergencias profesionales. */
+export function proDivergenceConfig(config: IndicatorConfig): DivergenceConfig {
+  const d = DEFAULT_DIVERGENCE_CONFIG;
+  const num = (key: string, fallback: number): number => {
+    const raw = config.params[key];
+    return typeof raw === "number" && Number.isFinite(raw) ? raw : fallback;
+  };
+  const flag = (key: string, fallback: boolean): boolean => num(key, fallback ? 1 : 0) >= 0.5;
+  const pick = <T extends string>(key: string, options: readonly T[], fallback: T): T => {
+    const raw = config.params[key];
+    return typeof raw === "string" && (options as readonly string[]).includes(raw)
+      ? (raw as T)
+      : fallback;
+  };
+  const col = (key: string, fallback: string): string => {
+    const raw = config.params[key];
+    return typeof raw === "string" && HEX_COLOR.test(raw) ? raw.toUpperCase() : fallback;
+  };
+  const minBars = Math.max(2, Math.round(num("minBars", d.minBars)));
+  const maxBars = Math.max(minBars + 2, Math.round(num("maxBars", d.maxBars)));
+  return {
+    leftBars: Math.max(1, Math.round(num("leftBars", d.leftBars))),
+    rightBars: Math.max(1, Math.round(num("rightBars", d.rightBars))),
+    minBars,
+    maxBars,
+    source: pick<DivSourceOption>("source", DIV_SOURCE_OPTIONS, d.source),
+    strictObstruction: flag("strictObstruction", d.strictObstruction),
+    minScore: num("minScore", d.minScore),
+    maxSignals: Math.max(1, Math.round(num("maxSignals", d.maxSignals))),
+    showRegular: flag("showRegular", d.showRegular),
+    showHidden: flag("showHidden", d.showHidden),
+    showExaggerated: flag("showExaggerated", d.showExaggerated),
+    showForming: flag("showForming", d.showForming),
+    showInvalidated: flag("showInvalidated", d.showInvalidated),
+    useRsi: flag("useRsi", d.useRsi),
+    useMacdHist: flag("useMacdHist", d.useMacdHist),
+    useMacdLine: flag("useMacdLine", d.useMacdLine),
+    useStoch: flag("useStoch", d.useStoch),
+    useObv: flag("useObv", d.useObv),
+    useCvd: flag("useCvd", d.useCvd),
+    useMfi: flag("useMfi", d.useMfi),
+    rsiLen: Math.max(2, Math.round(num("rsiLen", d.rsiLen))),
+    rsiExtremeHigh: num("rsiExtremeHigh", d.rsiExtremeHigh),
+    rsiExtremeLow: num("rsiExtremeLow", d.rsiExtremeLow),
+    minRsiDelta: num("minRsiDelta", d.minRsiDelta),
+    requireElderZeroCross: flag("requireElderZeroCross", d.requireElderZeroCross),
+    exagAtrTol: num("exagAtrTol", d.exagAtrTol),
+    stopAtrMult: num("stopAtrMult", d.stopAtrMult),
+    showLabels: flag("showLabels", d.showLabels),
+    showLevels: flag("showLevels", d.showLevels),
+    showSfp: flag("showSfp", d.showSfp),
+    showFormingPill: flag("showFormingPill", d.showFormingPill),
+    bullColor: col("bullColor", d.bullColor),
+    bearColor: col("bearColor", d.bearColor),
+    hiddenBullColor: col("hiddenBullColor", d.hiddenBullColor),
+    hiddenBearColor: col("hiddenBearColor", d.hiddenBearColor),
+  };
+}
+
+/** Caché ligera por referencia de `bars` + firma de config para evitar recálculos entre ChartViewer y PriceChart. */
+const DIV_RESULT_CACHE = new WeakMap<ChartBar[], Map<string, ReturnType<typeof buildDivergences>>>();
+
+function cachedBuildDivergences(
+  bars: ChartBar[],
+  cfg: DivergenceConfig,
+): ReturnType<typeof buildDivergences> {
+  const last = bars[bars.length - 1];
+  const key = `${bars.length}|${last?.raw ?? 0}|${last?.close ?? 0}|${JSON.stringify(cfg)}`;
+  let byCfg = DIV_RESULT_CACHE.get(bars);
+  if (!byCfg) {
+    byCfg = new Map();
+    DIV_RESULT_CACHE.set(bars, byCfg);
+  }
+  const hit = byCfg.get(key);
+  if (hit) return hit;
+  const res = buildDivergences(bars, cfg);
+  if (byCfg.size > 12) byCfg.clear();
+  byCfg.set(key, res);
+  return res;
+}
+
+function proDivergenceLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec[] {
+  const cfg = proDivergenceConfig(config);
+  const result = cachedBuildDivergences(bars, cfg);
+  return [
+    {
+      key: "pro-divergence",
+      title: "Div. Pro",
+      color: cfg.bullColor,
+      values: new Array<number | null>(bars.length).fill(null),
+      kind: "line",
+      pane: "main",
+      format: "price",
+      aux: true,
+      divergences: {
+        result,
+        config: cfg,
+      },
+    },
+  ];
+}
+
 export function computeIndicator(
   config: IndicatorConfig,
   bars: ChartBar[],
@@ -3145,6 +3362,8 @@ export function computeIndicator(
       return lpwnOverlayLines(config, bars);
     case "liq_heatmap":
       return liqHeatmapLines(config, bars);
+    case "pro_divergence":
+      return proDivergenceLines(config, bars);
     /* ---------- Medias ---------- */
     case "sma": {
       const length = v("length");

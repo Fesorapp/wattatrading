@@ -4,6 +4,19 @@ Todos los cambios relevantes de WATATRADING se documentan en este archivo.
 
 El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y el proyecto usa [Versionado Semántico](https://semver.org/lang/es/).
 
+## [0.4.5] — 2027-01-01
+
+### Añadido — Indicador Divergencias Pro (Multi-Osc + SFP) (2027-01-01)
+
+- **Motor cuantitativo causal** (`src/lib/divergenceEngine.ts`): detección estrictamente causal (`confirmedAt = p2 + rightBars`) de divergencias **regulares** (`REG`), **ocultas** (`OCU`, con proyección de Cardwell monotónica en TP2), **exageradas** (`EXA`, doble techo/suelo plano) y cadenas múltiples (`2×`, `3×+` con alerta de cascada). Incluye señales **en formación en tiempo real** con ID estable y recálculo en vivo (~3 Hz).
+- **Confluencia de 7 osciladores y reglas institucionales**: combina `RSI (14)` (régimen de Constance Brown 40–80 / 20–60 y *Failure Swings* de Wilder en orden cronológico estricto), `MACD Hist` (cruce por cero de Alexander Elder), `MACD Línea`, `Estocástico`, `OBV`, `CVD aprox.` y `MFI`, con trazado consistente (`Coherente`/`Cierres`/`Mechas`), regla de no obstrucción proporcional al tramo, barridos de liquidez (**SFP**), último pivote interno local para **CHoCH/MSS** realista, alertas de saturación parabólica (ADX fuerte) y puntuación causal 0–100 (`A+`/`A`/`B`/`C`) sin *look-ahead*.
+- **Capa visual interactiva y popup `¿Por qué? / ¿Cómo?`** (`src/lib/divergencePrimitive.ts`, `src/components/DivergencePopup.tsx`, `src/components/PriceChart.tsx`, `src/lib/indicators.ts`, `src/components/ChartViewer.tsx`): renderizado en 2 pasadas (etiquetas siempre encima de las líneas), micro-líneas de **CHoCH / Stop / TP1**, soporte de escalas Log/`%`/Indexado a 100/Invertida, píldora de alerta (`Formando` > `Gatillo` > `Div. Pro · N`), popup compacto con **Por qué**, **Cómo**, niveles tácticos (con `% riesgo`, `ATR`, `TP1` y `TP2`), frescura (`En vivo` / `Hace N velas`), **checklist desplegable de 8 puntos**, navegación `‹ / ›` / `←` / `→` con auto-centrado del gráfico, formato dinámico para micro-activos (`1000PEPE`) y volúmenes en billones (`B`).
+- **Rendimiento y temas**: caché `DIV_RESULT_CACHE` entre `ChartViewer` y `PriceChart`, cero recálculos en *hover*, recorte de segmentos discontinuos en zoom extremo y tokens semánticos compatibles con todos los temas (incluido tema **Claro**).
+
+### Verificado (2027-01-01)
+
+- `npm run indicators:test`: **23/23** (`divergenceEngine.test.ts` + `liquidationHeatmap.test.ts`); `npm run build`: 0 errores; `oxlint`: 0 warnings y 0 errors en los 4 archivos nuevos. Probado en vivo en WATATRADING (`AAPL D`, `BTC-USD 15m`, `BTC-USD 4h`) y contra velas reales de Binance Futuros (`BTCUSDT 4h` y `1000PEPEUSDT 4h`).
+
 ## [0.4.4] — 2026-12-31
 
 ### Añadido — Dibujo en paneles inferiores, lápiz lineal y línea de divergencia (2026-12-31)
