@@ -58,7 +58,7 @@ import {
   type DivergenceEngineResult,
   type DivergenceSignal,
 } from "@/lib/divergenceEngine";
-import { DivergencePrimitive } from "@/lib/divergencePrimitive";
+import { DivergenceOscPrimitive, DivergencePrimitive } from "@/lib/divergencePrimitive";
 import { HeatmapPrimitive } from "@/lib/heatmapPrimitive";
 import { DrawingsPrimitive, type DraftState } from "@/lib/drawingsPrimitive";
 import { priceDigits } from "@/lib/format";
@@ -371,6 +371,13 @@ export function PriceChart({
       series: ISeriesApi<SeriesType>;
       primitive: DivergencePrimitive;
       config: DivergenceConfig;
+      indicatorId: string;
+    }>
+  >([]);
+  const divOscPrimitivesRef = React.useRef<
+    Array<{
+      series: ISeriesApi<SeriesType>;
+      primitive: DivergenceOscPrimitive;
       indicatorId: string;
     }>
   >([]);
@@ -1098,6 +1105,14 @@ export function PriceChart({
         }
       }
       divPrimitivesRef.current = [];
+      for (const item of divOscPrimitivesRef.current) {
+        try {
+          item.series.detachPrimitive(item.primitive);
+        } catch {
+          // la serie pudo eliminarse
+        }
+      }
+      divOscPrimitivesRef.current = [];
       divHoverRef.current = null;
       paneTargetsRef.current = [];
       draftRef.current = null;
@@ -1296,6 +1311,14 @@ export function PriceChart({
       }
     }
     divPrimitivesRef.current = [];
+    for (const item of divOscPrimitivesRef.current) {
+      try {
+        item.series.detachPrimitive(item.primitive);
+      } catch {
+        // la serie pudo eliminarse
+      }
+    }
+    divOscPrimitivesRef.current = [];
     divHoverRef.current = null;
     paneTargetsRef.current = paneTargetsRef.current.filter((target) => !target.isSubPane);
     for (const series of indicatorSeriesRef.current) {
@@ -1647,6 +1670,26 @@ export function PriceChart({
         indicatorSeriesRef.current.push(series);
         createdSeries = series;
       }
+      if (spec.oscDivergences && createdSeries && bars[0]) {
+        const oscTimes = bars.map((bar) => bar.time);
+        const sel = divSelectedRef.current;
+        const hov = divHoverRef.current;
+        const oscPrimitive = new DivergenceOscPrimitive({
+          times: oscTimes,
+          oscId: spec.oscDivergences.oscId,
+          result: spec.oscDivergences.result,
+          config: spec.oscDivergences.config,
+          selectedId: sel && sel.indicatorId === owner ? sel.id : null,
+          hoveredId: hov && hov.indicatorId === owner ? hov.id : null,
+          isDark: isDarkBackground(theme.panel),
+        });
+        createdSeries.attachPrimitive(oscPrimitive);
+        divOscPrimitivesRef.current.push({
+          series: createdSeries,
+          primitive: oscPrimitive,
+          indicatorId: owner,
+        });
+      }
       if (!spec.aux) {
         hoverEntries.push({
           title: spec.title,
@@ -1699,8 +1742,9 @@ export function PriceChart({
     for (const config of activeIndicators ?? []) {
       if (!config.enabled) continue;
       const lines = computeIndicator(config, bars, intraday);
+      const hasSubPane = lines.some((spec) => spec.pane === "pane");
       let paneIndex = 0;
-      if (lines[0]?.pane === "pane") {
+      if (hasSubPane) {
         while (chart.panes().length <= nextPane) chart.addPane();
         paneIndex = nextPane;
         paneOwnersRef.current[paneIndex] = config.id;
@@ -1913,6 +1957,11 @@ export function PriceChart({
         divHoverRef.current = next;
         for (const entry of divPrimitivesRef.current) {
           entry.primitive.updateState({
+            hoveredId: next && next.indicatorId === entry.indicatorId ? next.id : null,
+          });
+        }
+        for (const entry of divOscPrimitivesRef.current) {
+          entry.primitive.setState({
             hoveredId: next && next.indicatorId === entry.indicatorId ? next.id : null,
           });
         }
@@ -2556,8 +2605,10 @@ export function PriceChart({
           indicatorId: string;
         }> = [];
         const sigParts: string[] = [];
+        const freshByOwner = new Map<string, DivergenceEngineResult>();
         for (const entry of divPrimitivesRef.current) {
           const freshResult = buildDivergences(bars, entry.config);
+          freshByOwner.set(entry.indicatorId, freshResult);
           entry.primitive.updateState({
             times: buf.times,
             highs: buf.highs,
@@ -2572,6 +2623,15 @@ export function PriceChart({
           sigParts.push(
             `${entry.indicatorId}:${freshResult.formingCount}:${freshResult.triggeredCount}:${freshResult.signals.map((s) => `${s.id}/${s.state}/${s.score}/${s.p2Index}`).join(",")}`,
           );
+        }
+        for (const entry of divOscPrimitivesRef.current) {
+          const freshResult = freshByOwner.get(entry.indicatorId);
+          if (freshResult) {
+            entry.primitive.setState({
+              times: buf.times,
+              result: freshResult,
+            });
+          }
         }
         const sigKey = sigParts.join("|");
         if (sigKey !== divLiveSigRef.current) {
@@ -2594,6 +2654,12 @@ export function PriceChart({
       : null;
     for (const entry of divPrimitivesRef.current) {
       entry.primitive.updateState({
+        selectedId:
+          divSelected && divSelected.indicatorId === entry.indicatorId ? divSelected.id : null,
+      });
+    }
+    for (const entry of divOscPrimitivesRef.current) {
+      entry.primitive.setState({
         selectedId:
           divSelected && divSelected.indicatorId === entry.indicatorId ? divSelected.id : null,
       });

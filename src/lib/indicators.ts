@@ -3,10 +3,14 @@ import type { HeatmapLayerData } from "@/lib/heatmapPrimitive";
 import type { DivergenceLayerData } from "@/lib/divergencePrimitive";
 import {
   DEFAULT_DIVERGENCE_CONFIG,
+  DIV_OSC_PANE_OPTIONS,
   DIV_SOURCE_OPTIONS,
   buildDivergences,
+  type DivOscPaneOption,
   type DivSourceOption,
   type DivergenceConfig,
+  type DivergenceEngineResult,
+  type DivergenceOscId,
 } from "@/lib/divergenceEngine";
 import {
   DEFAULT_LIQ_HEATMAP,
@@ -75,6 +79,12 @@ export interface LineSpec {
   heatmap?: HeatmapLayerData;
   /** Capa de divergencias profesionales con líneas, etiquetas, niveles y popups. */
   divergences?: DivergenceLayerData;
+  /** Capa de líneas de divergencia sobre el sub-panel del oscilador de momentum. */
+  oscDivergences?: {
+    oscId: DivergenceOscId;
+    result: DivergenceEngineResult;
+    config: DivergenceConfig;
+  };
   /** Serie auxiliar: no aparece en la leyenda ni en la lista lateral. */
   aux?: boolean;
 }
@@ -790,6 +800,8 @@ export const INDICATOR_META: IndicatorMeta[] = [
       BM("visual", "showLevels", "Niveles CHoCH/SL/TP", 1),
       BM("visual", "showSfp", "Marca SFP", 1),
       BM("visual", "showFormingPill", "Aviso en formación", 1),
+      BM("visual", "showOscPane", "Panel de momentum", 1),
+      Sel("visual", "oscPaneMode", "Oscilador del panel", [...DIV_OSC_PANE_OPTIONS], DEFAULT_DIVERGENCE_CONFIG.oscPaneMode),
       C("visual", "bullColor", "Reg. alcista", DEFAULT_DIVERGENCE_CONFIG.bullColor),
       C("visual", "bearColor", "Reg. bajista", DEFAULT_DIVERGENCE_CONFIG.bearColor),
       C("visual", "hiddenBullColor", "Oculta alcista", DEFAULT_DIVERGENCE_CONFIG.hiddenBullColor),
@@ -3287,6 +3299,8 @@ export function proDivergenceConfig(config: IndicatorConfig): DivergenceConfig {
     showLevels: flag("showLevels", d.showLevels),
     showSfp: flag("showSfp", d.showSfp),
     showFormingPill: flag("showFormingPill", d.showFormingPill),
+    showOscPane: flag("showOscPane", d.showOscPane),
+    oscPaneMode: pick<DivOscPaneOption>("oscPaneMode", DIV_OSC_PANE_OPTIONS, d.oscPaneMode),
     bullColor: col("bullColor", d.bullColor),
     bearColor: col("bearColor", d.bearColor),
     hiddenBullColor: col("hiddenBullColor", d.hiddenBullColor),
@@ -3316,10 +3330,107 @@ function cachedBuildDivergences(
   return res;
 }
 
+const OSC_PANE_LABEL_TO_ID: Record<Exclude<DivOscPaneOption, "Auto">, DivergenceOscId> = {
+  RSI: "rsi",
+  "MACD Hist": "macd_hist",
+  MACD: "macd",
+  Estocástico: "stoch",
+  OBV: "obv",
+  "CVD aprox.": "cvd",
+  MFI: "mfi",
+};
+
+const OSC_PANE_META: Record<
+  DivergenceOscId,
+  { title: string; color: string; kind: "line" | "histogram"; digits: number; levels: PriceLineSpec[] }
+> = {
+  rsi: {
+    title: "RSI (Div.)",
+    color: PAL.violet,
+    kind: "line",
+    digits: 1,
+    levels: [
+      { price: 70, color: "#94A3B888" },
+      { price: 50, color: "#64748B55" },
+      { price: 30, color: "#94A3B888" },
+    ],
+  },
+  macd_hist: {
+    title: "MACD Hist (Div.)",
+    color: PAL.teal,
+    kind: "histogram",
+    digits: 4,
+    levels: [{ price: 0, color: "#64748B77" }],
+  },
+  macd: {
+    title: "MACD (Div.)",
+    color: PAL.blue,
+    kind: "line",
+    digits: 4,
+    levels: [{ price: 0, color: "#64748B77" }],
+  },
+  stoch: {
+    title: "Estocástico (Div.)",
+    color: PAL.amber,
+    kind: "line",
+    digits: 1,
+    levels: [
+      { price: 80, color: "#94A3B888" },
+      { price: 50, color: "#64748B55" },
+      { price: 20, color: "#94A3B888" },
+    ],
+  },
+  obv: {
+    title: "OBV (Div.)",
+    color: PAL.cyan,
+    kind: "line",
+    digits: 0,
+    levels: [],
+  },
+  cvd: {
+    title: "CVD aprox. (Div.)",
+    color: PAL.green,
+    kind: "line",
+    digits: 0,
+    levels: [{ price: 0, color: "#64748B77" }],
+  },
+  mfi: {
+    title: "MFI (Div.)",
+    color: PAL.pink,
+    kind: "line",
+    digits: 1,
+    levels: [
+      { price: 80, color: "#94A3B888" },
+      { price: 50, color: "#64748B55" },
+      { price: 20, color: "#94A3B888" },
+    ],
+  },
+};
+
+function resolveOscPaneId(
+  cfg: DivergenceConfig,
+  result: DivergenceEngineResult,
+): DivergenceOscId | null {
+  const available = Object.keys(result.oscSeries) as DivergenceOscId[];
+  if (available.length === 0) return null;
+  if (cfg.oscPaneMode === "Auto") {
+    const featured = result.featuredId
+      ? result.signals.find((s) => s.id === result.featuredId)
+      : null;
+    if (featured && result.oscSeries[featured.primaryOsc]) {
+      return featured.primaryOsc;
+    }
+    return available.includes("rsi") ? "rsi" : available[0];
+  }
+  const desired = OSC_PANE_LABEL_TO_ID[cfg.oscPaneMode];
+  if (desired && result.oscSeries[desired]) return desired;
+  return available.includes("rsi") ? "rsi" : available[0];
+}
+
 function proDivergenceLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec[] {
   const cfg = proDivergenceConfig(config);
   const result = cachedBuildDivergences(bars, cfg);
-  return [
+  const lines: LineSpec[] = [
     {
       key: "pro-divergence",
       title: "Div. Pro",
@@ -3335,6 +3446,43 @@ function proDivergenceLines(config: IndicatorConfig, bars: ChartBar[]): LineSpec
       },
     },
   ];
+
+  if (cfg.showOscPane) {
+    const oscId = resolveOscPaneId(cfg, result);
+    const values = oscId ? result.oscSeries[oscId] : null;
+    if (oscId && values) {
+      const meta = OSC_PANE_META[oscId];
+      const colors =
+        meta.kind === "histogram"
+          ? values.map((val, i) => {
+              if (val == null) return null;
+              const prev = i > 0 ? values[i - 1] : null;
+              if (val >= 0) return prev != null && val >= prev ? "#22C55ECC" : "#22C55E66";
+              return prev != null && val <= prev ? "#EF4444CC" : "#EF444466";
+            })
+          : undefined;
+      lines.push({
+        key: `pro-divergence-osc-${oscId}`,
+        title: oscId === "rsi" ? `RSI ${cfg.rsiLen} (Div.)` : meta.title,
+        color: meta.color,
+        values,
+        colors,
+        kind: meta.kind,
+        pane: "pane",
+        format: "plain",
+        digits: meta.digits,
+        width: meta.kind === "line" ? 2 : undefined,
+        priceLines: meta.levels.length > 0 ? meta.levels : undefined,
+        oscDivergences: {
+          oscId,
+          result,
+          config: cfg,
+        },
+      });
+    }
+  }
+
+  return lines;
 }
 
 export function computeIndicator(
