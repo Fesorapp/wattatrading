@@ -1,0 +1,366 @@
+name: Release (Windows + Android)
+
+# Publica WATATRADING compilando en la nube (sin gastar CPU de tu PC).
+# En repositorios públicos, GitHub Actions es 100% gratis.
+#
+# Cómo dispararlo:
+#   - Automático (estable): git tag v0.4.6 && git push origin v0.4.6
+#   - Automático (beta):    git tag v0.4.6-beta.1 && git push origin v0.4.6-beta.1
+#     (se marca como Pre-release y NO actualiza la app estable)
+#   - Manual: pestaña "Actions" en GitHub → "Release (Windows + Android)" → Run workflow
+#
+# Secrets requeridos en GitHub (Settings → Secrets and variables → Actions):
+#   - TAURI_SIGNING_PRIVATE_KEY          (contenido de wattatrading-updater.key)
+#   - TAURI_SIGNING_PRIVATE_KEY_PASSWORD (contraseña de la clave; vacío si no tiene)
+#   - ANDROID_KEYSTORE_BASE64            (tu .jks / .keystore codificado en Base64)
+#   - ANDROID_KEYSTORE_PASSWORD          (storePassword de keystore.properties)
+#   - ANDROID_KEY_ALIAS                  (keyAlias de keystore.properties)
+#   - ANDROID_KEY_PASSWORD               (keyPassword de keystore.properties)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      skip_android:
+        description: "Omitir compilación de Android (solo Windows)"
+        required: false
+        type: boolean
+        default: false
+      prerelease:
+        description: "Marcar como Pre-release (canal Beta, no toca la estable)"
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  NODE_VERSION: "22"
+
+jobs:
+  meta:
+    name: Metadatos de versión
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.info.outputs.version }}
+      tag: ${{ steps.info.outputs.tag }}
+      prerelease: ${{ steps.info.outputs.prerelease }}
+      skip_android: ${{ steps.info.outputs.skip_android }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: info
+        shell: bash
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          CARGO_VERSION=$(grep -m1 '^version' src-tauri/Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
+          if [ "$VERSION" != "$PKG_VERSION" ] || [ "$VERSION" != "$CARGO_VERSION" ]; then
+            echo "::error::Versiones distintas: tauri.conf.json=$VERSION, package.json=$PKG_VERSION, Cargo.toml=$CARGO_VERSION"
+            exit 1
+          fi
+
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="v${VERSION}"
+          fi
+
+          if [[ "$TAG" == *-* ]] || [ "${{ github.event.inputs.prerelease }}" = "true" ]; then
+            PRERELEASE="true"
+          else
+            PRERELEASE="false"
+          fi
+
+          SKIP_ANDROID="false"
+          if [ "${{ github.event.inputs.skip_android }}" = "true" ]; then
+            SKIP_ANDROID="true"
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "skip_android=$SKIP_ANDROID" >> "$GITHUB_OUTPUT"
+          echo "Release: tag=$TAG version=$VERSION prerelease=$PRERELEASE skip_android=$SKIP_ANDROID"
+
+  windows:
+    name: Compilar Windows (NSIS + firma)
+    needs: meta
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: windows-release
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar y firmar Windows (sin publicar aún)
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Error "Falta el secret TAURI_SIGNING_PRIVATE_KEY en GitHub (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          }
+          node scripts/release.mjs --skip-android --no-publish
+
+      - name: Subir artefactos Windows
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            release-out/WATATRADING_*_x64-setup.exe
+            release-out/WATATRADING_*_x64-setup*.zip
+            release-out/latest.json
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Compilar Android (APK arm64)
+    needs: meta
+    if: needs.meta.outputs.skip_android != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Instalar NDK y target Rust Android
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: android-release
+
+      - name: Instalar NDK 28
+        shell: bash
+        run: |
+          yes | sdkmanager "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-36" "platforms;android-37" || true
+          NDK_PATH=$(ls -d "$ANDROID_HOME"/ndk/* | sort | tail -n 1)
+          echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
+          echo "Using NDK: $NDK_PATH"
+
+      - name: Configurar keystore de firma
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::error::Falta el secret ANDROID_KEYSTORE_BASE64 en GitHub (Settings -> Secrets and variables -> Actions)."
+            exit 1
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > src-tauri/gen/android/release.keystore
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=release.keystore
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          EOF
+
+      - name: Instalar dependencias
+        run: npm ci
+
+      - name: Compilar APK release (arm64)
+        run: npx tauri android build --apk --target aarch64 --ci
+
+      - name: Empaquetar APK y generar latest-android.json
+        shell: bash
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const crypto = require("node:crypto");
+
+          const version = process.env.VERSION;
+          const tag = process.env.TAG;
+          const apkSrc = path.join(
+            "src-tauri", "gen", "android", "app", "build", "outputs", "apk",
+            "universal", "release", "app-universal-release.apk"
+          );
+          if (!fs.existsSync(apkSrc)) {
+            console.error("No se encontró el APK en " + apkSrc);
+            process.exit(1);
+          }
+
+          fs.mkdirSync("release-out", { recursive: true });
+          const apkName = `WATATRADING_${version}_android-arm64.apk`;
+          const apkDst = path.join("release-out", apkName);
+          fs.copyFileSync(apkSrc, apkDst);
+
+          const data = fs.readFileSync(apkDst);
+          const sha256 = crypto.createHash("sha256").update(data).digest("hex");
+          const size = data.length;
+
+          // Leer versionCode desde tauri.properties si coincide la versión
+          let versionCode = 0;
+          const propsFile = path.join("src-tauri", "gen", "android", "app", "tauri.properties");
+          if (fs.existsSync(propsFile)) {
+            const text = fs.readFileSync(propsFile, "utf8");
+            const vn = (text.match(/^tauri\.android\.versionName=(.+)$/m) || [])[1]?.trim();
+            const vc = (text.match(/^tauri\.android\.versionCode=(\d+)$/m) || [])[1];
+            if (vn === version && vc) versionCode = Number(vc);
+          }
+          if (!versionCode) {
+            const [major, minor, patch] = version.split(".").map((p) => Number(p) || 0);
+            versionCode = major * 1_000_000 + minor * 1_000 + patch * 10;
+          }
+
+          // Notas resumidas desde CHANGELOG.md
+          let notes = "";
+          let highlights = [];
+          const changelog = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
+          const re = new RegExp(`^## \\[${version.replace(/\./g, "\\.")}\\][^\\n]*\\n`, "m");
+          const m = re.exec(changelog);
+          if (m) {
+            const rest = changelog.slice(m.index + m[0].length);
+            const next = rest.search(/^## \[/m);
+            const section = (next >= 0 ? rest.slice(0, next) : rest).trim();
+            const lines = [];
+            let bullets = 0;
+            for (const raw of section.split("\n")) {
+              const line = raw.trim();
+              if (line.startsWith("### ")) {
+                const title = line.slice(4).replace(/^(Añadido|Cambiado|Corregido|Eliminado|Seguridad|Deprecado)\s+—\s+/i, "").trim();
+                lines.push(`### ${title.slice(0, 80)}`);
+                if (highlights.length < 4 && title) highlights.push(title.slice(0, 80));
+              } else if (/^[-*]\s+/.test(line) && !/^\s+[-*]\s+/.test(raw) && bullets < 10) {
+                const clean = line.replace(/^[-*]\s+/, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1");
+                lines.push(`- ${clean.slice(0, 230)}`);
+                bullets += 1;
+              }
+            }
+            notes = lines.join("\n");
+          }
+
+          const url = `https://github.com/Fesorapp/wattatrading/releases/download/${tag}/${encodeURIComponent(apkName)}`;
+          const manifest = {
+            version,
+            versionCode,
+            notes,
+            highlights,
+            pubDate: new Date().toISOString(),
+            sha256,
+            size,
+            url,
+          };
+          fs.writeFileSync(path.join("release-out", "latest-android.json"), JSON.stringify(manifest, null, 2) + "\n");
+          console.log("Generado latest-android.json para " + apkName);
+          EOF
+
+      - name: Limpiar keystore temporal
+        if: always()
+        shell: bash
+        run: rm -f src-tauri/gen/android/release.keystore src-tauri/gen/android/keystore.properties
+
+      - name: Subir artefactos Android
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-android
+          path: |
+            release-out/WATATRADING_*_android-arm64.apk
+            release-out/latest-android.json
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publicar Release en GitHub
+    needs: [meta, windows, android]
+    if: always() && needs.meta.result == 'success' && needs.windows.result == 'success' && (needs.android.result == 'success' || needs.android.result == 'skipped')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Descargar artefacto Windows
+        uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: release-out
+
+      - name: Descargar artefacto Android
+        if: needs.android.result == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: release-android
+          path: release-out
+
+      - name: Generar cuerpo de la Release
+        shell: bash
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+        run: |
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const version = process.env.VERSION;
+          const tag = process.env.TAG;
+          const changelog = fs.readFileSync("CHANGELOG.md", "utf8").replace(/\r\n/g, "\n");
+          const re = new RegExp(`^## \\[${version.replace(/\./g, "\\.")}\\][^\\n]*\\n`, "m");
+          const m = re.exec(changelog);
+          let notes = "";
+          if (m) {
+            const rest = changelog.slice(m.index + m[0].length);
+            const next = rest.search(/^## \[/m);
+            notes = (next >= 0 ? rest.slice(0, next) : rest).trim();
+          }
+          const files = fs.readdirSync("release-out").sort();
+          const body = [
+            `# WATATRADING ${tag}`,
+            "",
+            "Compilado automáticamente en GitHub Actions (Windows + Android).",
+            "",
+            "## Novedades de esta versión",
+            notes || "Consulta CHANGELOG.md para ver los cambios.",
+            "",
+            "## Archivos incluidos",
+            ...files.map((f) => `- \`${f}\``),
+          ].join("\n");
+          fs.writeFileSync("release-body.md", body, "utf8");
+          EOF
+
+      - name: Publicar GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.meta.outputs.tag }}
+          name: WATATRADING ${{ needs.meta.outputs.tag }}
+          body_path: release-body.md
+          prerelease: ${{ needs.meta.outputs.prerelease == 'true' }}
+          make_latest: ${{ needs.meta.outputs.prerelease == 'true' && 'false' || 'true' }}
+          files: release-out/*
