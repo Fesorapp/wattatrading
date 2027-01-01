@@ -168,7 +168,7 @@ jobs:
           echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
           echo "Using sdkmanager: $SDKMANAGER"
           yes | "$SDKMANAGER" --licenses > /dev/null || true
-          yes | "$SDKMANAGER" "ndk;28.2.13676358" "build-tools;35.0.0" "platforms;android-36" "platforms;android-37"
+          yes | "$SDKMANAGER" "ndk;28.2.13676358" "build-tools;36.0.0" "platforms;android-36" "platforms;android-37.0"
           NDK_PATH=$(ls -d "$SDK_ROOT"/ndk/* | sort -V | tail -n 1)
           echo "NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
           echo "ANDROID_NDK_HOME=$NDK_PATH" >> "$GITHUB_ENV"
