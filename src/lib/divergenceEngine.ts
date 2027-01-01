@@ -21,6 +21,18 @@ export type DivergenceGrade = "A+" | "A" | "B" | "C";
 export const DIV_SOURCE_OPTIONS = ["Coherente", "Cierres", "Mechas"] as const;
 export type DivSourceOption = (typeof DIV_SOURCE_OPTIONS)[number];
 
+export const DIV_OSC_PANE_OPTIONS = [
+  "RSI",
+  "Auto",
+  "MACD Hist",
+  "MACD",
+  "Estocástico",
+  "OBV",
+  "CVD aprox.",
+  "MFI",
+] as const;
+export type DivOscPaneOption = (typeof DIV_OSC_PANE_OPTIONS)[number];
+
 export interface DivergenceConfig {
   // Detección
   leftBars: number;
@@ -58,6 +70,8 @@ export interface DivergenceConfig {
   showLevels: boolean;
   showSfp: boolean;
   showFormingPill: boolean;
+  showOscPane: boolean;
+  oscPaneMode: DivOscPaneOption;
   bullColor: string;
   bearColor: string;
   hiddenBullColor: string;
@@ -96,6 +110,8 @@ export const DEFAULT_DIVERGENCE_CONFIG: DivergenceConfig = {
   showLevels: true,
   showSfp: true,
   showFormingPill: true,
+  showOscPane: true,
+  oscPaneMode: "RSI",
   bullColor: "#22C55E",
   bearColor: "#EF4444",
   hiddenBullColor: "#06B6D4",
@@ -105,6 +121,8 @@ export const DEFAULT_DIVERGENCE_CONFIG: DivergenceConfig = {
 export interface DivergenceOscEvidence {
   id: DivergenceOscId;
   label: string;
+  p1OscIndex: number;
+  p2OscIndex: number;
   p1Value: number;
   p2Value: number;
   delta: number;
@@ -207,6 +225,8 @@ export interface DivergenceEngineResult {
   regime: DivergenceMarketRegime;
   /** Índice de la señal más relevante activa o recién formada. */
   featuredId: string | null;
+  /** Series calculadas de los osciladores activos (para el sub-panel de momentum). */
+  oscSeries: Partial<Record<DivergenceOscId, Array<number | null>>>;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1037,6 +1057,8 @@ function evalPairForOsc(
     evidence: {
       id: oscId,
       label: meta.label,
+      p1OscIndex: o1Pick.index,
+      p2OscIndex: o2Pick.index,
       p1Value: o1,
       p2Value: o2,
       delta: o2 - o1,
@@ -1077,6 +1099,7 @@ export function buildDivergences(
       confirmedCount: 0,
       regime: emptyRegime,
       featuredId: null,
+      oscSeries: {},
     };
   }
 
@@ -1744,6 +1767,11 @@ export function buildDivergences(
     .sort((a, b) => b.p2Index - a.p2Index)[0];
   const featured = bestForming ?? latestActive ?? null;
 
+  const oscSeries: Partial<Record<DivergenceOscId, Array<number | null>>> = {};
+  for (const [oscId, series] of activeOsc.entries()) {
+    oscSeries[oscId] = series;
+  }
+
   return {
     signals: kept,
     formingCount: forming.length,
@@ -1751,5 +1779,6 @@ export function buildDivergences(
     confirmedCount: kept.filter((s) => s.state === "confirmed").length,
     regime,
     featuredId: featured?.id ?? null,
+    oscSeries,
   };
 }

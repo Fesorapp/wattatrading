@@ -13,6 +13,7 @@ import type {
 import type {
   DivergenceConfig,
   DivergenceEngineResult,
+  DivergenceOscId,
   DivergenceSignal,
 } from "@/lib/divergenceEngine";
 
@@ -525,6 +526,235 @@ export class DivergencePrimitive implements ISeriesPrimitive<Time> {
           cx: bx + w / 2,
           cy: by + h / 2,
         });
+      }
+    });
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Primitiva del sub-panel de momentum (líneas sobre el oscilador)     */
+/* ------------------------------------------------------------------ */
+
+export interface DivergenceOscPrimitiveState {
+  times: Time[];
+  oscId: DivergenceOscId;
+  result: DivergenceEngineResult;
+  config: DivergenceConfig;
+  selectedId: string | null;
+  hoveredId: string | null;
+  isDark: boolean;
+}
+
+class DivergenceOscPaneView implements IPrimitivePaneView {
+  private readonly rendererImpl: DivergenceOscPaneRenderer;
+
+  constructor(owner: DivergenceOscPrimitive) {
+    this.rendererImpl = new DivergenceOscPaneRenderer(owner);
+  }
+
+  zOrder(): PrimitivePaneViewZOrder {
+    return "top";
+  }
+
+  renderer(): IPrimitivePaneRenderer {
+    return this.rendererImpl;
+  }
+}
+
+export class DivergenceOscPrimitive implements ISeriesPrimitive<Time> {
+  private chart: IChartApi | null = null;
+  private series: ISeriesApi<SeriesType, Time> | null = null;
+  private requestUpdate: (() => void) | null = null;
+  private state: DivergenceOscPrimitiveState;
+  private readonly paneView: DivergenceOscPaneView;
+
+  constructor(initial: DivergenceOscPrimitiveState) {
+    this.state = initial;
+    this.paneView = new DivergenceOscPaneView(this);
+  }
+
+  attached(param: SeriesAttachedParameter<Time, SeriesType>): void {
+    this.chart = param.chart;
+    this.series = param.series;
+    this.requestUpdate = param.requestUpdate;
+  }
+
+  detached(): void {
+    this.chart = null;
+    this.series = null;
+    this.requestUpdate = null;
+  }
+
+  paneViews(): readonly IPrimitivePaneView[] {
+    return [this.paneView];
+  }
+
+  setState(next: Partial<DivergenceOscPrimitiveState>): void {
+    this.state = { ...this.state, ...next };
+    this.requestUpdate?.();
+  }
+
+  getState(): DivergenceOscPrimitiveState {
+    return this.state;
+  }
+
+  getChart(): IChartApi | null {
+    return this.chart;
+  }
+
+  getSeries(): ISeriesApi<SeriesType, Time> | null {
+    return this.series;
+  }
+}
+
+class DivergenceOscPaneRenderer implements IPrimitivePaneRenderer {
+  private readonly owner: DivergenceOscPrimitive;
+
+  constructor(owner: DivergenceOscPrimitive) {
+    this.owner = owner;
+  }
+
+  draw(target: CanvasRenderingTarget2D): void {
+    const chart = this.owner.getChart();
+    const series = this.owner.getSeries();
+    if (!chart || !series) return;
+
+    const state = this.owner.getState();
+    const { times, oscId, result, config, selectedId, hoveredId, isDark } = state;
+    if (times.length === 0 || result.signals.length === 0) return;
+
+    const timeScale = chart.timeScale();
+    const xOfIndex = (idx: number): number | null => {
+      const t = times[idx];
+      if (t == null) return null;
+      return timeScale.timeToCoordinate(t);
+    };
+    const yOfValue = (value: number): number | null => series.priceToCoordinate(value);
+
+    const signalColor = (sig: DivergenceSignal): string => {
+      if (sig.type === "hidden") {
+        return sig.direction === "bullish" ? config.hiddenBullColor : config.hiddenBearColor;
+      }
+      return sig.direction === "bullish" ? config.bullColor : config.bearColor;
+    };
+
+    target.useMediaCoordinateSpace(({ context, mediaSize }) => {
+      const minX = -24;
+      const maxX = mediaSize.width + 24;
+
+      const labelQueue: Array<{
+        sig: DivergenceSignal;
+        x2: number;
+        y2: number;
+        color: string;
+        isSelected: boolean;
+        isHovered: boolean;
+      }> = [];
+
+      // Pasada 1: líneas de divergencia y nodos sobre la curva del oscilador.
+      for (const sig of result.signals) {
+        if (sig.state === "invalidated" && !config.showInvalidated) continue;
+        const ev = sig.oscillators.find((e) => e.id === oscId);
+        if (!ev) continue;
+
+        const x1 = xOfIndex(ev.p1OscIndex);
+        const x2 = xOfIndex(ev.p2OscIndex);
+        const y1 = yOfValue(ev.p1Value);
+        const y2 = yOfValue(ev.p2Value);
+        if (x1 == null || x2 == null || y1 == null || y2 == null) continue;
+
+        const clipped = clipSegmentX(x1, y1, x2, y2, minX, maxX);
+        if (!clipped) continue;
+        const [cx1, cy1, cx2, cy2] = clipped;
+
+        const isSelected = selectedId === sig.id;
+        const isHovered = hoveredId === sig.id;
+        const isForming = sig.state === "forming";
+        const isInvalid = sig.state === "invalidated";
+        const color = signalColor(sig);
+        const alpha = isInvalid ? 0.32 : isSelected || isHovered ? 1 : isForming ? 0.9 : 0.85;
+        const lw = isSelected || isHovered ? 2.6 : isForming ? 1.9 : 1.8;
+
+        context.save();
+        if (isSelected || isHovered) {
+          context.beginPath();
+          context.moveTo(cx1, cy1);
+          context.lineTo(cx2, cy2);
+          context.strokeStyle = hexAlpha(color, 0.25);
+          context.lineWidth = lw + 4;
+          context.lineCap = "round";
+          context.stroke();
+        }
+        context.beginPath();
+        context.moveTo(cx1, cy1);
+        context.lineTo(cx2, cy2);
+        context.strokeStyle = hexAlpha(color, alpha);
+        context.lineWidth = lw;
+        context.lineCap = "round";
+        if (isForming) {
+          context.setLineDash([5, 4]);
+        } else if (isInvalid) {
+          context.setLineDash([2, 3]);
+        }
+        context.stroke();
+        context.setLineDash([]);
+
+        // Nodos p1 / p2 sobre la curva del momentum.
+        for (const [px, py, isEnd] of [
+          [x1, y1, false],
+          [x2, y2, true],
+        ] as const) {
+          if (px < minX || px > maxX) continue;
+          const r = isEnd ? (isSelected || isHovered ? 4 : 3.2) : 2.3;
+          context.beginPath();
+          context.arc(px, py, r, 0, Math.PI * 2);
+          context.fillStyle = isForming && isEnd ? (isDark ? "#0C111D" : "#FFFFFF") : color;
+          context.fill();
+          if (isForming && isEnd) {
+            context.lineWidth = 1.6;
+            context.strokeStyle = color;
+            context.stroke();
+          }
+        }
+        context.restore();
+
+        if (isSelected || isHovered || isForming) {
+          labelQueue.push({ sig, x2, y2, color, isSelected, isHovered });
+        }
+      }
+
+      // Pasada 2: micro-etiquetas sincronizadas (solo hover / seleccionada / formando).
+      for (const { sig, x2, y2, color, isSelected, isHovered } of labelQueue) {
+        if (x2 < 4 || x2 > mediaSize.width - 4) continue;
+        const typeShort =
+          sig.type === "regular" ? "REG" : sig.type === "hidden" ? "OCU" : "EXA";
+        const arrow = sig.direction === "bullish" ? "↑" : "↓";
+        const text = `${sig.state === "forming" ? "…" : ""}${typeShort}${arrow}`;
+
+        context.save();
+        context.font = `700 9.5px ${FONT_STACK}`;
+        const tw = context.measureText(text).width;
+        const w = Math.ceil(tw + 9);
+        const h = 14;
+        const bx = Math.max(3, Math.min(mediaSize.width - w - 3, Math.round(x2 - w / 2)));
+        const placeBelow = sig.direction === "bullish";
+        const by = Math.max(
+          3,
+          Math.min(mediaSize.height - h - 3, Math.round(placeBelow ? y2 + 6 : y2 - h - 6)),
+        );
+
+        context.fillStyle = isDark ? "rgba(12,17,29,0.9)" : "rgba(255,255,255,0.92)";
+        roundRect(context, bx, by, w, h, 4);
+        context.fill();
+        context.strokeStyle = isSelected || isHovered ? color : hexAlpha(color, 0.7);
+        context.lineWidth = 1;
+        context.stroke();
+
+        context.fillStyle = color;
+        context.textBaseline = "middle";
+        context.textAlign = "center";
+        context.fillText(text, bx + w / 2, by + h / 2 + 0.5);
+        context.restore();
       }
     });
   }
